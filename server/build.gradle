@@ -15,6 +15,10 @@ tasks.register('probe', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'com.lightchase.server.ProbeMain'
 }
+tasks.register('runV2Server', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.lightchase.server.V2ServerMain'
+}
 
 distributions {
     main {
