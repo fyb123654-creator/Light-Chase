@@ -1,0 +1,18 @@
+{
+  "v": 3,
+  "type": "GAME_OVER",
+  "seq": 90,
+  "requestId": null,
+  "matchId": "field-demo-01",
+  "body": {
+    "resultId": "field-demo-01:result",
+    "matchId": "field-demo-01",
+    "winner": "POLICE",
+    "reason": "TIMEOUT",
+    "departedPlayerId": null,
+    "elapsedTicks": 7200,
+    "marks": 1,
+    "deliveredCount": 2,
+    "finalTick": 7200
+  }
+}

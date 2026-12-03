@@ -1,0 +1,90 @@
+{
+  "v": 3,
+  "type": "FIELD_SNAPSHOT",
+  "seq": 13,
+  "requestId": null,
+  "matchId": "field-demo-01",
+  "body": {
+    "serverTimeMs": 33000,
+    "ackIntentSeq": 7,
+    "view": {
+      "matchId": "field-demo-01",
+      "tick": 120,
+      "fieldRevision": 2,
+      "mapHash": "390d54b45cd2e7de0c081494210b8b90a6649a26d90d0919a734edb28fdf5f1b",
+      "remainingTicks": 7080,
+      "marks": 0,
+      "deliveredCount": 0,
+      "exitsOpen": false,
+      "role": "THIEF",
+      "self": {
+        "playerId": "p-thief",
+        "position": {
+          "x": 2,
+          "y": 4
+        },
+        "poseStatus": "VALID",
+        "aimRad": null,
+        "aimStatus": "NOT_APPLICABLE"
+      },
+      "policeBlip": {
+        "position": {
+          "x": -2,
+          "y": 4
+        }
+      },
+      "beam": null,
+      "origins": [
+        {
+          "materialId": "M1",
+          "everPicked": false
+        },
+        {
+          "materialId": "M2",
+          "everPicked": false
+        },
+        {
+          "materialId": "M3",
+          "everPicked": false
+        }
+      ],
+      "thief": {
+        "carriedMaterialId": null,
+        "protection": "NORMAL",
+        "protectionRemainingTicks": 0,
+        "groundMaterials": [
+          {
+            "materialId": "M1",
+            "position": {
+              "x": 5,
+              "y": 5
+            }
+          },
+          {
+            "materialId": "M2",
+            "position": {
+              "x": -7,
+              "y": 10
+            }
+          },
+          {
+            "materialId": "M3",
+            "position": {
+              "x": 6,
+              "y": 12
+            }
+          }
+        ],
+        "deliveredMaterialIds": [],
+        "interaction": {
+          "candidate": null,
+          "active": null,
+          "progressTicks": 0,
+          "requiredTicks": 30,
+          "requiresRelease": false,
+          "blockedReason": "NO_TARGET"
+        }
+      }
+    }
+  }
+}

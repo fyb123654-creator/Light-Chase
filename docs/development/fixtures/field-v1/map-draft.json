@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "referenceId": "LC_FIELD_REF_1",
+  "boundary": [
+    {
+      "xMm": -10000,
+      "yMm": 0
+    },
+    {
+      "xMm": 10000,
+      "yMm": 0
+    },
+    {
+      "xMm": 10000,
+      "yMm": 15000
+    },
+    {
+      "xMm": -10000,
+      "yMm": 15000
+    }
+  ],
+  "walls": [
+    {
+      "id": "W1",
+      "a": {
+        "xMm": 0,
+        "yMm": 0
+      },
+      "b": {
+        "xMm": 0,
+        "yMm": 15000
+      },
+      "doors": [
+        {
+          "id": "G1",
+          "startMm": 6500,
+          "endMm": 8500
+        }
+      ]
+    }
+  ],
+  "starts": [
+    {
+      "role": "POLICE",
+      "point": {
+        "xMm": -6000,
+        "yMm": 4000
+      }
+    },
+    {
+      "role": "THIEF",
+      "point": {
+        "xMm": 6000,
+        "yMm": 4000
+      }
+    }
+  ],
+  "materials": [
+    {
+      "id": "M1",
+      "pickup": {
+        "xMm": 5000,
+        "yMm": 5000
+      },
+      "delivery": {
+        "xMm": -4000,
+        "yMm": 5000
+      }
+    },
+    {
+      "id": "M2",
+      "pickup": {
+        "xMm": -7000,
+        "yMm": 10000
+      },
+      "delivery": {
+        "xMm": 5000,
+        "yMm": 10000
+      }
+    },
+    {
+      "id": "M3",
+      "pickup": {
+        "xMm": 6000,
+        "yMm": 12000
+      },
+      "delivery": {
+        "xMm": -4000,
+        "yMm": 12000
+      }
+    }
+  ],
+  "exits": [
+    {
+      "id": "E1",
+      "point": {
+        "xMm": -8000,
+        "yMm": 13000
+      }
+    },
+    {
+      "id": "E2",
+      "point": {
+        "xMm": 8000,
+        "yMm": 13000
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "v": 3,
+  "type": "FIELD_POSE",
+  "seq": 14,
+  "requestId": null,
+  "matchId": "field-demo-01",
+  "body": {
+    "modeRevision": 1,
+    "fieldRevision": 2,
+    "poseSeq": 18,
+    "tracking": true,
+    "position": {
+      "x": -2,
+      "y": 4
+    },
+    "positionAgeMs": 18,
+    "aimRad": 0,
+    "aimAgeMs": 12
+  }
+}

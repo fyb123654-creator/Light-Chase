@@ -1,0 +1,52 @@
+{
+  "v": 3,
+  "type": "FIELD_SNAPSHOT",
+  "seq": 13,
+  "requestId": null,
+  "matchId": "field-demo-01",
+  "body": {
+    "serverTimeMs": 33000,
+    "ackIntentSeq": 0,
+    "view": {
+      "matchId": "field-demo-01",
+      "tick": 120,
+      "fieldRevision": 2,
+      "mapHash": "390d54b45cd2e7de0c081494210b8b90a6649a26d90d0919a734edb28fdf5f1b",
+      "remainingTicks": 7080,
+      "marks": 0,
+      "deliveredCount": 0,
+      "exitsOpen": false,
+      "role": "POLICE",
+      "self": {
+        "playerId": "p-police",
+        "position": {
+          "x": -2,
+          "y": 4
+        },
+        "poseStatus": "VALID",
+        "aimRad": 0,
+        "aimStatus": "VALID"
+      },
+      "policeBlip": null,
+      "beam": {
+        "progressTicks": 0,
+        "requiredTicks": 45
+      },
+      "origins": [
+        {
+          "materialId": "M1",
+          "everPicked": false
+        },
+        {
+          "materialId": "M2",
+          "everPicked": false
+        },
+        {
+          "materialId": "M3",
+          "everPicked": false
+        }
+      ],
+      "thief": null
+    }
+  }
+}

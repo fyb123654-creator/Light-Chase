@@ -1,0 +1,170 @@
+{
+  "scene": "map-draft.json",
+  "points": [
+    {
+      "label": "boundary is valid",
+      "point": {
+        "x": -10,
+        "y": 7.5
+      },
+      "status": "VALID"
+    },
+    {
+      "label": "wall band closed boundary",
+      "point": {
+        "x": -0.15,
+        "y": 4
+      },
+      "status": "IN_WALL"
+    },
+    {
+      "label": "wall center at doorway",
+      "point": {
+        "x": 0,
+        "y": 7.5
+      },
+      "status": "VALID"
+    },
+    {
+      "label": "outside",
+      "point": {
+        "x": 10.001,
+        "y": 4
+      },
+      "status": "OUT_OF_BOUNDS"
+    }
+  ],
+  "beamCases": [
+    {
+      "label": "wall blocks but thief sees police",
+      "police": {
+        "x": -2,
+        "y": 4
+      },
+      "thief": {
+        "x": 2,
+        "y": 4
+      },
+      "aimRad": 0,
+      "blocked": true,
+      "eligibleToMark": false,
+      "policeBlip": true
+    },
+    {
+      "label": "open door, same range and aim",
+      "police": {
+        "x": -2,
+        "y": 7.5
+      },
+      "thief": {
+        "x": 2,
+        "y": 7.5
+      },
+      "aimRad": 0,
+      "blocked": false,
+      "eligibleToMark": true,
+      "policeBlip": true
+    },
+    {
+      "label": "exact door jamb",
+      "police": {
+        "x": -2,
+        "y": 6.5
+      },
+      "thief": {
+        "x": 2,
+        "y": 6.5
+      },
+      "aimRad": 0,
+      "blocked": true,
+      "eligibleToMark": false,
+      "policeBlip": true
+    },
+    {
+      "label": "open door but wrong aim",
+      "police": {
+        "x": -2,
+        "y": 7.5
+      },
+      "thief": {
+        "x": 2,
+        "y": 7.5
+      },
+      "aimRad": 3.141592653589793,
+      "blocked": false,
+      "eligibleToMark": false,
+      "policeBlip": true
+    },
+    {
+      "label": "range limit inclusive",
+      "police": {
+        "x": -6,
+        "y": 7.5
+      },
+      "thief": {
+        "x": 6,
+        "y": 7.5
+      },
+      "aimRad": 0,
+      "blocked": false,
+      "eligibleToMark": true,
+      "policeBlip": true
+    },
+    {
+      "label": "outside both ranges",
+      "police": {
+        "x": -7,
+        "y": 7.5
+      },
+      "thief": {
+        "x": 7,
+        "y": 7.5
+      },
+      "aimRad": 0,
+      "blocked": false,
+      "eligibleToMark": false,
+      "policeBlip": false
+    },
+    {
+      "label": "aim wrap near 2 pi",
+      "police": {
+        "x": -2,
+        "y": 7.5
+      },
+      "thief": {
+        "x": 2,
+        "y": 7.5
+      },
+      "aimRad": 6.265732014659643,
+      "blocked": false,
+      "eligibleToMark": true,
+      "policeBlip": true
+    }
+  ],
+  "interactionCases": [
+    {
+      "label": "point within radius across solid wall",
+      "thief": {
+        "x": -0.5,
+        "y": 4
+      },
+      "target": {
+        "x": 0.5,
+        "y": 4
+      },
+      "eligible": false
+    },
+    {
+      "label": "same distance through opening",
+      "thief": {
+        "x": -0.5,
+        "y": 7.5
+      },
+      "target": {
+        "x": 0.5,
+        "y": 7.5
+      },
+      "eligible": true
+    }
+  ]
+}
