@@ -2,8 +2,26 @@ package com.lightchase.server;
 
 import com.google.gson.JsonObject;
 import com.lightchase.contracts.*;
+import com.lightchase.contracts.field.FieldGeometry;
+import com.lightchase.contracts.field.FieldGeometryService;
+import com.lightchase.contracts.field.FieldLivePose;
+import com.lightchase.contracts.field.FieldMap;
+import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldMapException;
+import com.lightchase.contracts.field.FieldMatchEngine;
+import com.lightchase.contracts.field.FieldMatchEngineFactory;
+import com.lightchase.contracts.field.FieldPoseBody;
+import com.lightchase.contracts.field.FieldReady;
+import com.lightchase.contracts.field.FieldRules;
+import com.lightchase.contracts.field.GameMode;
+import com.lightchase.contracts.field.ModeProtocol;
+import com.lightchase.contracts.field.ModeRoomPlayer;
+import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.field.PoseStatus;
 import com.lightchase.data.DataFiles;
 import com.lightchase.game.V1EngineFactory;
+import com.lightchase.network.FieldMapCanonicalizer;
+import com.lightchase.network.ModeWireCodec;
 import com.lightchase.network.WireCodec;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -53,7 +71,12 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     private final WireCodec codec = new WireCodec();
+    private final ModeWireCodec modeCodec = new ModeWireCodec();
+    private final boolean dualMode;
     private final DataFiles data;
+    private final FieldRules fieldRules;
+    private final FieldGeometryService fieldGeometry;
+    private final FieldMatchEngineFactory fieldEngineFactory;
     private final LongSupplier clock;
     private final MatchEngineFactory engineFactory;
     private final boolean automaticTimeouts;
@@ -76,8 +99,10 @@ public final class LobbyServer extends WebSocketServer {
         final long openedAt;
         final Map<String, ControlResult> results = new LinkedHashMap<>();
         final Map<String, WireCodec.Message> pendingLeaves = new LinkedHashMap<>();
+        final FieldPoseTracker poseTracker = new FieldPoseTracker();
         String roomId;
         Role role;
+        FieldReady lastFieldReady;
         boolean welcomed, ready, departing, suspect, healthBroadcastPending;
         boolean returned, resultAcked;
         long lastGameOverSentAt;
@@ -91,6 +116,9 @@ public final class LobbyServer extends WebSocketServer {
         long inSeq, outSeq, lastPacket;
         Long lastStaleReport;
         Long lastStaleInputReport;
+        Long lastStaleMapReport;
+        Long lastStalePoseReport;
+        Long lastStaleMatchReport;
         Session(long now) {
             openedAt = lastPacket = now;
             inputWindowStart = controlWindowStart = now;
@@ -118,16 +146,39 @@ public final class LobbyServer extends WebSocketServer {
     private static final class Room {
         long revision;
         RoomPhase phase = RoomPhase.LOBBY;
+        GameMode mode = GameMode.CLASSIC;
+        String hostPlayerId;
+        long modeRevision;
+        long fieldRevision;
+        FieldMap fieldMap;
         long countdownStartedAt, countdownBroadcastAt;
         int countdownRemainingMs;
         String matchId;
         MatchRuntime match;
+        FieldMatchRuntime fieldMatch;
         MatchResult result;
         final List<WebSocket> members = new ArrayList<>();
     }
 
     public LobbyServer(InetSocketAddress address, DataFiles data) {
         this(address, data, () -> System.nanoTime() / 1_000_000, true);
+    }
+
+    public static LobbyServer dualMode(
+            InetSocketAddress address,
+            DataFiles classicData,
+            FieldRules fieldRules,
+            FieldGeometryService fieldGeometry,
+            FieldMatchEngineFactory fieldEngineFactory) {
+        return new LobbyServer(
+                address,
+                classicData,
+                fieldRules,
+                fieldGeometry,
+                fieldEngineFactory,
+                () -> System.nanoTime() / 1_000_000,
+                true,
+                new V1EngineFactory());
     }
 
     // Test-only dependency injection; never exposed as a protocol or player setting.
@@ -137,13 +188,55 @@ public final class LobbyServer extends WebSocketServer {
 
     LobbyServer(InetSocketAddress address, DataFiles data, LongSupplier clock, boolean automaticTimeouts,
                 MatchEngineFactory engineFactory) {
+        this(address, data, false, null, null, null, clock, automaticTimeouts, engineFactory);
+    }
+
+    LobbyServer(
+            InetSocketAddress address,
+            DataFiles data,
+            FieldRules fieldRules,
+            FieldGeometryService fieldGeometry,
+            FieldMatchEngineFactory fieldEngineFactory,
+            LongSupplier clock,
+            boolean automaticTimeouts,
+            MatchEngineFactory engineFactory) {
+        this(
+                address,
+                data,
+                true,
+                Objects.requireNonNull(fieldRules, "fieldRules"),
+                Objects.requireNonNull(fieldGeometry, "fieldGeometry"),
+                Objects.requireNonNull(fieldEngineFactory, "fieldEngineFactory"),
+                clock,
+                automaticTimeouts,
+                engineFactory);
+    }
+
+    private LobbyServer(
+            InetSocketAddress address,
+            DataFiles data,
+            boolean dualMode,
+            FieldRules fieldRules,
+            FieldGeometryService fieldGeometry,
+            FieldMatchEngineFactory fieldEngineFactory,
+            LongSupplier clock,
+            boolean automaticTimeouts,
+            MatchEngineFactory engineFactory) {
         super(address);
+        this.dualMode = dualMode;
         this.data = Objects.requireNonNull(data);
+        this.fieldRules = fieldRules;
+        this.fieldGeometry = fieldGeometry;
+        this.fieldEngineFactory = fieldEngineFactory;
         this.clock = Objects.requireNonNull(clock);
         this.engineFactory = Objects.requireNonNull(engineFactory);
         this.automaticTimeouts = automaticTimeouts;
         setReuseAddr(true);
         setConnectionLostTimeout(0);
+    }
+
+    private int protocolVersion() {
+        return dualMode ? ModeProtocol.VERSION : Protocol.VERSION;
     }
 
     public void awaitStart() throws Exception {
@@ -220,9 +313,10 @@ public final class LobbyServer extends WebSocketServer {
         if (session == null || expire(connection, session, clock.getAsLong())) return;
         WireCodec.Message message = null;
         try {
-            message = codec.decode(text);
-            if (message.v != Protocol.VERSION) {
-                fail(connection, session, message, "VERSION_MISMATCH", "Protocol version must be 1", true);
+            message = dualMode ? modeCodec.decodeFrame(text) : codec.decode(text);
+            if (message.v != protocolVersion()) {
+                fail(connection, session, message, "VERSION_MISMATCH",
+                        "Protocol version must be " + protocolVersion(), true);
                 return;
             }
             if (!session.welcomed && !"HELLO".equals(message.type)) {
@@ -243,7 +337,8 @@ public final class LobbyServer extends WebSocketServer {
             // A valid envelope consumes its sequence even when its body is rejected.
             // Liveness is refreshed only after semantic acceptance, not merely a valid body.
             session.inSeq = message.seq;
-            codec.validateClient(message);
+            if (dualMode) modeCodec.validateClient(message);
+            else codec.validateClient(message);
             long now = clock.getAsLong();
             if (!checkRateLimit(connection, session, message, now)) return;
             ControlResult cached = session.results.get(message.requestId);
@@ -270,6 +365,14 @@ public final class LobbyServer extends WebSocketServer {
             }
             if ("INPUT".equals(message.type)) {
                 input(connection, session, message);
+                return;
+            }
+            if (dualMode && "FIELD_POSE".equals(message.type)) {
+                fieldPose(connection, session, message);
+                return;
+            }
+            if (dualMode && "FIELD_INTENT".equals(message.type)) {
+                fieldIntent(connection, session, message);
                 return;
             }
             if ("RESULT_ACK".equals(message.type)) {
@@ -312,7 +415,7 @@ public final class LobbyServer extends WebSocketServer {
                     log.info("[HANDSHAKE] Handshake completed: sessionId={}, playerId={}, clientSeq={}",
                             session.id, session.playerId, message.seq);
                     reply(connection, session, message, "WELCOME", fields("sessionId", session.id,
-                            "playerId", session.playerId, "protocolVersion", Protocol.VERSION,
+                            "playerId", session.playerId, "protocolVersion", protocolVersion(),
                             "mapHash", data.mapHash, "configHash", data.configHash,
                             "heartbeatMs", 1000, "disconnectMs", DISCONNECT_MS));
                 }
@@ -320,6 +423,14 @@ public final class LobbyServer extends WebSocketServer {
             case "JOIN_ROOM": join(connection, session, message); break;
             case "SELECT_ROLE": selectRole(connection, session, message); break;
             case "SET_READY": setReady(connection, session, message); break;
+            case "SET_MODE":
+                if (dualMode) setMode(connection, session, message);
+                else reject(connection, session, message, "INVALID_PHASE", "Action is unavailable in this phase", false);
+                break;
+            case "SUBMIT_FIELD_MAP":
+                if (dualMode) submitFieldMap(connection, session, message);
+                else reject(connection, session, message, "INVALID_PHASE", "Action is unavailable in this phase", false);
+                break;
             case "HEARTBEAT":
                 validPacket(connection, session);
                 flushHealth(session);
@@ -349,6 +460,10 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "INVALID_PHASE", "Input requires a running match", false);
             return;
         }
+        if (dualMode && room.mode != GameMode.CLASSIC) {
+            reject(connection, session, message, "WRONG_MODE", "Classic input requires CLASSIC mode", false);
+            return;
+        }
         if (!room.matchId.equals(message.matchId)) {
             reject(connection, session, message, "STALE_MATCH", "Input belongs to another match", false);
             return;
@@ -366,8 +481,162 @@ public final class LobbyServer extends WebSocketServer {
         reject(connection, session, message, error, "Input was not accepted", false);
     }
 
+    private void fieldPose(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        Room room = rooms.get(session.roomId);
+        if (room == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        if (room.mode != GameMode.FIELD) {
+            reject(connection, session, message, "WRONG_MODE", "Field pose requires FIELD mode", false);
+            return;
+        }
+        if (session.departing) {
+            return;
+        }
+        long now = clock.getAsLong();
+        if (room.phase == RoomPhase.FINISHED) {
+            reject(connection, session, message, "INVALID_PHASE", "Match has finished", false);
+            return;
+        }
+        if (room.phase == RoomPhase.RUNNING) {
+            if (message.matchId == null) {
+                // Per 02 §3.2 #4: quietly drop pre-match poses still in flight across transition.
+                return;
+            }
+            if (!Objects.equals(room.matchId, message.matchId)) {
+                reportRateLimitedError(connection, session, message, "STALE_MATCH", "Pose belongs to another match",
+                        now, session.lastStaleMatchReport, ts -> session.lastStaleMatchReport = ts);
+                return;
+            }
+        } else {
+            if (message.matchId != null) {
+                reject(connection, session, message, "INVALID_PHASE", "No running match", false);
+                return;
+            }
+            if (room.fieldMap == null) {
+                reject(connection, session, message, "FIELD_MAP_REQUIRED", "Submit a field map first", false);
+                return;
+            }
+            if (session.role == null) {
+                reject(connection, session, message, "ROLE_REQUIRED", "Select a role first", false);
+                return;
+            }
+        }
+
+        FieldPoseBody body = modeCodec.body(message, FieldPoseBody.class);
+        if (body.modeRevision() != room.modeRevision || body.fieldRevision() != room.fieldRevision) {
+            reportRateLimitedError(connection, session, message, "STALE_FIELD_MAP", "Pose revision does not match room",
+                    now, session.lastStaleMapReport, ts -> session.lastStaleMapReport = ts);
+            return;
+        }
+
+        if (room.phase == RoomPhase.RUNNING) {
+            String err = room.fieldMatch.pose(session.playerId, body, now);
+            if (err == null) {
+                validPacket(connection, session);
+                return;
+            }
+            if ("STALE_POSE".equals(err)) {
+                reportRateLimitedError(connection, session, message, "STALE_POSE", "Pose sequence must increase",
+                        now, session.lastStalePoseReport, ts -> session.lastStalePoseReport = ts);
+                return;
+            }
+            reject(connection, session, message, err, "Field pose was not accepted", false);
+            return;
+        }
+
+        String semanticError = FieldPoseTracker.validateBody(body, session.role);
+        if (semanticError != null) {
+            reject(connection, session, message, semanticError, "Field pose was not accepted", false);
+            return;
+        }
+        if (body.poseSeq() <= session.poseTracker.lastPoseSeq()) {
+            reportRateLimitedError(connection, session, message, "STALE_POSE", "Pose sequence must increase",
+                    now, session.lastStalePoseReport, ts -> session.lastStalePoseReport = ts);
+            return;
+        }
+        validPacket(connection, session);
+        session.poseTracker.accept(body, now);
+
+        FieldReady updated = session.poseTracker.evaluateReady(
+                room.fieldMap, fieldRules, fieldGeometry, session.role, now);
+        boolean readyChanged = !Objects.equals(session.lastFieldReady, updated);
+        if (room.phase == RoomPhase.COUNTDOWN && !canStart(room, now)) {
+            clearPreparation(room);
+            room.revision++;
+            broadcastRoom(session.roomId);
+        } else {
+            if (room.phase == RoomPhase.LOBBY && session.ready && !isFieldPlayerStartable(room, session, now)) {
+                session.ready = false;
+                readyChanged = true;
+            }
+            if (readyChanged) {
+                room.revision++;
+                broadcastRoom(session.roomId);
+            }
+        }
+    }
+
+    private void fieldIntent(WebSocket connection, Session session, WireCodec.Message message) {
+        Room room = session.roomId == null ? null : rooms.get(session.roomId);
+        if (room == null) {
+            reject(connection, session, message, "INVALID_PHASE", "Intent requires a running match", false);
+            return;
+        }
+        if (room.mode != GameMode.FIELD) {
+            reject(connection, session, message, "WRONG_MODE", "Field intent requires FIELD mode", false);
+            return;
+        }
+        if (room.phase != RoomPhase.RUNNING || room.fieldMatch == null) {
+            reject(connection, session, message, "INVALID_PHASE", "Intent requires a running match", false);
+            return;
+        }
+        long now = clock.getAsLong();
+        if (!Objects.equals(room.matchId, message.matchId)) {
+            reportRateLimitedError(connection, session, message, "STALE_MATCH", "Intent belongs to another match",
+                    now, session.lastStaleMatchReport, ts -> session.lastStaleMatchReport = ts);
+            return;
+        }
+        if (session.departing) {
+            return;
+        }
+        com.lightchase.contracts.field.FieldIntentBody body =
+                modeCodec.body(message, com.lightchase.contracts.field.FieldIntentBody.class);
+        String error = room.fieldMatch.intent(
+                session.playerId, body.intentSeq(), body.interactHeld(), body.dropId(), now);
+        if (error == null) {
+            validPacket(connection, session);
+            return;
+        }
+        if ("STALE_INPUT".equals(error)) {
+            if (session.lastStaleInputReport != null && now - session.lastStaleInputReport < 1000) return;
+            session.lastStaleInputReport = now;
+        }
+        reject(connection, session, message, error, "Field intent was not accepted", false);
+    }
+
+    private void reportRateLimitedError(
+            WebSocket connection,
+            Session session,
+            WireCodec.Message message,
+            String code,
+            String detail,
+            long now,
+            Long lastAt,
+            java.util.function.LongConsumer recordAt) {
+        if (lastAt != null && now - lastAt < 1000) return;
+        recordAt.accept(now);
+        reject(connection, session, message, code, detail, false);
+    }
+
     private boolean checkRateLimit(WebSocket connection, Session session, WireCodec.Message message, long now) {
-        if ("INPUT".equals(message.type)) {
+        if ("INPUT".equals(message.type)
+                || (dualMode && ("FIELD_POSE".equals(message.type) || "FIELD_INTENT".equals(message.type)))) {
             if (now - session.inputWindowStart >= 1000) {
                 if (session.inputCount <= 60) session.inputViolationStart = null;
                 session.inputWindowStart = now;
@@ -487,13 +756,22 @@ public final class LobbyServer extends WebSocketServer {
             room.phase = RoomPhase.LOBBY;
             room.matchId = null;
             room.match = null;
+            room.fieldMatch = null;
             room.result = null;
+            if (dualMode && room.mode == GameMode.FIELD) {
+                room.fieldMap = null;
+                room.fieldRevision++;
+            }
             for (WebSocket peer : room.members) {
                 Session s = sessions.get(peer);
                 if (s != null) {
                     s.ready = false;
                     s.returned = false;
                     s.resultAcked = false;
+                    s.lastFieldReady = null;
+                    if (dualMode && room.mode == GameMode.FIELD) {
+                        s.poseTracker.clearSample();
+                    }
                 }
             }
             room.revision++;
@@ -530,15 +808,114 @@ public final class LobbyServer extends WebSocketServer {
                 reject(connection, session, message, "ROOM_BUSY", "Room is not in the lobby", false);
                 return;
             }
-            if (room == null) { room = new Room(); rooms.put(id, room); }
+            if (room == null) {
+                room = new Room();
+                room.hostPlayerId = session.playerId;
+                rooms.put(id, room);
+            } else if (room.hostPlayerId == null && room.members.isEmpty()) {
+                room.hostPlayerId = session.playerId;
+            }
             room.members.add(connection);
             room.revision++;
             session.roomId = id;
+            session.poseTracker.clearSample();
+            session.lastFieldReady = null;
             log.info("[ROOM] Player {} joined roomId={}, revision={}, members={}",
                     session.playerId, id, room.revision, room.members.size());
             ack(connection, session, message);
             broadcastRoom(id);
         }
+    }
+
+    private void setMode(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        Room room = rooms.get(session.roomId);
+        if (room.phase != RoomPhase.LOBBY) {
+            reject(connection, session, message, "INVALID_PHASE", "Mode can only be changed in LOBBY", false);
+            return;
+        }
+        if (!Objects.equals(room.hostPlayerId, session.playerId)) {
+            reject(connection, session, message, "NOT_ROOM_HOST", "Only the room host can change mode", false);
+            return;
+        }
+        GameMode target = GameMode.valueOf(WireCodec.string(message.body, "mode"));
+        if (room.mode == target) {
+            ack(connection, session, message);
+            sendRoom(connection, session);
+            return;
+        }
+        room.mode = target;
+        room.modeRevision++;
+        room.fieldRevision++;
+        room.fieldMap = null;
+        clearPreparation(room);
+        for (WebSocket peer : room.members) {
+            Session s = sessions.get(peer);
+            if (s != null) {
+                s.poseTracker.clearSample();
+                s.lastFieldReady = null;
+            }
+        }
+        room.revision++;
+        ack(connection, session, message);
+        broadcastRoom(session.roomId);
+    }
+
+    private void submitFieldMap(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        Room room = rooms.get(session.roomId);
+        if (room.mode != GameMode.FIELD) {
+            reject(connection, session, message, "WRONG_MODE", "Submitting a field map requires FIELD mode", false);
+            return;
+        }
+        if (room.phase != RoomPhase.LOBBY) {
+            reject(connection, session, message, "INVALID_PHASE", "Map can only be submitted in LOBBY", false);
+            return;
+        }
+        if (!Objects.equals(room.hostPlayerId, session.playerId)) {
+            reject(connection, session, message, "NOT_ROOM_HOST", "Only the room host can submit the field map", false);
+            return;
+        }
+        ModeWireCodec.SubmitFieldMapBody body = modeCodec.body(message, ModeWireCodec.SubmitFieldMapBody.class);
+        if (body.baseFieldRevision() != room.fieldRevision) {
+            reject(connection, session, message, "STALE_FIELD_MAP", "Base field revision is stale", false);
+            return;
+        }
+        FieldGeometry geometry;
+        FieldMapDraft canonical;
+        String mapHash;
+        try {
+            geometry = Objects.requireNonNull(
+                    fieldGeometry.validateAndCompile(body.draft(), fieldRules),
+                    "FieldGeometry");
+            canonical = FieldMapCanonicalizer.canonicalize(body.draft());
+            mapHash = FieldMapCanonicalizer.sha256Hex(canonical);
+        } catch (FieldMapException ex) {
+            reject(connection, session, message, "INVALID_FIELD_MAP", ex.path() + ": " + ex.getMessage(), false);
+            return;
+        } catch (IllegalArgumentException ex) {
+            reject(connection, session, message, "INVALID_FIELD_MAP", ex.getMessage(), false);
+            return;
+        }
+        room.fieldMap = new FieldMap(canonical, mapHash, geometry);
+        room.fieldRevision++;
+        clearPreparation(room);
+        for (WebSocket peer : room.members) {
+            Session s = sessions.get(peer);
+            if (s != null) {
+                s.poseTracker.clearSample();
+                s.lastFieldReady = null;
+            }
+        }
+        room.revision++;
+        ack(connection, session, message);
+        broadcastRoom(session.roomId);
     }
 
     private void selectRole(WebSocket connection, Session session, WireCodec.Message message) {
@@ -559,6 +936,10 @@ public final class LobbyServer extends WebSocketServer {
         session.role = role;
         if (changed) {
             clearPreparation(room);
+            if (dualMode && room.mode == GameMode.FIELD) {
+                session.poseTracker.clearSample();
+                session.lastFieldReady = null;
+            }
             room.revision++;
         }
         log.info("[ROOM] Player {} selected role {} in roomId={}, revision={}",
@@ -585,15 +966,39 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "ROLE_REQUIRED", "Select a role before preparing", false);
             return;
         }
+        long now = clock.getAsLong();
+        if (ready && dualMode && room.mode == GameMode.FIELD) {
+            if (room.fieldMap == null) {
+                reject(connection, session, message, "FIELD_MAP_REQUIRED", "Submit a field map before preparing", false);
+                return;
+            }
+            FieldReady fr = session.poseTracker.evaluateReady(
+                    room.fieldMap, fieldRules, fieldGeometry, session.role, now);
+            if (fr.poseStatus() != PoseStatus.VALID) {
+                reject(connection, session, message, "START_NOT_READY",
+                        "Pose status is not VALID (" + fr.poseStatus() + ")", false);
+                return;
+            }
+            if (!fr.inStartZone()) {
+                reject(connection, session, message, "START_NOT_READY",
+                        "Move into your start zone before preparing", false);
+                return;
+            }
+            if (!fr.aimReady()) {
+                reject(connection, session, message, "START_NOT_READY",
+                        "Police aim direction is not ready", false);
+                return;
+            }
+        }
         boolean changed = session.ready != ready;
         if (changed) {
             if (!ready) clearPreparation(room);
             else {
                 session.ready = true;
-                if (canStart(room)) {
+                if (canStart(room, now)) {
                     room.phase = RoomPhase.COUNTDOWN;
-                    room.countdownStartedAt = room.countdownBroadcastAt = clock.getAsLong();
-                    room.countdownRemainingMs = countdownDurationMs();
+                    room.countdownStartedAt = room.countdownBroadcastAt = now;
+                    room.countdownRemainingMs = countdownDurationMs(room);
                     log.info("[STATE_TRANSITION] roomId={} phase transition: LOBBY -> COUNTDOWN, durationMs={}, revision={}",
                             session.roomId, room.countdownRemainingMs, room.revision + 1);
                 }
@@ -606,17 +1011,31 @@ public final class LobbyServer extends WebSocketServer {
         if (changed) broadcastRoom(session.roomId); else sendRoom(connection, session);
     }
 
-    private boolean canStart(Room room) {
+    private boolean canStart(Room room, long now) {
         if (room.members.size() != 2) return false;
         Session first = sessions.get(room.members.get(0));
         Session second = sessions.get(room.members.get(1));
-        return first != null && second != null && first.ready && second.ready
+        boolean baseReady = first != null && second != null && first.ready && second.ready
                 && first.role != null && second.role != null && first.role != second.role
                 && data.mapHash.equals(first.mapHash) && data.mapHash.equals(second.mapHash)
                 && data.configHash.equals(first.configHash) && data.configHash.equals(second.configHash);
+        if (!baseReady) return false;
+        if (dualMode && room.mode == GameMode.FIELD) {
+            if (room.fieldMap == null) return false;
+            return isFieldPlayerStartable(room, first, now) && isFieldPlayerStartable(room, second, now);
+        }
+        return true;
     }
 
-    private int countdownDurationMs() {
+    private boolean isFieldPlayerStartable(Room room, Session s, long now) {
+        FieldReady fr = s.poseTracker.evaluateReady(room.fieldMap, fieldRules, fieldGeometry, s.role, now);
+        return fr.poseStatus() == PoseStatus.VALID && fr.inStartZone() && fr.aimReady();
+    }
+
+    private int countdownDurationMs(Room room) {
+        if (dualMode && room.mode == GameMode.FIELD) {
+            return fieldRules.countdownMs();
+        }
         return (data.rules.countdownTicks * 1000 + data.rules.tickRate - 1) / data.rules.tickRate;
     }
 
@@ -643,40 +1062,70 @@ public final class LobbyServer extends WebSocketServer {
                 if (!peer.isOpen()) remove(peer);
             }
             if (rooms.get(id) != room || room.phase != RoomPhase.COUNTDOWN) continue;
-            if (!canStart(room)) {
+            if (!canStart(room, now)) {
                 clearPreparation(room);
                 room.revision++;
                 broadcastRoom(id);
                 continue;
             }
             long elapsed = Math.max(0, now - room.countdownStartedAt);
-            // 90 integer ticks at 30Hz, independently of the 100ms presentation cadence.
-            long ticks = elapsed >= countdownDurationMs() ? data.rules.countdownTicks
-                    : elapsed * data.rules.tickRate / 1000;
-            if (ticks >= data.rules.countdownTicks) startMatch(id, room, now);
-            else if (now - room.countdownBroadcastAt >= COUNTDOWN_BROADCAST_MS) {
-                room.countdownRemainingMs = (int) ((data.rules.countdownTicks - ticks) * 1000 / data.rules.tickRate);
-                // Keep deadlines anchored to the countdown, not to the last task's actual run time.
-                // A late update coalesces missed presentation slots without drifting future deadlines.
-                room.countdownBroadcastAt = room.countdownStartedAt
-                        + elapsed / COUNTDOWN_BROADCAST_MS * COUNTDOWN_BROADCAST_MS;
-                room.revision++;
-                broadcastRoom(id);
+            if (dualMode && room.mode == GameMode.FIELD) {
+                int durationMs = countdownDurationMs(room);
+                if (elapsed >= durationMs) {
+                    startMatch(id, room, now);
+                } else if (now - room.countdownBroadcastAt >= COUNTDOWN_BROADCAST_MS) {
+                    room.countdownRemainingMs = (int) Math.max(0L, durationMs - elapsed);
+                    room.countdownBroadcastAt = room.countdownStartedAt
+                            + elapsed / COUNTDOWN_BROADCAST_MS * COUNTDOWN_BROADCAST_MS;
+                    room.revision++;
+                    broadcastRoom(id);
+                }
+            } else {
+                // 90 integer ticks at 30Hz, independently of the 100ms presentation cadence.
+                long ticks = elapsed >= countdownDurationMs(room) ? data.rules.countdownTicks
+                        : elapsed * data.rules.tickRate / 1000;
+                if (ticks >= data.rules.countdownTicks) startMatch(id, room, now);
+                else if (now - room.countdownBroadcastAt >= COUNTDOWN_BROADCAST_MS) {
+                    room.countdownRemainingMs = (int) ((data.rules.countdownTicks - ticks) * 1000 / data.rules.tickRate);
+                    // Keep deadlines anchored to the countdown, not to the last task's actual run time.
+                    // A late update coalesces missed presentation slots without drifting future deadlines.
+                    room.countdownBroadcastAt = room.countdownStartedAt
+                            + elapsed / COUNTDOWN_BROADCAST_MS * COUNTDOWN_BROADCAST_MS;
+                    room.revision++;
+                    broadcastRoom(id);
+                }
             }
         }
     }
 
     private void startMatch(String id, Room room, long now) {
-        String police = null, thief = null;
+        Session policeSession = null, thiefSession = null;
         for (WebSocket peer : room.members) {
             Session session = sessions.get(peer);
-            if (session.role == Role.POLICE) police = session.playerId;
-            else thief = session.playerId;
+            if (session.role == Role.POLICE) policeSession = session;
+            else thiefSession = session;
         }
+        String police = policeSession.playerId;
+        String thief = thiefSession.playerId;
         try {
             String matchId = UUID.randomUUID().toString();
             MatchInit init = new MatchInit(matchId, police, thief);
-            room.match = new MatchRuntime(engineFactory.create(data.map, data.rules, init), init, data.rules.tickRate, now);
+            if (dualMode && room.mode == GameMode.FIELD) {
+                FieldLivePose policeLive = policeSession.poseTracker.toLivePose(
+                        room.fieldMap, fieldRules, fieldGeometry, Role.POLICE, now);
+                FieldLivePose thiefLive = thiefSession.poseTracker.toLivePose(
+                        room.fieldMap, fieldRules, fieldGeometry, Role.THIEF, now);
+                FieldMatchEngine engine = Objects.requireNonNull(
+                        fieldEngineFactory.create(room.fieldMap, fieldRules, room.fieldRevision, init, policeLive, thiefLive),
+                        "FieldMatchEngine");
+                room.fieldMatch = new FieldMatchRuntime(
+                        engine, room.fieldMap, fieldRules, fieldGeometry, init,
+                        policeSession.poseTracker, thiefSession.poseTracker, now);
+                room.match = null;
+            } else {
+                room.match = new MatchRuntime(engineFactory.create(data.map, data.rules, init), init, data.rules.tickRate, now);
+                room.fieldMatch = null;
+            }
             room.matchId = matchId;
             room.phase = RoomPhase.RUNNING;
             room.countdownRemainingMs = 0;
@@ -686,12 +1135,18 @@ public final class LobbyServer extends WebSocketServer {
                 if (session != null) {
                     session.returned = false;
                     session.resultAcked = false;
+                    session.lastFieldReady = null;
                 }
             }
-            log.info("[STATE_TRANSITION] roomId={} matchId={} phase transition: COUNTDOWN -> RUNNING, police={}, thief={}, revision={}",
-                    id, matchId, police, thief, room.revision);
+            log.info("[STATE_TRANSITION] roomId={} matchId={} phase transition: COUNTDOWN -> RUNNING, mode={}, police={}, thief={}, revision={}",
+                    id, matchId, room.mode, police, thief, room.revision);
             broadcastRoom(id);
-            sendViews(room, now);
+            if (dualMode && room.mode == GameMode.FIELD) {
+                // Per 02 §2.2: enqueue tick=0 initial snapshot reliably after RUNNING ROOM_STATE.
+                sendFieldViews(room, now, true, false);
+            } else {
+                sendViews(room, now);
+            }
         } catch (RuntimeException ex) {
             // Do not invent a game result if creation/projection failed. Isolate this room.
             log.error("[MATCH_ERROR] Match startup failed for roomId={}: {}", id, ex.getMessage(), ex);
@@ -704,10 +1159,28 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     private void sendViews(Room room, long now) {
+        if (dualMode && room.mode == GameMode.FIELD) {
+            sendFieldViews(room, now, false, false);
+            return;
+        }
         for (WebSocket peer : new ArrayList<>(room.members)) {
             Session session = sessions.get(peer);
             if (session != null) send(peer, session, "SNAPSHOT", null, room.matchId,
                     room.match.viewFor(session.playerId, now));
+        }
+    }
+
+    private void sendFieldViews(Room room, long now, boolean reliable, boolean thiefOnly) {
+        for (WebSocket peer : new ArrayList<>(room.members)) {
+            Session session = sessions.get(peer);
+            if (session == null) continue;
+            if (thiefOnly && session.role != Role.THIEF) continue;
+            Object body = room.fieldMatch.snapshotFor(session.playerId, now);
+            if (reliable) {
+                sendReliable(peer, session, "FIELD_SNAPSHOT", null, room.matchId, body);
+            } else {
+                send(peer, session, "FIELD_SNAPSHOT", null, room.matchId, body);
+            }
         }
     }
 
@@ -720,13 +1193,30 @@ public final class LobbyServer extends WebSocketServer {
                 if (!peer.isOpen()) disconnected(peer);
             }
             try {
-                room.match.pump(now, step -> {
-                    if (step.ended) finishMatch(entry.getKey(), room, step.result, now);
-                    else if (step.visibilityChanged || step.tick % 2 == 0) sendViews(room, now);
-                });
+                if (dualMode && room.mode == GameMode.FIELD) {
+                    room.fieldMatch.pump(now, step -> {
+                        if (step.result() != null) {
+                            finishMatch(entry.getKey(), room, step.result(), now);
+                        } else if (step.marksChanged() || step.tick() % 2 == 0) {
+                            sendFieldViews(room, now, false, false);
+                        } else if (step.policeBlipVisibilityChanged()) {
+                            sendFieldViews(room, now, false, true);
+                        }
+                    });
+                } else {
+                    room.match.pump(now, step -> {
+                        if (step.ended) finishMatch(entry.getKey(), room, step.result, now);
+                        else if (step.visibilityChanged || step.tick % 2 == 0) sendViews(room, now);
+                    });
+                }
             } catch (RuntimeException ex) {
                 log.error("[MATCH_ERROR] Match runtime error in roomId={}, matchId={}: {}", entry.getKey(), room.matchId, ex.getMessage(), ex);
-                try { finishMatch(entry.getKey(), room, room.match.abort(), now); }
+                try {
+                    MatchResult aborted = (dualMode && room.mode == GameMode.FIELD)
+                            ? room.fieldMatch.abort()
+                            : room.match.abort();
+                    finishMatch(entry.getKey(), room, aborted, now);
+                }
                 catch (RuntimeException abortFailure) {
                     // An unavailable engine cannot confirm any winner, including a fabricated abort.
                     rooms.remove(entry.getKey());
@@ -753,6 +1243,7 @@ public final class LobbyServer extends WebSocketServer {
         for (WebSocket peer : new ArrayList<>(room.members)) {
             Session session = sessions.get(peer);
             if (session != null) {
+                session.pendingSnapshot = null; // Per 02 §4: GAME_OVER discards unsent snapshots.
                 session.resultAcked = false;
                 session.returned = false;
                 session.lastGameOverSentAt = now;
@@ -838,7 +1329,12 @@ public final class LobbyServer extends WebSocketServer {
 
     private void transmit(WebSocket connection, Session session, String type, String requestId, String matchId, Object body) {
         try {
-            connection.send(codec.encode(type, ++session.outSeq, requestId, matchId, body));
+            long nextSeq = session.outSeq + 1;
+            String frame = dualMode
+                    ? modeCodec.encodeServer(type, nextSeq, requestId, matchId, body)
+                    : codec.encode(type, nextSeq, requestId, matchId, body);
+            session.outSeq = nextSeq;
+            connection.send(frame);
         } catch (WebsocketNotConnectedException ex) {
             disconnected(connection);
         }
@@ -856,11 +1352,23 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    private void sendReliable(WebSocket connection, Session session, String type, String requestId, String matchId, Object body) {
+        if (!connection.isOpen()) { disconnected(connection); return; }
+        drainOutbound(connection, session);
+        if (outboundQueueSize(connection) >= MAX_OUTBOUND_CONTROL) {
+            log.warn("[BACKPRESSURE] Outbound control queue overflow (>= {}) for playerId={}, closing connection",
+                    MAX_OUTBOUND_CONTROL, session.playerId);
+            close(connection, 1008, "OUTBOUND_QUEUE_OVERFLOW");
+            return;
+        }
+        transmit(connection, session, type, requestId, matchId, body);
+    }
+
     private void send(WebSocket connection, Session session, String type, String requestId, String matchId, Object body) {
         if (!connection.isOpen()) { disconnected(connection); return; }
         drainOutbound(connection, session);
 
-        if ("SNAPSHOT".equals(type)) {
+        if ("SNAPSHOT".equals(type) || "FIELD_SNAPSHOT".equals(type)) {
             if (!isBuffered(connection) && session.pendingSnapshot == null) {
                 transmit(connection, session, type, requestId, matchId, body);
             } else {
@@ -888,11 +1396,53 @@ public final class LobbyServer extends WebSocketServer {
                 data.configHash, room.matchId, room.countdownRemainingMs, players);
     }
 
+    private ModeRoomState modeState(String id, Room room, long now) {
+        boolean inMatch = room.phase == RoomPhase.RUNNING || room.phase == RoomPhase.FINISHED;
+        List<ModeRoomPlayer> players = new ArrayList<>();
+        for (WebSocket peer : room.members) {
+            Session session = sessions.get(peer);
+            FieldReady fr = null;
+            if (room.mode == GameMode.FIELD && session.role != null && !inMatch) {
+                fr = session.poseTracker.evaluateReady(
+                        room.fieldMap, fieldRules, fieldGeometry, session.role, now);
+                session.lastFieldReady = fr;
+            } else {
+                session.lastFieldReady = null;
+            }
+            players.add(new ModeRoomPlayer(
+                    session.playerId,
+                    session.role,
+                    session.ready,
+                    session.suspect ? "SUSPECT" : "CONNECTED",
+                    session.returned,
+                    fr));
+        }
+        return new ModeRoomState(
+                id,
+                room.revision,
+                room.phase,
+                room.mode,
+                room.hostPlayerId,
+                room.modeRevision,
+                room.fieldRevision,
+                data.map.mapId,
+                data.mapHash,
+                data.configHash,
+                room.mode == GameMode.FIELD ? room.fieldMap : null,
+                room.mode == GameMode.FIELD ? fieldRules : null,
+                room.matchId,
+                room.countdownRemainingMs,
+                players);
+    }
+
     private void sendRoom(WebSocket connection, Session session) {
         if (session.healthBroadcastPending) flushHealth(session);
         Room room = rooms.get(session.roomId);
         if (room != null && sessions.containsKey(connection)) {
-            send(connection, session, "ROOM_STATE", null, null, state(session.roomId, room));
+            Object body = dualMode
+                    ? modeState(session.roomId, room, clock.getAsLong())
+                    : state(session.roomId, room);
+            send(connection, session, "ROOM_STATE", null, null, body);
         }
     }
 
@@ -918,7 +1468,11 @@ public final class LobbyServer extends WebSocketServer {
         Room room = rooms.get(session.roomId);
         if (room != null && room.phase == RoomPhase.RUNNING && !session.departing) {
             session.departing = true;
-            room.match.depart(session.playerId, reason);
+            if (dualMode && room.mode == GameMode.FIELD && room.fieldMatch != null) {
+                room.fieldMatch.depart(session.playerId, reason);
+            } else if (room.match != null) {
+                room.match.depart(session.playerId, reason);
+            }
         }
     }
 
@@ -943,8 +1497,25 @@ public final class LobbyServer extends WebSocketServer {
             log.info("[ROOM] Room {} empty and destroyed", session.roomId);
             return;
         }
+        boolean hostTransferred = false;
+        if (Objects.equals(room.hostPlayerId, session.playerId)) {
+            Session nextHost = sessions.get(room.members.get(0));
+            room.hostPlayerId = nextHost != null ? nextHost.playerId : null;
+            hostTransferred = true;
+        }
         if (room.phase == RoomPhase.LOBBY || room.phase == RoomPhase.COUNTDOWN) {
             clearPreparation(room);
+            if (dualMode && room.mode == GameMode.FIELD && hostTransferred) {
+                room.fieldMap = null;
+                room.fieldRevision++;
+                for (WebSocket peer : room.members) {
+                    Session s = sessions.get(peer);
+                    if (s != null) {
+                        s.poseTracker.clearSample();
+                        s.lastFieldReady = null;
+                    }
+                }
+            }
             room.revision++;
             broadcastRoom(session.roomId);
         } else if (room.phase == RoomPhase.FINISHED) {
@@ -1018,6 +1589,33 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    private void refreshFieldLobbyStates(long now) {
+        if (!dualMode) return;
+        for (Map.Entry<String, Room> entry : new ArrayList<>(rooms.entrySet())) {
+            String id = entry.getKey();
+            Room room = entry.getValue();
+            if (room.phase != RoomPhase.LOBBY || room.mode != GameMode.FIELD) continue;
+            boolean changed = false;
+            for (WebSocket peer : new ArrayList<>(room.members)) {
+                Session s = sessions.get(peer);
+                if (s == null || s.role == null) continue;
+                FieldReady fr = s.poseTracker.evaluateReady(
+                        room.fieldMap, fieldRules, fieldGeometry, s.role, now);
+                if (!Objects.equals(s.lastFieldReady, fr)) {
+                    changed = true;
+                }
+                if (s.ready && !isFieldPlayerStartable(room, s, now)) {
+                    s.ready = false;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                room.revision++;
+                broadcastRoom(id);
+            }
+        }
+    }
+
     private void expireSessions() {
         long now = clock.getAsLong();
         for (Map.Entry<WebSocket, Session> entry : new ArrayList<>(sessions.entrySet())) {
@@ -1025,6 +1623,7 @@ public final class LobbyServer extends WebSocketServer {
             if (sessions.containsKey(entry.getKey())) expire(entry.getKey(), entry.getValue(), now);
         }
         // Expire every session first, including a peer other than the sender, before deadline checks.
+        refreshFieldLobbyStates(now);
         advanceCountdowns(now);
         advanceMatches(now);
         advanceFinishedRooms(now);

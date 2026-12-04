@@ -1,0 +1,27 @@
+package com.lightchase.contracts.field;
+
+public record FieldRules(
+        int tickRate,
+        int durationTicks,
+        int countdownMs,
+        double beamRangeM,
+        double beamHalfAngleRad,
+        int beamMarkTicks,
+        int maxMarks,
+        int invisibleTicks,
+        int immuneTicks,
+        double observationRangeM,
+        double interactionRangeM,
+        int interactionTicks,
+        double spawnRangeM,
+        int poseMaxAgeMs,
+        int intentLeaseMs,
+        int wallThicknessMm,
+        int minAreaM2,
+        int maxAreaM2,
+        int maxSpanMm,
+        int maxVertices,
+        int maxWalls,
+        int maxDoors,
+        int minSegmentMm,
+        int minDoorWidthMm) {}
