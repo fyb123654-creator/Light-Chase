@@ -10,6 +10,7 @@ import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldMapChecks;
+import com.lightchase.client.field.FieldHandles;
 import com.lightchase.client.field.FieldSector;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.client.field.WallSegments;
@@ -45,6 +46,10 @@ final class FieldDemoPage {
     private boolean active;
     private boolean matchView;
     private boolean touchedLastFrame;
+    /** The fit used by the last frame, so a finger can be mapped back into metres. */
+    private FieldCoordinates.Fit lastFit;
+    /** The handle currently under the finger, or null. */
+    private FieldHandles.Hit drag;
     private String hint = "";
     private PointM blip;
 
@@ -80,16 +85,51 @@ final class FieldDemoPage {
             }
         }
         boolean touched = Gdx.input.isTouched();
+        float uiX = Gdx.input.getX() / Math.max(1f, ui.getScreenWidth()) * ui.getWorldWidth();
+        float uiY = (1f - Gdx.input.getY() / Math.max(1f, ui.getScreenHeight())) * ui.getWorldHeight();
+        PointM metres = toMetres(ui, Gdx.input.getX(), Gdx.input.getY());
+
         if (touched && !touchedLastFrame) {
-            PointM metres = toMetres(ui, Gdx.input.getX(), Gdx.input.getY());
+            drag = null;
             if (matchView) {
                 pose.placeAt(metres.x(), metres.y());
                 hint = "POSITION SET";
-            } else {
-                onTap(metres);
+            } else if (lastFit != null) {
+                drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, uiY, 56f);
+                if (drag.found()) {
+                    hint = "DRAGGING " + drag;
+                } else {
+                    onTap(metres);
+                }
             }
+        } else if (touched && drag != null && drag.found() && lastFit != null) {
+            moveHandle(FieldCoordinates.quantize(
+                    FieldCoordinates.worldX(lastFit, uiX), FieldCoordinates.worldY(lastFit, uiY)));
+        } else if (!touched && drag != null) {
+            drag = null;
         }
         touchedLastFrame = touched;
+    }
+
+    /** Applies a drag to whichever handle was grabbed. */
+    private void moveHandle(PointMm point) {
+        switch (drag.kind) {
+            case CORNER:
+                editor.moveBoundaryPoint(drag.cornerIndex, point);
+                break;
+            case WALL_A:
+                if (!editor.moveWallPoint(drag.wallId, false, point)) {
+                    hint = "WALL HAS A DOOR - DELETE IT FIRST";
+                }
+                break;
+            case WALL_B:
+                if (!editor.moveWallPoint(drag.wallId, true, point)) {
+                    hint = "WALL HAS A DOOR - DELETE IT FIRST";
+                }
+                break;
+            default:
+                break;
+        }
     }
 
     private void onTap(PointM metres) {
@@ -249,6 +289,7 @@ final class FieldDemoPage {
         float bandBottom = UiTheme.RULE2_TOP - 40f;
         float bandH = bandBottom - bandTop;
         FieldCoordinates.Fit fit = FieldCoordinates.fit(ring, w, bandH, 48f);
+        lastFit = fit;
         float lift = UiTheme.H - bandBottom;
 
         shapes.setColor(UiTheme.LINE);
