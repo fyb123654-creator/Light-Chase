@@ -417,6 +417,7 @@ final class FieldDemoPage {
         if (matchView) {
             drawBeam(shapes, fit, lift);
             drawHoldButton(shapes, w);
+            drawMinimap(shapes, w, ring, fit, lift);
             if (blip != null) {
                 shapes.setColor(POLICE_BLUE);
                 dot(shapes, fit, new PointMm((int) (blip.x() * 1000), (int) (blip.y() * 1000)), 11f, lift);
@@ -430,6 +431,60 @@ final class FieldDemoPage {
     }
 
     /** The cone in front of the player, drawn from the same range and angle the rules use. */
+    /**
+     * The same floor at thumbnail size in the top right, drawn from the same ring and wall bands so
+     * the two views cannot disagree about the shape of the room.
+     */
+    private void drawMinimap(ShapeRenderer shapes, float w, List<PointMm> ring,
+                             FieldCoordinates.Fit fit, float lift) {
+        float size = Math.min(w * 0.16f, 200f);
+        float left = w - UiTheme.MARGIN - size;
+        float bottom = UiTheme.H - UiTheme.RULE_TOP - 24f - size;
+
+        shapes.setColor(0.10f, 0.11f, 0.13f, 0.92f);
+        shapes.rect(left, bottom, size, size);
+
+        FieldCoordinates.Fit mini = FieldCoordinates.fit(ring, size, size, size * 0.08f);
+        shapes.setColor(UiTheme.LINE);
+        for (int i = 0; i < ring.size(); i++) {
+            thickLineMini(shapes, mini, ring.get(i), ring.get((i + 1) % ring.size()), 1.2f, left, bottom);
+        }
+        shapes.setColor(UiTheme.ACCENT);
+        for (Wall wall : editor.walls()) {
+            for (WallSegments.Piece piece : WallSegments.solid(wall)) {
+                thickLineMini(shapes, mini, piece.a, piece.b, 2.4f, left, bottom);
+            }
+        }
+        if (blip != null) {
+            shapes.setColor(POLICE_BLUE);
+            dotMini(shapes, mini, new PointMm((int) (blip.x() * 1000), (int) (blip.y() * 1000)),
+                    4f, left, bottom);
+        }
+        PointM self = pose.latest().position();
+        if (self != null) {
+            shapes.setColor(SELF_RED);
+            dotMini(shapes, mini, new PointMm((int) (self.x() * 1000), (int) (self.y() * 1000)),
+                    4f, left, bottom);
+        }
+    }
+
+    private static void dotMini(ShapeRenderer shapes, FieldCoordinates.Fit fit, PointMm p,
+                                float radius, float left, float bottom) {
+        shapes.circle(left + FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(p.xMm())),
+                bottom + FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(p.yMm())),
+                radius, 12);
+    }
+
+    private static void thickLineMini(ShapeRenderer shapes, FieldCoordinates.Fit fit,
+                                      PointMm a, PointMm b, float thickness,
+                                      float left, float bottom) {
+        float ax = left + FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(a.xMm()));
+        float ay = bottom + FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(a.yMm()));
+        float bx = left + FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(b.xMm()));
+        float by = bottom + FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(b.yMm()));
+        shapes.rectLine(ax, ay, bx, by, thickness);
+    }
+
     /** The single hold button, bottom right, the way the classic match draws HOLD. */
     private void drawHoldButton(ShapeRenderer shapes, float w) {
         float cx = w - UiTheme.MARGIN - 64f;
