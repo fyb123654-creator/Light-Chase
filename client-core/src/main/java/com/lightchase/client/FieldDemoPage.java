@@ -9,13 +9,29 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
+import com.lightchase.client.field.FieldClientState;
 import com.lightchase.client.field.FieldHandles;
 import com.lightchase.client.field.FieldSector;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.client.field.WallSegments;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldRules;
+import com.lightchase.contracts.RoomPhase;
+import com.lightchase.contracts.field.FieldGeometry;
+import com.lightchase.contracts.field.FieldMap;
+import com.lightchase.contracts.field.FieldPlayerView;
+import com.lightchase.contracts.field.FieldReady;
+import com.lightchase.contracts.field.FieldSelf;
+import com.lightchase.contracts.field.FieldSnapshot;
+import com.lightchase.contracts.field.FieldThief;
+import com.lightchase.contracts.field.AimStatus;
+import com.lightchase.contracts.field.GameMode;
+import com.lightchase.contracts.field.ModeRoomPlayer;
+import com.lightchase.contracts.field.ModeRoomState;
 import com.lightchase.contracts.field.PointM;
+import com.lightchase.contracts.field.PoliceBlip;
+import com.lightchase.contracts.field.PoseStatus;
+import com.lightchase.contracts.Protection;
 import com.lightchase.contracts.field.PointMm;
 import com.lightchase.contracts.field.Wall;
 
@@ -51,6 +67,9 @@ final class FieldDemoPage {
     private FieldHandles.Hit drag;
     private String hint = "";
     private PointM blip;
+    /** The same state object the real screen will use, fed from the local draft. */
+    private final FieldClientState client = new FieldClientState();
+    private long previewTick;
 
     boolean active() {
         return active;
@@ -160,12 +179,35 @@ final class FieldDemoPage {
             pose.requestAlignment();
             pose.placeAt(2.0, 2.0);
             blip = null;
+            publishPreview();
             hint = "TAP TO WALK";
         } else {
             pose.stop();
             blip = null;
             hint = "BACK TO EDITING";
         }
+    }
+
+    /** Feeds the state object the way a server would, so the page reads real contract types. */
+    private void publishPreview() {
+        FieldMap map = new FieldMap(editor.draft(), "preview-hash", new FieldGeometry(List.of()));
+        ModeRoomState room = new ModeRoomState("R-FIELD", 1, RoomPhase.RUNNING, GameMode.FIELD,
+                "p-self", 1, 1, "classic", "h", "h", map, rules, "m-preview", 0,
+                List.of(new ModeRoomPlayer("p-self", Role.THIEF, true, "CONNECTED", false,
+                        new FieldReady(PoseStatus.VALID, true, false))));
+        client.applyRoom(room);
+        client.applySnapshot(new FieldSnapshot(0, 0, snapshot(map)));
+    }
+
+    private FieldPlayerView snapshot(FieldMap map) {
+        PointM self = pose.latest().position() == null ? new PointM(0, 0) : pose.latest().position();
+        return new FieldPlayerView("m-preview", ++previewTick, 1, map.map() == null ? "" : "preview-hash",
+                Role.THIEF, (int) Math.max(0, (180 - previewTick) * 30), 0, 0, false,
+                new FieldSelf("p-self", self, PoseStatus.VALID, pose.latest().aimRad(),
+                        AimStatus.NOT_APPLICABLE),
+                blip == null ? null : new PoliceBlip(blip),
+                null, List.of(),
+                new FieldThief(null, Protection.NORMAL, 0, List.of(), List.of(), null));
     }
 
     private void demoRoom() {
@@ -228,7 +270,10 @@ final class FieldDemoPage {
 
     private String[] chipValues() {
         if (matchView) {
-            return new String[] {"6.7", "0 / 3", "0 / 3"};
+            return new String[] {
+                    String.format(java.util.Locale.ROOT, "%.1f", client.secondsLeft()),
+                    client.marks() + " / 3",
+                    client.delivered() + " / 3"};
         }
         return new String[] {
                 Integer.toString(editor.boundary().size()),

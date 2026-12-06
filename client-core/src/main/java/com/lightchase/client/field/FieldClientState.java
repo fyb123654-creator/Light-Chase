@@ -20,14 +20,14 @@ import com.lightchase.contracts.field.PoseStatus;
  * a snapshot of another match is dropped, a snapshot of an older map revision is dropped, and an
  * older tick never replaces a newer one.
  */
-final class FieldClientState {
+public final class FieldClientState {
 
     private ModeRoomState room;
     private FieldPlayerView view;
     private long acceptedTick = -1;
 
     /** Installs a new room. Any change that invalidates the running match clears the frame. */
-    void applyRoom(ModeRoomState next) {
+    public void applyRoom(ModeRoomState next) {
         if (next == null) {
             clear();
             return;
@@ -48,7 +48,7 @@ final class FieldClientState {
      *
      * @return true when the frame is now the one on screen
      */
-    boolean applySnapshot(FieldSnapshot snapshot) {
+    public boolean applySnapshot(FieldSnapshot snapshot) {
         if (snapshot == null || snapshot.view() == null || room == null
                 || room.mode() != GameMode.FIELD) {
             return false;
@@ -69,59 +69,59 @@ final class FieldClientState {
     }
 
     /** Leaving the room, losing the connection or finishing the match drops the frame at once. */
-    void clear() {
+    public void clear() {
         room = null;
         view = null;
         acceptedTick = -1;
     }
 
-    boolean isField() {
+    public boolean isField() {
         return room != null && room.mode() == GameMode.FIELD;
     }
 
-    ModeRoomState room() {
+    public ModeRoomState room() {
         return room;
     }
 
-    FieldPlayerView view() {
+    public FieldPlayerView view() {
         return view;
     }
 
-    FieldMap map() {
+    public FieldMap map() {
         return room == null ? null : room.fieldMap();
     }
 
     /** True when the host has published a map both players can work with. */
-    boolean hasMap() {
+    public boolean hasMap() {
         return map() != null;
     }
 
-    boolean amHost() {
+    public boolean amHost() {
         return room != null && room.hostPlayerId() != null
                 && room.hostPlayerId().equals(selfPlayerId());
     }
 
-    String selfPlayerId() {
+    public String selfPlayerId() {
         return view != null && view.self() != null ? view.self().playerId() : null;
     }
 
-    Role role() {
+    public Role role() {
         return view == null ? (room == null ? null : null) : view.role();
     }
 
-    double secondsLeft() {
+    public double secondsLeft() {
         if (view == null || room == null || room.fieldRules() == null) {
             return 0;
         }
         return Math.max(0.0, view.remainingTicks() / (double) room.fieldRules().tickRate());
     }
 
-    PoseStatus poseStatus() {
+    public PoseStatus poseStatus() {
         return view == null || view.self() == null ? PoseStatus.NO_POSE : view.self().poseStatus();
     }
 
     /** The position to draw the player at, or null when the pose is not usable. */
-    com.lightchase.contracts.field.PointM selfPosition() {
+    public com.lightchase.contracts.field.PointM selfPosition() {
         if (view == null || view.self() == null) {
             return null;
         }
@@ -132,16 +132,16 @@ final class FieldClientState {
      * The police marker the thief may draw, or null. The thief must not keep a marker once the
      * server stops sending one, so this returns exactly what the last frame carried.
      */
-    PoliceBlip policeBlip() {
+    public PoliceBlip policeBlip() {
         return view == null ? null : view.policeBlip();
     }
 
-    FieldInteraction interaction() {
+    public FieldInteraction interaction() {
         return view == null || view.thief() == null ? null : view.thief().interaction();
     }
 
     /** 0..1 of the current beam progress; the client never computes this itself. */
-    double beamProgress01() {
+    public double beamProgress01() {
         if (view == null || view.beam() == null) {
             return 0;
         }
@@ -152,16 +152,16 @@ final class FieldClientState {
         return Math.max(0, Math.min(1, beam.progressTicks() / (double) beam.requiredTicks()));
     }
 
-    boolean aimReady() {
+    public boolean aimReady() {
         return view != null && view.self() != null
                 && view.self().aimStatus() == com.lightchase.contracts.field.AimStatus.VALID;
     }
 
-    int marks() {
+    public int marks() {
         return view == null ? 0 : view.marks();
     }
 
-    int delivered() {
+    public int delivered() {
         return view == null ? 0 : view.deliveredCount();
     }
 
@@ -169,7 +169,7 @@ final class FieldClientState {
      * What the single hold button should read: the active target while accumulating, otherwise the
      * candidate, otherwise the block reason. Empty when there is nothing to interact with.
      */
-    String interactionLabel() {
+    public String interactionLabel() {
         FieldInteraction interaction = interaction();
         if (interaction == null) {
             return "";
@@ -182,7 +182,7 @@ final class FieldClientState {
     }
 
     /** True when the server says the finger must be lifted before the next action may start. */
-    boolean requiresRelease() {
+    public boolean requiresRelease() {
         FieldInteraction interaction = interaction();
         return interaction != null && interaction.requiresRelease();
     }
