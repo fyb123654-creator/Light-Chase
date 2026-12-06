@@ -1,6 +1,7 @@
 package com.lightchase.client;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.g2d.Batch;
@@ -9,6 +10,7 @@ import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldMapChecks;
+import com.lightchase.client.field.FieldSector;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.client.field.WallSegments;
 import com.lightchase.contracts.Role;
@@ -144,6 +146,8 @@ final class FieldDemoPage {
         ui.apply();
         float w = ui.getWorldWidth();
 
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
         shapes.setProjectionMatrix(ui.getCamera().combined);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         shapes.setColor(UiTheme.BG);
@@ -265,6 +269,7 @@ final class FieldDemoPage {
             dot(shapes, fit, p, 7f, lift);
         }
         if (matchView) {
+            drawBeam(shapes, fit, lift);
             if (blip != null) {
                 shapes.setColor(POLICE_BLUE);
                 dot(shapes, fit, new PointMm((int) (blip.x() * 1000), (int) (blip.y() * 1000)), 11f, lift);
@@ -274,6 +279,28 @@ final class FieldDemoPage {
                 shapes.setColor(SELF_RED);
                 dot(shapes, fit, new PointMm((int) (self.x() * 1000), (int) (self.y() * 1000)), 11f, lift);
             }
+        }
+    }
+
+    /** The cone in front of the player, drawn from the same range and angle the rules use. */
+    private void drawBeam(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+        PointM self = pose.latest().position();
+        Double aim = pose.latest().aimRad();
+        if (self == null || aim == null) {
+            return;
+        }
+        float originX = FieldCoordinates.screenX(fit, self.x());
+        float originY = FieldCoordinates.screenY(fit, self.y()) + lift;
+        float range = (float) (rules.beamRangeM() * fit.scale());
+        float[] fan = FieldSector.fan(originX, originY, aim, range, rules.beamHalfAngleRad(), 24);
+
+        shapes.setColor(0.72f, 0.88f, 1f, 0.13f);
+        for (int i = 2; i + 3 < fan.length; i += 2) {
+            shapes.triangle(fan[0], fan[1], fan[i], fan[i + 1], fan[i + 2], fan[i + 3]);
+        }
+        shapes.setColor(0.72f, 0.88f, 1f, 0.35f);
+        for (int i = 2; i + 3 < fan.length; i += 2) {
+            shapes.rectLine(fan[i], fan[i + 1], fan[i + 2], fan[i + 3], 1.2f);
         }
     }
 
