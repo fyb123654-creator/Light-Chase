@@ -299,6 +299,9 @@ final class FieldDemoPage {
                 UiTheme.KICKER_TOP, UiTheme.ACCENT);
         drawChipText(batch, fonts, w);
         drawActionText(batch, fonts, w);
+        if (matchView) {
+            drawHoldLabel(batch, fonts, w);
+        }
         String footer = problem() == null ? hint : problem();
         UiDraw.text(batch, fonts.mono, footer, UiTheme.MARGIN, UiTheme.FOOTER_TOP,
                 problem() == null ? UiTheme.MUTED : UiTheme.ACCENT, 1f);
@@ -355,6 +358,19 @@ final class FieldDemoPage {
 
     private float secondaryX(float w) {
         return UiTheme.MARGIN + UiTheme.CTA_W + 96f;
+    }
+
+    /** The word on the hold button, centred under it, exactly as the server named the action. */
+    private void drawHoldLabel(Batch batch, UiFonts fonts, float w) {
+        String label = FieldHold.label(client.interaction());
+        if (label.isEmpty()) {
+            return;
+        }
+        float cx = w - UiTheme.MARGIN - 64f;
+        float top = UiTheme.H - (UiTheme.H * 0.28f - 76f);
+        float width = UiDraw.width(fonts.cta, label, 1.5f);
+        UiDraw.text(batch, fonts.cta, label, cx - width / 2f, top,
+                FieldHold.pressable(client.interaction()) ? UiTheme.TEXT : UiTheme.MUTED, 1.5f);
     }
 
     private void drawActionText(Batch batch, UiFonts fonts, float w) {
