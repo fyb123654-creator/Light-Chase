@@ -183,6 +183,35 @@ public final class FieldEditorState {
      * Reversing a wall would invert every door distance on it, so the first version refuses while
      * the wall still carries doors - the caller deletes the doors or redraws the wall.
      */
+    /**
+     * Drags one end of a wall.
+     *
+     * <p>A wall that already carries doors is refused, exactly like reversal: every door is stored
+     * as a distance from the first endpoint, and moving an endpoint re-measures all of them.
+     * The host deletes the doors or redraws the wall instead.
+     *
+     * @param second true for the {@code b} end, false for {@code a}
+     * @return true when the wall moved
+     */
+    public boolean moveWallPoint(String wallId, boolean second, PointMm point) {
+        int index = wallIndex(wallId);
+        if (index < 0 || point == null) {
+            return false;
+        }
+        Wall wall = walls.get(index);
+        if (!wall.doors().isEmpty()) {
+            return false;
+        }
+        PointMm a = second ? wall.a() : point;
+        PointMm b = second ? point : wall.b();
+        if (a.xMm() == b.xMm() && a.yMm() == b.yMm()) {
+            return false;
+        }
+        pushUndo();
+        walls.set(index, new Wall(wall.id(), a, b, List.of()));
+        return true;
+    }
+
     public boolean canReverse(String wallId) {
         int index = wallIndex(wallId);
         return index >= 0 && walls.get(index).doors().isEmpty();

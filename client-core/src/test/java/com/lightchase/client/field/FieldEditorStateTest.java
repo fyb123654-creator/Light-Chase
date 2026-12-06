@@ -191,4 +191,56 @@ public class FieldEditorStateTest {
 
         assertEquals(2000, FieldEditorState.projectOntoWall(wall, new PointMm(2000, 1500)));
     }
+
+    @Test
+    public void aDoorlessWallCanHaveEitherEndDragged() {
+        FieldEditorState state = withRectangle();
+        String id = state.addWall(new PointMm(0, 2000), new PointMm(6000, 2000));
+
+        assertTrue(state.moveWallPoint(id, true, new PointMm(7000, 2500)));
+        assertEquals(new PointMm(7000, 2500), state.walls().get(0).b());
+        assertEquals("the other end stays", new PointMm(0, 2000), state.walls().get(0).a());
+
+        assertTrue(state.moveWallPoint(id, false, new PointMm(-500, 1500)));
+        assertEquals(new PointMm(-500, 1500), state.walls().get(0).a());
+    }
+
+    @Test
+    public void aWallWithDoorsRefusesToBeDragged() {
+        FieldEditorState state = withRectangle();
+        String id = state.addWall(new PointMm(0, 2000), new PointMm(6000, 2000));
+        state.addDoor(new PointMm(2000, 2000), new PointMm(3000, 2000));
+
+        assertFalse("moving an end would re-measure the door",
+                state.moveWallPoint(id, true, new PointMm(7000, 2000)));
+        assertEquals(new PointMm(6000, 2000), state.walls().get(0).b());
+    }
+
+    @Test
+    public void draggingAnEndOntoTheOtherIsRefused() {
+        FieldEditorState state = withRectangle();
+        String id = state.addWall(new PointMm(0, 2000), new PointMm(6000, 2000));
+
+        assertFalse(state.moveWallPoint(id, true, new PointMm(0, 2000)));
+        assertEquals(new PointMm(6000, 2000), state.walls().get(0).b());
+    }
+
+    @Test
+    public void draggingAnUnknownWallChangesNothing() {
+        FieldEditorState state = withRectangle();
+
+        assertFalse(state.moveWallPoint("W9", true, new PointMm(1000, 1000)));
+        assertTrue(state.walls().isEmpty());
+    }
+
+    @Test
+    public void aWallDragCanBeUndone() {
+        FieldEditorState state = withRectangle();
+        String id = state.addWall(new PointMm(0, 2000), new PointMm(6000, 2000));
+
+        state.moveWallPoint(id, true, new PointMm(7000, 2500));
+        state.undo();
+
+        assertEquals(new PointMm(6000, 2000), state.walls().get(0).b());
+    }
 }
