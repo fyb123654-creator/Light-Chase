@@ -4,6 +4,7 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.DoorGap;
 import com.lightchase.contracts.field.ExitSite;
 import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.MaterialSite;
 import com.lightchase.contracts.field.PointMm;
 import com.lightchase.contracts.field.RoleStart;
@@ -193,6 +194,17 @@ public final class FieldEditorState {
      * @param second true for the {@code b} end, false for {@code a}
      * @return true when the wall moved
      */
+    /**
+     * The first physical problem with the current draft, or null when it could be submitted.
+     *
+     * <p>The server still decides; this is what lets the host see the refusal while standing in the
+     * room, and it lives here rather than in the page so a test can ask the same question.
+     */
+    public String firstProblem(FieldRules rules) {
+        List<String> problems = FieldMapChecks.problems(draft(), rules);
+        return problems.isEmpty() ? null : problems.get(0);
+    }
+
     public boolean moveWallPoint(String wallId, boolean second, PointMm point) {
         int index = wallIndex(wallId);
         if (index < 0 || point == null) {

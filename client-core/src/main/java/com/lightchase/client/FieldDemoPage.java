@@ -9,7 +9,6 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
-import com.lightchase.client.field.FieldMapChecks;
 import com.lightchase.client.field.FieldHandles;
 import com.lightchase.client.field.FieldSector;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
@@ -217,10 +216,8 @@ final class FieldDemoPage {
         batch.end();
     }
 
-    /** The first physical problem with the draft, or null when it is submittable. */
     private String problem() {
-        List<String> problems = FieldMapChecks.problems(editor.draft(), rules);
-        return problems.isEmpty() ? null : problems.get(0);
+        return editor.firstProblem(rules);
     }
 
     private String[] chipLabels() {

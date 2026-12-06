@@ -243,4 +243,26 @@ public class FieldEditorStateTest {
 
         assertEquals(new PointMm(6000, 2000), state.walls().get(0).b());
     }
+
+    @Test
+    public void anIncompleteDraftReportsItsFirstProblem() {
+        FieldEditorState state = new FieldEditorState();
+
+        assertEquals("BOUNDARY_OPEN", state.firstProblem(TestRules.basic()));
+    }
+
+    @Test
+    public void aCompleteDraftReportsNothing() {
+        FieldEditorState state = new FieldEditorState();
+        state.addRectangleBoundary(new PointMm(0, 0), new PointMm(12000, 10000));
+        state.placeStart(Role.POLICE, new PointMm(1500, 1500));
+        state.placeStart(Role.THIEF, new PointMm(10000, 8000));
+        for (int i = 0; i < 3; i++) {
+            state.placeMaterial(i, new PointMm(2000 + i * 1000, 1200), new PointMm(9000, 8000));
+        }
+        state.placeExit(0, new PointMm(800, 9000));
+        state.placeExit(1, new PointMm(11200, 800));
+
+        assertNull(state.firstProblem(TestRules.basic()));
+    }
 }
