@@ -265,4 +265,39 @@ public class FieldEditorStateTest {
 
         assertNull(state.firstProblem(TestRules.basic()));
     }
+
+    @Test
+    public void aCornerCanBeRemovedWhileThreeRemain() {
+        FieldEditorState state = new FieldEditorState();
+        state.addBoundaryPoint(new PointMm(0, 0));
+        state.addBoundaryPoint(new PointMm(6000, 0));
+        state.addBoundaryPoint(new PointMm(6000, 5000));
+        state.addBoundaryPoint(new PointMm(0, 5000));
+
+        assertTrue(state.deleteBoundaryPoint(3));
+
+        assertEquals(3, state.boundary().size());
+        assertEquals(new PointMm(6000, 5000), state.boundary().get(2));
+    }
+
+    @Test
+    public void theRingNeverDropsBelowThreeCorners() {
+        FieldEditorState state = new FieldEditorState();
+        state.addBoundaryPoint(new PointMm(0, 0));
+        state.addBoundaryPoint(new PointMm(6000, 0));
+        state.addBoundaryPoint(new PointMm(6000, 5000));
+
+        assertFalse(state.deleteBoundaryPoint(0));
+        assertEquals(3, state.boundary().size());
+    }
+
+    @Test
+    public void removingACornerCanBeUndone() {
+        FieldEditorState state = withRectangle();
+
+        state.deleteBoundaryPoint(1);
+        state.undo();
+
+        assertEquals(4, state.boundary().size());
+    }
 }

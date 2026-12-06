@@ -200,6 +200,23 @@ public final class FieldEditorState {
      * <p>The server still decides; this is what lets the host see the refusal while standing in the
      * room, and it lives here rather than in the page so a test can ask the same question.
      */
+    /**
+     * Removes one corner of the boundary.
+     *
+     * <p>Refused while it would leave fewer than three corners: a two-point ring has no inside, and
+     * every later check would be answering a question about a shape that cannot hold a room.
+     *
+     * @return true when the corner was removed
+     */
+    public boolean deleteBoundaryPoint(int index) {
+        if (index < 0 || index >= boundary.size() || boundary.size() <= 3) {
+            return false;
+        }
+        pushUndo();
+        boundary.remove(index);
+        return true;
+    }
+
     public String firstProblem(FieldRules rules) {
         List<String> problems = FieldMapChecks.problems(draft(), rules);
         return problems.isEmpty() ? null : problems.get(0);

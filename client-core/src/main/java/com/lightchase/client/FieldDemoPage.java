@@ -101,6 +101,10 @@ final class FieldDemoPage {
                 editor.undo();
                 hint = "UNDONE";
             }
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
+                hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
+                        ? "CORNER REMOVED" : "THREE CORNERS ARE THE MINIMUM";
+            }
         }
         boolean touched = Gdx.input.isTouched();
         float uiX = Gdx.input.getX() / Math.max(1f, ui.getScreenWidth()) * ui.getWorldWidth();
