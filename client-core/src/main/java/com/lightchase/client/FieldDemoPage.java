@@ -8,8 +8,10 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
+import com.lightchase.client.field.FieldMapChecks;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.contracts.Role;
+import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PointMm;
 import com.lightchase.contracts.field.Wall;
@@ -32,6 +34,8 @@ final class FieldDemoPage {
     private static final Color SELF_RED = new Color(0.68f, 0.23f, 0.23f, 1f);
     private static final Color POLICE_BLUE = new Color(0.20f, 0.42f, 0.62f, 1f);
 
+    /** The bundled rules, so the editor checks the same limits the server will. */
+    private final FieldRules rules = com.lightchase.data.FieldDataFiles.bundledRules();
     private FieldEditorState editor = new FieldEditorState();
     private final SimulatedFieldPoseSource pose = new SimulatedFieldPoseSource(0L);
     private final List<PointMm> pending = new ArrayList<>();
@@ -149,7 +153,7 @@ final class FieldDemoPage {
         drawChips(shapes, w);
         drawMap(shapes, w);
         ShapeKit.rounded(shapes, UiTheme.MARGIN, UiTheme.yFromTop(UiTheme.CTA_TOP, UiTheme.CTA_H),
-                UiTheme.CTA_W, UiTheme.CTA_H, 8f, UiTheme.TEXT);
+                UiTheme.CTA_W, UiTheme.CTA_H, 8f, problem() == null ? UiTheme.TEXT : UiTheme.FAINT);
         UiDraw.underline(shapes, secondaryX(w), UiTheme.CTA_TOP + 34f, 132f);
         UiDraw.underline(shapes, secondaryX(w) + 196f, UiTheme.CTA_TOP + 34f, 78f);
         shapes.end();
@@ -162,8 +166,16 @@ final class FieldDemoPage {
                 UiTheme.KICKER_TOP, UiTheme.ACCENT);
         drawChipText(batch, fonts, w);
         drawActionText(batch, fonts, w);
-        UiDraw.text(batch, fonts.mono, hint, UiTheme.MARGIN, UiTheme.FOOTER_TOP, UiTheme.MUTED, 1f);
+        String footer = problem() == null ? hint : problem();
+        UiDraw.text(batch, fonts.mono, footer, UiTheme.MARGIN, UiTheme.FOOTER_TOP,
+                problem() == null ? UiTheme.MUTED : UiTheme.ACCENT, 1f);
         batch.end();
+    }
+
+    /** The first physical problem with the draft, or null when it is submittable. */
+    private String problem() {
+        List<String> problems = FieldMapChecks.problems(editor.draft(), rules);
+        return problems.isEmpty() ? null : problems.get(0);
     }
 
     private String[] chipLabels() {
@@ -179,7 +191,7 @@ final class FieldDemoPage {
         return new String[] {
                 Integer.toString(editor.boundary().size()),
                 Integer.toString(editor.walls().size()),
-                editor.boundaryClosed() ? "CLOSED" : "OPEN"};
+                problem() == null ? (editor.boundaryClosed() ? "CLOSED" : "OPEN") : "CHECK"};
     }
 
     private void drawChips(ShapeRenderer shapes, float w) {
