@@ -11,6 +11,7 @@ import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldClientState;
 import com.lightchase.client.field.FieldHandles;
+import com.lightchase.client.field.FieldHold;
 import com.lightchase.client.field.FieldSector;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.client.field.WallSegments;
@@ -28,6 +29,11 @@ import com.lightchase.contracts.field.AimStatus;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.field.ModeRoomPlayer;
 import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.InteractionType;
+import com.lightchase.contracts.field.FieldBlock;
+import com.lightchase.contracts.field.FieldInteraction;
+import com.lightchase.contracts.field.FieldTarget;
+import com.lightchase.contracts.field.MaterialSite;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PoliceBlip;
 import com.lightchase.contracts.field.PoseStatus;
@@ -203,6 +209,42 @@ final class FieldDemoPage {
         client.applySnapshot(new FieldSnapshot(0, 0, snapshot(map)));
     }
 
+    /** What the server would say this player can do where they stand. */
+    private FieldInteraction previewInteraction(PointM self) {
+        double reach = rules.interactionRangeM();
+        String bestId = null;
+        InteractionType bestType = null;
+        double bestDistance = reach;
+        for (MaterialSite site : editor.materials()) {
+            if (site.pickup() != null) {
+                double d = distance(self, site.pickup());
+                if (d <= bestDistance) {
+                    bestDistance = d;
+                    bestId = site.id();
+                    bestType = InteractionType.PICKUP;
+                }
+            }
+            if (site.delivery() != null) {
+                double d = distance(self, site.delivery());
+                if (d < bestDistance) {
+                    bestDistance = d;
+                    bestId = site.id();
+                    bestType = InteractionType.DELIVER;
+                }
+            }
+        }
+        if (bestId == null) {
+            return new FieldInteraction(null, null, 0, rules.interactionTicks(), false,
+                    FieldBlock.NO_TARGET);
+        }
+        return new FieldInteraction(new FieldTarget(bestType, bestId), null, 0,
+                rules.interactionTicks(), false, FieldBlock.NONE);
+    }
+
+    private static double distance(PointM self, PointMm point) {
+        return Math.hypot(self.x() - point.xMm() / 1000.0, self.y() - point.yMm() / 1000.0);
+    }
+
     private FieldPlayerView snapshot(FieldMap map) {
         PointM self = pose.latest().position() == null ? new PointM(0, 0) : pose.latest().position();
         return new FieldPlayerView("m-preview", ++previewTick, 1, map.map() == null ? "" : "preview-hash",
@@ -211,7 +253,8 @@ final class FieldDemoPage {
                         AimStatus.NOT_APPLICABLE),
                 blip == null ? null : new PoliceBlip(blip),
                 null, List.of(),
-                new FieldThief(null, Protection.NORMAL, 0, List.of(), List.of(), null));
+                new FieldThief(null, Protection.NORMAL, 0, List.of(), List.of(),
+                        previewInteraction(self)));
     }
 
     private void demoRoom() {
@@ -357,6 +400,7 @@ final class FieldDemoPage {
         }
         if (matchView) {
             drawBeam(shapes, fit, lift);
+            drawHoldButton(shapes, w);
             if (blip != null) {
                 shapes.setColor(POLICE_BLUE);
                 dot(shapes, fit, new PointMm((int) (blip.x() * 1000), (int) (blip.y() * 1000)), 11f, lift);
@@ -370,6 +414,24 @@ final class FieldDemoPage {
     }
 
     /** The cone in front of the player, drawn from the same range and angle the rules use. */
+    /** The single hold button, bottom right, the way the classic match draws HOLD. */
+    private void drawHoldButton(ShapeRenderer shapes, float w) {
+        float cx = w - UiTheme.MARGIN - 64f;
+        float cy = UiTheme.H * 0.28f;
+        FieldInteraction interaction = client.interaction();
+        boolean live = FieldHold.pressable(interaction);
+
+        shapes.setColor(UiTheme.LINE);
+        shapes.circle(cx, cy, 64f, 48);
+        shapes.setColor(live ? UiTheme.TEXT : UiTheme.FAINT);
+        shapes.circle(cx, cy, 56f, 48);
+        double progress = FieldHold.progress01(interaction);
+        if (progress > 0.01) {
+            shapes.setColor(UiTheme.ACCENT);
+            shapes.circle(cx, cy, (float) (56 * progress), 48);
+        }
+    }
+
     private void drawBeam(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
         PointM self = pose.latest().position();
         Double aim = pose.latest().aimRad();
