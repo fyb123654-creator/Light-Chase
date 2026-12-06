@@ -312,6 +312,38 @@ public class FieldFullMatchTest {
     }
 
     @Test
+    public void leavingTheInteractionRangeMidHoldResetsProgressAndRequiresRelease() {
+        FieldMatchEngine engine = engine(map, rules, idlePolice, pose(5, 5));
+        long tick = 0;
+        for (int i = 0; i < 10; i++) {
+            tick++;
+            engine.step(i == 0 ? step(tick, idlePolice, pose(5, 5), held())
+                    : step(tick, idlePolice, pose(5, 5)));
+        }
+        assertEquals(10, engine.viewFor(THIEF_ID).thief().interaction().progressTicks());
+
+        tick++;
+        engine.step(step(tick, idlePolice, pose(7, 4)));
+        FieldInteraction walkedOut = engine.viewFor(THIEF_ID).thief().interaction();
+        assertEquals(0, walkedOut.progressTicks());
+        assertNull(walkedOut.candidate());
+        assertTrue(walkedOut.requiresRelease());
+        assertEquals(FieldBlock.RELEASE_REQUIRED, walkedOut.blockedReason());
+
+        tick++;
+        engine.step(step(tick, idlePolice, pose(5, 5)));
+        FieldInteraction returned = engine.viewFor(THIEF_ID).thief().interaction();
+        assertEquals(0, returned.progressTicks());
+        assertNotNull(returned.candidate());
+        assertEquals(FieldBlock.RELEASE_REQUIRED, returned.blockedReason());
+
+        tick++;
+        tick = release(engine, tick, pose(5, 5));
+        engine.step(step(tick, idlePolice, pose(5, 5), held()));
+        assertEquals(1, engine.viewFor(THIEF_ID).thief().interaction().progressTicks());
+    }
+
+    @Test
     public void holdingTwentyNineTicksIsNotEnoughAndRePressStartsFromOne() {
         FieldMatchEngine engine = engine(map, rules, idlePolice, pose(5, 5));
         long tick = hold(engine, 1, pose(5, 5), 29);

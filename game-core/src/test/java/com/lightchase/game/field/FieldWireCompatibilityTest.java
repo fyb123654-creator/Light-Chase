@@ -52,6 +52,12 @@ public class FieldWireCompatibilityTest {
         roundTrip(codec, engine.viewFor(POLICE_ID), 5);
         roundTrip(codec, engine.viewFor(THIEF_ID), 6);
 
+        FieldLivePose staleWithAim = new FieldLivePose(PoseStatus.STALE, null, 0.75);
+        tick++;
+        engine.step(step(tick, staleWithAim, thief));
+        roundTrip(codec, engine.viewFor(POLICE_ID), 7);
+        roundTrip(codec, engine.viewFor(THIEF_ID), 8);
+
         MatchResult result = engine.abort();
         String text = codec.encodeServer("GAME_OVER", 10, null, MATCH_ID, result);
         MatchResult decoded = codec.body(codec.decodeServer(text), MatchResult.class);
@@ -59,8 +65,8 @@ public class FieldWireCompatibilityTest {
         assertEquals(result.matchId, decoded.matchId);
         assertEquals(result.reason, decoded.reason);
         assertEquals(result.finalTick, decoded.finalTick);
-        roundTrip(codec, engine.viewFor(POLICE_ID), 7);
-        roundTrip(codec, engine.viewFor(THIEF_ID), 8);
+        roundTrip(codec, engine.viewFor(POLICE_ID), 9);
+        roundTrip(codec, engine.viewFor(THIEF_ID), 10);
     }
 
     private static void roundTrip(ModeWireCodec codec, FieldPlayerView view, long seq) {

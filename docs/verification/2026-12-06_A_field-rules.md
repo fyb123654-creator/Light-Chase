@@ -64,24 +64,24 @@
 
 - **共享样例校验**：
   `node docs/development/fixtures/field-v1/verify-fixtures.cjs` → `PASS: field fixtures, canonical hash, geometry vectors and role views`
-- **A 定向测试**（`.\gradlew.bat :game-core:test --tests "com.lightchase.game.field.*" --console=plain`）→ **42 项全部通过**：
+- **A 定向测试**（`.\gradlew.bat :game-core:test --tests "com.lightchase.game.field.*" --console=plain`）→ **43 项全部通过**：
   - `FieldGeometryTest`：20 项（含 `map-draft.json` → `room-running.json` 墙带逐字段相等、全部 geometry-cases 向量、拒绝矩阵）
-  - `FieldFullMatchTest`：18 项（三条胜负路径、保护边界、观察、交互/丢弃/退出/超时/abort 幂等）
+  - `FieldFullMatchTest`：19 项（三条胜负路径、保护边界、观察、交互/丢弃/退出/超时/abort 幂等、按住中离圈重置）
   - `FieldRulesTest`：3 项
-  - `FieldWireCompatibilityTest`：1 项（POLICE/THIEF 视图与 GAME_OVER 经 B 的严格编解码）
+  - `FieldWireCompatibilityTest`：1 项（POLICE/THIEF 视图与 GAME_OVER 经 B 的严格编解码，含 STALE+新鲜朝向）
 - **模块回归**：
   - `:game-data:test`：48 项通过（44 项既有 + 4 项规则加载）
-  - `:game-core:test`：234 项通过（192 项既有 + 42 项 A 新增）
+  - `:game-core:test`：235 项通过（192 项既有 + 43 项 A 新增）
 - **v3 服务启动**（`.\gradlew.bat :server:runModeServer --args="8099"`）实际输出：
   ```text
   Light Chase v3 dual-mode server listening on ws://0.0.0.0:8099/game
   Classic map: test-room; Field Chase rules tickRate=30
   ```
   说明 `ModeServerMain` 已能从 `game-data` 与 `game-core` 反射加载 A 的 `FieldDataFiles`、`DefaultFieldGeometryService`、`DefaultFieldMatchEngineFactory`。
-- **全量 JVM**：`.\gradlew.bat checkJvm --console=plain` → `BUILD SUCCESSFUL`，26 个任务全绿，合计 **798 项测试**：
+- **全量 JVM**：`.\gradlew.bat checkJvm --console=plain` → `BUILD SUCCESSFUL`，26 个任务全绿，合计 **799 项测试**：
   - `:contracts:test`：8 项
   - `:game-data:test`：48 项（含新增 4 项）
-  - `:game-core:test`：234 项（含新增 42 项）
+  - `:game-core:test`：235 项（含新增 43 项）
   - `:client-network:test`：158 项
   - `:client-core:test`：198 项
   - `:server:test`：152 项
