@@ -14,6 +14,7 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.FitViewport;
+
 import com.lightchase.contracts.*;
 import com.lightchase.data.DataFiles;
 import java.util.Locale;
@@ -36,54 +37,51 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     /** Quit button on the match screen. Kept clear of the stick and the action buttons. */
     // Lobby geometry, shared by the shape pass, the text pass and the hit boxes.
-    private static final float ROLE_CX = 250f;
-    private static final float ROLE1_TOP = 234f;
-    private static final float ROLE2_TOP = 397f;
-    private static final float RULE1_TOP = 176f;
-    private static final float RULE2_TOP = 528f;
+    private static final float ROLE_CX = Layout.ROLE_CX;
+    private static final float ROLE1_TOP = Layout.ROLE1_TOP;
+    private static final float ROLE2_TOP = Layout.ROLE2_TOP;
+    private static final float RULE1_TOP = Layout.RULE1_TOP;
+    private static final float RULE2_TOP = Layout.RULE2_TOP;
     /** One gap used everywhere: above the boxes, between them, and below them. */
-    private static final float GRID_GAP = 44f;
-    private static final float RULE_H = 8f;
-    private static final float CTA_TOP = 560f;
-    private static final float CTA_W = 228f;
-    private static final float CTA_H = 64f;
-    private static final float ICON_DX = 232f;
-    private static final float BOX_H = 76f;
+    private static final float GRID_GAP = Layout.GRID_GAP;
+    private static final float RULE_H = Layout.RULE_H;
+    private static final float CTA_TOP = Layout.CTA_TOP;
+    private static final float CTA_W = Layout.CTA_W;
+    private static final float CTA_H = Layout.CTA_H;
+    private static final float ICON_DX = Layout.ICON_DX;
+    private static final float BOX_H = Layout.BOX_H;
 
     /** The scene curtain: mist grey instead of pure white, and never fully opaque. */
     private static final Color COVER = new Color(0.039f, 0.039f, 0.039f, 1f);   // #0A0A0A, the page background
     // Black must be fully opaque: at 0.92 the outgoing page still shows through and the swap
     // reads as a flicker.
-    private static final float COVER_PEAK = 1f;
 
     /** The curtain sinks in this fast, holds, then takes COVER_OUT to clear. */
     private static final float COVER_IN = 0.26f;
     private static final float COVER_OUT = 1.14f;
 
     /** A press washes the slab white in this long, then falls back navy in the same time. */
-    private static final float WASH_UP = 0.20f;
-    private static final float WASH_DOWN = 0.20f;
 
     // Layout shared by the non-lobby pages.
-    private static final float PAGE_KICKER = 136f;
-    private static final float CONNECT_RULE1 = 176f;
-    private static final float CONNECT_RULE2 = 470f;
-    private static final float CONNECT_CHIP_TOP = 210f;
+    private static final float PAGE_KICKER = Layout.PAGE_KICKER;
+    private static final float CONNECT_RULE1 = Layout.CONNECT_RULE1;
+    private static final float CONNECT_RULE2 = Layout.CONNECT_RULE2;
+    private static final float CONNECT_CHIP_TOP = Layout.CONNECT_CHIP_TOP;
     /** Centred in the band between the chip row and the second rule. */
-    private static final float CONNECT_ACTION_TOP = 346f;
+    private static final float CONNECT_ACTION_TOP = Layout.CONNECT_ACTION_TOP;
 
     // The inline editor's box, shared by drawing and hit testing so they cannot drift.
     // The on-screen keyboard eats the bottom half of a landscape phone, so the whole modal has
     // to live in the top band: title, field and buttons stacked in ~165 units.
-    private static final float EDITOR_W = 780f;
-    private static final float EDITOR_H = 164f;
-    private static final float EDITOR_TOP = 8f;
-    private static final float EDITOR_BTN_W = 150f;
-    private static final float EDITOR_BTN_H = 44f;
-    private static final float EDITOR_BTN_TOP = 108f;
-    private static final float MATCH_RULE = 96f;
-    private static final float RESULT_ACTION_TOP = 552f;
-    private static final float BOX_RADIUS = 0.0f;
+    private static final float EDITOR_W = Layout.EDITOR_W;
+    private static final float EDITOR_H = Layout.EDITOR_H;
+    private static final float EDITOR_TOP = Layout.EDITOR_TOP;
+    private static final float EDITOR_BTN_W = Layout.EDITOR_BTN_W;
+    private static final float EDITOR_BTN_H = Layout.EDITOR_BTN_H;
+    private static final float EDITOR_BTN_TOP = Layout.EDITOR_BTN_TOP;
+    private static final float MATCH_RULE = Layout.MATCH_RULE;
+    private static final float RESULT_ACTION_TOP = Layout.RESULT_ACTION_TOP;
+    private static final float BOX_RADIUS = Layout.BOX_RADIUS;
 
     private static final Color LOBBY_UNDER = new Color(0.30f, 0.30f, 0.30f, 1f);
     private static final Color LOBBY_INK = new Color(0.05f, 0.05f, 0.05f, 1f);
@@ -98,8 +96,9 @@ public final class LightChaseApp extends ApplicationAdapter {
     private static final Color ROLE_POLICE = new Color(0.20f, 0.42f, 0.62f, 1f);
     private static final Color ROLE_THIEF = new Color(0.68f, 0.23f, 0.23f, 1f);
 
-    private static final float QUIT_W = 240f, QUIT_H = 56f;
-    private static final float QUIT_TOP = 40f;
+    private static final float QUIT_W = Layout.QUIT_W;
+    private static final float QUIT_H = Layout.QUIT_H;
+    private static final float QUIT_TOP = Layout.QUIT_TOP;
 
     /** QUIT sits in the top-right corner, flush with the right margin. */
     private float quitX(float w) {
@@ -155,27 +154,19 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** Which secondary action is mid-pulse, and how far along. */
     /** Set when the lobby must show "nothing chosen" until the player taps a role. */
     /** 0..1: how far the READY button has faded in (it only exists once a role is picked). */
-    /** Button wash states: 0 = CONNECT, 1 = BACK TO LOBBY. */
-    /** 0 CONNECT, 1 BACK TO LOBBY, 2 SCENARIO, 3 MODE, 4..6 fields, 7 OK, 8 CANCEL, 9 QUIT. */
-    private final float[] wash = new float[10];
-    private final boolean[] washing = new boolean[10];
-    /** Second half of a press: the slab is falling back from white to navy. */
-    private final boolean[] returning = new boolean[10];
+    /** One press slot per button: see PressWash for the numbering. */
+    private final PressWash wash = new PressWash(10);
+    /** The READY button borrows the same timing as the press wash. */
+    private static final float WASH_UP = PressWash.UP;
+    private static final float WASH_DOWN = PressWash.DOWN;
     /** The label the READY button was showing when it was pressed; it keeps it until the
      *  wash reaches its peak, so the text never changes mid-animation. */
     /** The label that replaces it once the slab is white - hidden by the wash. */
-    private int pulseId = -1;
-    private float pulseT;
     private long editedAtMs;
     /** READY plays its press animation first and only then sends the request. */
 
-    /** Screen transitions: fade to white, run the action, fade back from white. */
-    private int fadePhase;      // 0 idle, 1 out, 2 hold, 3 in
-    /** Per-transition curtain timings: the countdown page is short, so it gets a fast cut. */
-    private float phaseIn = 0.26f;
-    private float phaseHold = 0.26f;
-    private float phaseOut = 1.14f;
-    private float fadeT;
+    /** Screen transitions: sink to opaque, swap the page, lift again. */
+    private final Curtain curtain = new Curtain();
     /** Per-chip cross-fade: previous value, current value, and the blend between them. */
     private final float[] chipFade = {1f, 1f, 1f, 1f};
     /** Pointer in UI space, refreshed by mouseMoved / touchDown. */
@@ -231,9 +222,10 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** What is actually on screen. It lags behind {@link #page()} until the cover is white,
      *  so a scene can never appear before the transition that hides it. */
     private Page shownPage;
-    private String lastViewMatchId;
-    private long lastViewTick = Long.MIN_VALUE;
-    private final ViewInterpolator interpolator = new ViewInterpolator(INTERP_WINDOW_MS);
+    private final ViewFeed feed = new ViewFeed(INTERP_WINDOW_MS);
+    /** Debug-only field map page; F1 toggles it and the classic flow is untouched. */
+    private final FieldDemoPage fieldDemo = new FieldDemoPage();
+    private static long nowMs() { return System.nanoTime() / 1_000_000L; }
     private final java.util.Set<String> pendingControls = new java.util.HashSet<>();
     private WorldRenderer worldRenderer;
     private final MatchQuit quit = new MatchQuit();
@@ -488,8 +480,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         lobby.readyQueued = false;
         lobby.readyReturning = false;
         shownPage = null;
-        fadePhase = 0;
-        fadeT = 0f;
+        curtain.reset();
         connect();
     }
 
@@ -574,7 +565,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 data.mapHash, data.configHash), new GatewayListener() {
             public void onSession(SessionInfo s) { callbacks.add(() -> {
                 session = s;
-                // 02_接口契约.md §12.1: a null session must clear identity, the old room and every
+                // docs/接口契约.md §12.1: a null session must clear identity, the old room and every
                 // cached match artifact, so nothing from the previous connection can be rendered.
                 if (s == null) resetSession();
             }); }
@@ -588,9 +579,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 // A countdown means a match is beginning: whatever tick the previous one ended on
                 // must not shadow the new one's counter.
                 if (s.phase == RoomPhase.COUNTDOWN && (room == null || room.phase != RoomPhase.COUNTDOWN)) {
-                    lastViewMatchId = null;
-                    lastViewTick = Long.MIN_VALUE;
-                    interpolator.clear();
+                    feed.startNewMatch();
                     resetActionButton();
                 }
                 room = s;
@@ -605,19 +594,9 @@ public final class LightChaseApp extends ApplicationAdapter {
                     }
                 }
             }); }
+            // §10: only a strictly newer tick of the same match is rendered; ViewFeed owns that.
             public void onView(PlayerView s) { callbacks.add(() -> {
-                // §10: accept only a strictly newer tick; a new match restarts the counter and must
-                // never be interpolated from the previous match (view itself is replaced right after,
-                // so this is not a frame drop).
-                if (s.matchId == null || !s.matchId.equals(lastViewMatchId)) {
-                    lastViewMatchId = s.matchId;
-                    lastViewTick = Long.MIN_VALUE;
-                    interpolator.clear();
-                }
-                if (s.tick <= lastViewTick) return;
-                lastViewTick = s.tick;
-                interpolator.accept(s, System.nanoTime() / 1_000_000L);
-                view = s;
+                if (feed.accept(s, nowMs())) view = s;
             }); }
             public void onResult(MatchResult s) { callbacks.add(() -> {
                 // A quit ends the session in the same frame: the server sends GAME_OVER and then
@@ -728,8 +707,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         touch.clear();
         pendingControls.clear();
         quit.reset();
-        lastViewMatchId = null;
-        lastViewTick = Long.MIN_VALUE;
+        feed.clear();
         resetActionButton();
     }
 
@@ -738,8 +716,8 @@ public final class LightChaseApp extends ApplicationAdapter {
      * two are always cleared together.
      */
     private void dropFrame() {
+        // The interpolator must never outlive the view it belongs to.
         view = null;
-        interpolator.clear();
     }
 
     // ---------------------------------------------------------------- input
@@ -779,28 +757,82 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     private boolean tap(Vector2 p, int pointer) {
-        if (fadePhase != 0) return true;   // the screen is covered
+        if (curtain.busy()) return true;     // the screen is covered
         if (editingField >= 0) return tapEditor(p);
         Page page = shownPage == null ? page() : shownPage;
+        float width = ui.getWorldWidth();
+        int hit;
+        switch (page) {
+            case CONNECT:
+                hit = UiHitTest.connect(hitGeometry, width, p.x, p.y, scenarioFade);
+                break;
+            case LOBBY:
+                hit = UiHitTest.lobby(hitGeometry, width, p.x, p.y,
+                        UiDraw.width(fonts.mono, "LEAVE ROOM", 1.5f));
+                break;
+            case RESULT:
+                hit = UiHitTest.result(hitGeometry, width, p.x, p.y);
+                break;
+            case MATCH:
+                hit = UiHitTest.match(hitGeometry, width, p.x, p.y);
+                break;
+            default:
+                hit = UiHitTest.NONE;
+                break;
+        }
+        if (hit != UiHitTest.NONE) reactToTap(hit);
+        switch (page) {
+            case CONNECT:
+            case LOBBY:
+            case RESULT:
+                return true;            // these pages swallow taps
+            case MATCH:
+                return hit != UiHitTest.NONE;   // otherwise the stick and buttons get it
+            default:
+                return false;
+        }
+    }
 
-        if (page == Page.CONNECT) {
-            float cw3 = connectColumn(ui.getWorldWidth());
-            float chipY = UiTheme.yFromTop(CONNECT_CHIP_TOP, BOX_H);
-            if (inside(p, UiTheme.MARGIN, chipY, cw3, BOX_H)) { startWash(4); return true; }
-            if (inside(p, UiTheme.MARGIN + cw3 + GRID_GAP, chipY, cw3, BOX_H)) {
-                startWash(5); return true;
-            }
-            if (inside(p, UiTheme.MARGIN + 2f * (cw3 + GRID_GAP), chipY, cw3, BOX_H)) {
-                startWash(6); return true;
-            }
-            float actY = UiTheme.yFromTop(CONNECT_ACTION_TOP, CTA_H);
-            if (inside(p, UiTheme.MARGIN, actY, CTA_W, CTA_H)) { startWash(0); return true; }
-            if (scenarioFade > 0.5f
-                    && inside(p, scenarioX(ui.getWorldWidth()), actY, SCENARIO_W, CTA_H)) {
-                startWash(2);
-                return true;
-            }
-            if (inside(p, modeX(ui.getWorldWidth()), actY, MODE_W, CTA_H)) {
+    /** What a tap on a control does; the ids come from {@link UiHitTest}. */
+    private void reactToTap(int hit) {
+        switch (hit) {
+            case UiHitTest.ROLE_POLICE:
+                recordPress("role-police");
+                lobby.suppressRoomRole = false;
+                rolePickPending = Role.POLICE;
+                if (!pending("SELECT_ROLE")) gateway.selectRole(Role.POLICE);
+                break;
+            case UiHitTest.ROLE_THIEF:
+                recordPress("role-thief");
+                lobby.suppressRoomRole = false;
+                rolePickPending = Role.THIEF;
+                if (!pending("SELECT_ROLE")) gateway.selectRole(Role.THIEF);
+                break;
+            case UiHitTest.READY:
+                recordPress("ready");
+                // The click starts the animation; the request goes out when it lands, so the
+                // button reacts before the network does.
+                if (lobby.selectedRole == null || lobby.readyReveal < 0.5f) break;
+                if (!pending("SET_READY") && !lobby.readyQueued) {
+                    // Two words: the one under the finger now, and the one that replaces it at the
+                    // peak of the wash. Both are decided here, so the swap needs no server reply.
+                    boolean wasReady = isSelfReady();
+                    lobby.readyLabelAtPress = wasReady ? "CANCEL" : "READY";
+                    lobby.readyLabelAfter = wasReady ? "READY" : "CANCEL";
+                    lobby.readyQueued = true;
+                    lobby.readyPress = 0f;
+                }
+                break;
+            case UiHitTest.LEAVE:
+                recordPress("leave");
+                // The animation runs first; the request goes out once the rule is at full size,
+                // otherwise the screen changes before anything can be seen.
+                if (!pending("LEAVE_ROOM") && !lobby.leaveQueued) {
+                    lobby.leaveQueued = true;
+                    lobby.leaveT = 0f;
+                }
+                break;
+            case UiHitTest.CONNECT_MODE:
                 startWash(3);
                 // Switching transport drops the current one: leaving a live LAN socket behind while
                 // the UI shows OFFLINE would let two transports deliver callbacks.
@@ -816,81 +848,62 @@ public final class LightChaseApp extends ApplicationAdapter {
                     connectionDetail = "";
                     notice = "";
                 }
-                if (mode == Mode.LAN && permission != null && !permission.granted()) permission.request();
-                return true;
-            }
-            return true;
-        }
-
-        if (page == Page.LOBBY) {
-            // Boxes mirror the mockup: the whole role row is tappable, not just the name.
-            if (inside(p, ROLE_CX - 200f, UiTheme.yFromTop(ROLE1_TOP - 8f, 108f), 420f, 108f)) {
-                recordPress("role-police");
-                lobby.suppressRoomRole = false;
-                rolePickPending = Role.POLICE;
-                if (!pending("SELECT_ROLE")) gateway.selectRole(Role.POLICE);
-                return true;
-            }
-            if (inside(p, ROLE_CX - 200f, UiTheme.yFromTop(ROLE2_TOP - 8f, 108f), 420f, 108f)) {
-                recordPress("role-thief");
-                lobby.suppressRoomRole = false;
-                rolePickPending = Role.THIEF;
-                if (!pending("SELECT_ROLE")) gateway.selectRole(Role.THIEF);
-                return true;
-            }
-            if (inside(p, UiTheme.MARGIN, UiTheme.yFromTop(CTA_TOP, CTA_H), CTA_W, CTA_H)) {
-                recordPress("ready");
-                // The click starts the animation; the request goes out when it lands, so the
-                // button reacts before the network does.
-                if (lobby.selectedRole == null || lobby.readyReveal < 0.5f) return true;
-                if (!pending("SET_READY") && !lobby.readyQueued) {
-                    // Two words: the one under the finger now, and the one that replaces it at the
-                    // peak of the wash. Both are decided here, so the swap needs no server reply.
-                    boolean wasReady = isSelfReady();
-                    lobby.readyLabelAtPress = wasReady ? "CANCEL" : "READY";
-                    lobby.readyLabelAfter = wasReady ? "READY" : "CANCEL";
-                    lobby.readyQueued = true;
-                    lobby.readyPress = 0f;
+                if (mode == Mode.LAN && permission != null && !permission.granted()) {
+                    permission.request();
                 }
-                return true;
-            }
-            if (inside(p, leaveCentre(ui.getWorldWidth()) - UiDraw.width(fonts.mono, "LEAVE ROOM", 1.5f) / 2f - 24f, UiTheme.yFromTop(CTA_TOP, CTA_H), UiDraw.width(fonts.mono, "LEAVE ROOM", 1.5f) + 48f, CTA_H)) {
-                recordPress("leave");
-                // The animation runs first; the request goes out once the rule is at full size,
-                // otherwise the screen changes before anything can be seen.
-                if (!pending("LEAVE_ROOM") && !lobby.leaveQueued) {
-                    lobby.leaveQueued = true;
-                    lobby.leaveT = 0f;
-                }
-                return true;
-            }
-            return true;
-        }
-
-        if (page == Page.RESULT) {
-            if (inside(p, UiTheme.MARGIN, UiTheme.yFromTop(RESULT_ACTION_TOP + bottomShift(), CTA_H),
-                    300f, CTA_H)) {
+                break;
+            case UiHitTest.RETURN_LOBBY:
                 if (!pending("RETURN_LOBBY")) startWash(1);
-                return true;
-            }
-            return true;
+                break;
+            default:
+                // 0..9 are press slots: the wash then plays and runs the action when it lands.
+                startWash(hit);
+                break;
         }
-
-        if (page == Page.MATCH) {
-            if (inside(p, quitX(ui.getWorldWidth()), quitY(), QUIT_W, QUIT_H)) {
-                startWash(9);
-                return true;
-            }
-            return false;
-        }
-        return false;
     }
+
+    /** The positions the hit test cannot know: they follow the viewport or a label's width. */
+    private final UiHitTest.Geometry hitGeometry = new UiHitTest.Geometry() {
+        @Override public float connectColumn(float w) { return LightChaseApp.this.connectColumn(w); }
+        @Override public float modeX(float w) { return LightChaseApp.this.modeX(w); }
+        @Override public float scenarioX(float w) { return LightChaseApp.this.scenarioX(w); }
+        @Override public float leaveCentre(float w) { return LightChaseApp.this.leaveCentre(w); }
+        @Override public float quitX(float w) { return LightChaseApp.this.quitX(w); }
+        @Override public float quitY() { return LightChaseApp.this.quitY(); }
+        @Override public float bottomShift() { return LightChaseApp.this.bottomShift(); }
+    };
 
     /**
      * Quitting mid-match is not a local disconnect: the contract turns LEAVE_ROOM in RUNNING into a
      * Departure that the server commits on the next step, then it sends GAME_OVER to both sides.
      * The connection therefore has to stay open until the result arrives.
      */
+    /** What a completed press does; the slot numbering is PressWash's. */
+    private void runPress(int id) {
+        switch (id) {
+            case 0: connect(); break;
+            case 1: touch.clear(); gateway.returnToLobby(); break;
+            case 2: {
+                FakeGateway.Scenario[] all = FakeGateway.Scenario.values();
+                scenario = all[(scenario.ordinal() + 1) % all.length];
+                // A failure belongs to the scenario that produced it: switching away must not
+                // leave a stale red line behind.
+                errorText = "";
+                notice = "";
+                break;
+            }
+            case 3:
+                mode = mode == Mode.OFFLINE ? Mode.LAN : Mode.OFFLINE;
+                errorText = "";
+                notice = "";
+                break;
+            case 7: applyEditor(); break;
+            case 8: closeEditor(); break;
+            case 9: requestQuit(); break;
+            default: pendingEditor = id - 4; break;
+        }
+    }
+
     private void requestQuit() {
         if (pending("LEAVE_ROOM")) return;
         if (!quit.request(System.nanoTime() / 1_000_000L)) return;
@@ -966,7 +979,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         Page target = page();
         if (shownPage == null) {
             shownPage = target;                       // first frame: there is nothing to hide
-        } else if (target != shownPage && fadePhase == 0 && !washing()) {
+        } else if (target != shownPage && !curtain.busy() && !washing()) {
             // The room moved on. Turn the screen white *while the old page is still the one on
             // screen*; the new page is only adopted once the cover is opaque. Waiting for a press
             // animation first is what keeps "wash, then white" in that order.
@@ -979,11 +992,20 @@ public final class LightChaseApp extends ApplicationAdapter {
         Gdx.gl.glClearColor(UiTheme.BG.r, UiTheme.BG.g, UiTheme.BG.b, 1f);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 
-        interpolator.sample(System.nanoTime() / 1_000_000L);
-        if (inMatch) worldRenderer.renderWorld(view, interpolator);
+        if (Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
+            fieldDemo.toggle();
+        }
+        if (fieldDemo.active()) {
+            fieldDemo.handleInput(ui);
+            fieldDemo.draw(shapes, batch, fonts, ui);
+            return;
+        }
+
+        feed.interpolator().sample(nowMs());
+        if (inMatch) worldRenderer.renderWorld(feed.current(), feed.interpolator());
         updateLobby(Gdx.graphics.getDeltaTime());
         drawUi(shownPage);
-        if (inMatch) worldRenderer.renderMinimap(view, interpolator);
+        if (inMatch) worldRenderer.renderMinimap(feed.current(), feed.interpolator());
         drawText(shownPage);
     }
 
@@ -1135,7 +1157,7 @@ public final class LightChaseApp extends ApplicationAdapter {
 
         // The cover goes last, on top of everything including the notice line: nothing may show
         // through the white while a scene changes.
-        float cover = fadeCover();
+        float cover = curtain.alpha();
         if (cover > 0.001f) {
             scratchColor.set(COVER);
             scratchColor.a = cover;
@@ -1186,19 +1208,16 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     /** 0..1 envelope of the tap pulse for a secondary action. */
     private float pulseOf(int id) {
-        if (pulseId != id) return 0f;
-        return (float) Math.sin(Math.PI * Math.min(1f, pulseT / 0.45f));
+        return wash.pulseOf(id);
     }
 
     private void startWash(int id) {
-        if (washing[id]) return;
-        washing[id] = true;
-        wash[id] = 0f;
+        wash.start(id);
     }
 
     /** 0..1 wash strength for a button; 1 means it has gone fully white. */
     private float washOf(int id) {
-        return UiAnim.smooth(Math.min(1f, wash[id]));
+        return wash.alphaOf(id);
     }
 
 
@@ -1310,9 +1329,9 @@ public final class LightChaseApp extends ApplicationAdapter {
         return (w - 2 * UiTheme.MARGIN - 2 * GRID_GAP) / 3f;
     }
 
-    private static final float MODE_W = 210f;
+    private static final float MODE_W = Layout.MODE_W;
     /** Wide enough for the longest scenario name, so switching never changes the box. */
-    private static final float SCENARIO_W = 320f;
+    private static final float SCENARIO_W = Layout.SCENARIO_W;
 
     /** MODE sits against the right margin; SCENARIO is parked immediately to its left. */
     private float modeX(float w) {
@@ -1439,13 +1458,8 @@ public final class LightChaseApp extends ApplicationAdapter {
      * player's tap.
      */
     private void coverNow() {
-        if (fadePhase != 0) return;
         boolean countdown = page() == Page.COUNTDOWN || shownPage == Page.COUNTDOWN;
-        phaseIn = countdown ? 0.16f : 0.26f;
-        phaseHold = countdown ? 0.08f : 0.26f;
-        phaseOut = countdown ? 0.40f : 1.14f;
-        fadePhase = 1;      // sink into the curtain first: the switch itself is a cut only in phase 2
-        fadeT = 0f;
+        curtain.arm(countdown);
     }
 
     /** Swaps in the page the room has been asking for; called only while the screen is white. */
@@ -1469,52 +1483,13 @@ public final class LightChaseApp extends ApplicationAdapter {
      * press - up and back down - so a scene change can never cut a button off mid-animation.
      */
     private boolean washing() {
-        if (lobby.readyQueued || lobby.readyReturning) return true;
-        for (int i = 0; i < washing.length; i++) {
-            if (washing[i] || returning[i]) return true;
-        }
-        return false;
+        return lobby.readyQueued || lobby.readyReturning || wash.busy();
     }
 
     private void updateTransition(float dt) {
-        switch (fadePhase) {
-            case 1:
-                fadeT += dt / phaseIn;
-                if (fadeT >= 1f) {
-                    // Opaque now, so the swap is invisible - and the destination starts rendering
-                    // behind the curtain while it holds, which is what lets its entrance settle.
-                    adoptPage();
-                    fadePhase = 2;
-                    fadeT = 0f;
-                }
-                break;
-            case 2:
-                fadeT += dt / phaseHold;
-                if (fadeT >= 1f) {
-                    fadePhase = 3;
-                    fadeT = 0f;
-                }
-                break;
-            case 3:
-                fadeT += dt / phaseOut;
-                if (fadeT >= 1f) {
-                    fadePhase = 0;
-                    fadeT = 0f;
-                }
-                break;
-            default:
-                break;
-        }
-    }
-
-    /** 0..1 strength of the curtain; it tops out below 1 so the switch never flashes white. */
-    private float fadeCover() {
-        switch (fadePhase) {
-            case 1: return COVER_PEAK * UiAnim.smooth(fadeT);
-            case 2: return COVER_PEAK;
-            case 3: return COVER_PEAK * (1f - UiAnim.smooth(fadeT));
-            default: return 0f;
-        }
+        // Opaque now, so the swap is invisible - and the destination starts rendering behind the
+        // curtain while it holds, which is what lets its entrance settle.
+        if (curtain.update(dt)) adoptPage();
     }
 
     private void updateLobby(float dt) {
@@ -1545,56 +1520,17 @@ public final class LightChaseApp extends ApplicationAdapter {
                 countDot[i] = UiAnim.approach(countDot[i], (3 - i) >= secs ? 1f : 0f, dt, 6f);
             }
         }
-        for (int i = 0; i < wash.length; i++) {
-            if (washing[i]) {
-                wash[i] = Math.min(1f, wash[i] + dt / WASH_UP);
-                if (wash[i] >= 1f) {
-                    // Reaching white sends the request. The button then falls back to navy on its
-                    // own; that return trip is the wash played backwards, and the room may answer
-                    // and cover the screen while it runs.
-                    washing[i] = false;
-                    returning[i] = true;
-                    switch (i) {
-                        case 0: connect(); break;
-                        case 1: touch.clear(); gateway.returnToLobby(); break;
-                        case 2: {
-                            FakeGateway.Scenario[] all = FakeGateway.Scenario.values();
-                            scenario = all[(scenario.ordinal() + 1) % all.length];
-                            // A failure belongs to the scenario that produced it: switching away
-                            // must not leave a stale red line behind.
-                            errorText = "";
-                            notice = "";
-                            break;
-                        }
-                        case 3:
-                            mode = mode == Mode.OFFLINE ? Mode.LAN : Mode.OFFLINE;
-                            errorText = "";
-                            notice = "";
-                            break;
-                        case 7: applyEditor(); break;
-                        case 8: closeEditor(); break;
-                        case 9: requestQuit(); break;
-                        default: pendingEditor = i - 4; break;
-                    }
-                }
-            } else if (returning[i]) {
-                wash[i] = Math.max(0f, wash[i] - dt / WASH_DOWN);
-                if (wash[i] <= 0f) {
-                    wash[i] = 0f;
-                    returning[i] = false;
-                    // The editor opens only after the whole press has played out, so the player
-                    // sees their tap acknowledged before a panel covers the page.
-                    if (pendingEditor >= 0 && pendingEditor == i - 4) {
-                        int field = pendingEditor;
-                        pendingEditor = -1;
-                        openEditor(field);
-                    }
-                }
-            }
-        }
-        if (pulseId >= 0) {
-            pulseT += dt;
-            if (pulseT > 0.50f) pulseId = -1;
+        // Reaching white sends the request; the button then falls back to navy on its own, and the
+        // room may answer and cover the screen while that return trip runs.
+        int reached = wash.update(dt);
+        if (reached >= 0) runPress(reached);
+        int settled = wash.takeSettled();
+        // The editor opens only after the whole press has played out, so the player sees their tap
+        // acknowledged before a panel covers the page.
+        if (settled >= 0 && pendingEditor >= 0 && pendingEditor == settled - 4) {
+            int field = pendingEditor;
+            pendingEditor = -1;
+            openEditor(field);
         }
         lobby.lobbyClock += dt;
         // Touch only: there is no pointer to hover with on a phone, so the state machine is

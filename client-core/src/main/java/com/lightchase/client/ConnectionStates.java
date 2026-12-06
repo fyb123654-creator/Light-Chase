@@ -1,7 +1,7 @@
 package com.lightchase.client;
 
 /**
- * The {@code ConnectionStatus.state} values from {@code docs/development/02_接口契约.md}.
+ * The {@code ConnectionStatus.state} values from {@code docs/接口契约.md}.
  *
  * <p>Kept in one place so the offline fixture and the UI cannot drift apart. The real gateway
  * (module {@code client-network}) carries its own copy; if the contract ever changes, both must be
