@@ -37,7 +37,7 @@ import java.util.List;
  */
 final class FakeModeGateway implements ModeGateway {
 
-    static final String ROOM_ID = "R-FIELD";
+    public static final String ROOM_ID = "R-FIELD";
     static final String LOCAL_PLAYER = "p-self";
     static final String HOST_PLAYER = "p-self";
 
@@ -57,7 +57,7 @@ final class FakeModeGateway implements ModeGateway {
     private FieldMap publishedMap;
 
     /** A map the fake may publish when a draft is submitted; without it a submit is rejected. */
-    FakeModeGateway seedMap(FieldMap map, FieldRules rules) {
+    public FakeModeGateway seedMap(FieldMap map, FieldRules rules) {
         this.seededMap = map;
         this.seededRules = rules;
         return this;
@@ -185,7 +185,7 @@ final class FakeModeGateway implements ModeGateway {
     // ---- scripted traffic ------------------------------------------------------------------
 
     /** Pushes a snapshot the way the server would, tagged with the current revision. */
-    void emitFieldView(FieldPlayerView view) {
+    public void emitFieldView(FieldPlayerView view) {
         if (listener != null) {
             listener.onFieldView(new FieldSnapshot(1000L, 5L, view));
         }
@@ -210,7 +210,7 @@ final class FakeModeGateway implements ModeGateway {
     }
 
     /** Moves the room to RUNNING and publishes the current match id. */
-    void startMatch(String matchId) {
+    public void startMatch(String matchId) {
         emitRoom(RoomPhase.RUNNING, matchId);
     }
 
