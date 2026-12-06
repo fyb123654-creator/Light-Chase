@@ -10,6 +10,7 @@ import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldMapChecks;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
+import com.lightchase.client.field.WallSegments;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.PointM;
@@ -252,7 +253,9 @@ final class FieldDemoPage {
         }
         shapes.setColor(UiTheme.ACCENT);
         for (Wall wall : editor.walls()) {
-            thickLine(shapes, fit, wall.a(), wall.b(), 6f, lift);
+            for (WallSegments.Piece piece : WallSegments.solid(wall)) {
+                thickLine(shapes, fit, piece.a, piece.b, 6f, lift);
+            }
         }
         shapes.setColor(UiTheme.TEXT);
         for (PointMm p : ring) {
