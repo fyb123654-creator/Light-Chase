@@ -5,4 +5,7 @@ dependencies {
     // Test-only: prove A's v2 views/results survive B's strict codec without making
     // game-core's production code depend on the network module.
     testImplementation project(':client-network')
+    // Test-only: read the shared field fixtures under docs/development/fixtures.
+    testImplementation 'com.google.code.gson:gson:2.11.0'
 }
+sourceSets.test.resources.srcDir(rootProject.file('docs/development/fixtures'))
