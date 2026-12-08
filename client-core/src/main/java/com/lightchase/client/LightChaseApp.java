@@ -810,6 +810,31 @@ public final class LightChaseApp extends ApplicationAdapter {
         return ui.unproject(new Vector2(screenX, screenY));
     }
 
+    /** Role and readiness travel on whichever transport this session opened. */
+    private void selectRole(com.lightchase.contracts.Role role) {
+        if (fieldMode && modeGateway != null) {
+            modeGateway.selectRole(role);
+            return;
+        }
+        gateway.selectRole(role);
+    }
+
+    private void setReady(boolean ready) {
+        if (fieldMode && modeGateway != null) {
+            modeGateway.setReady(ready);
+            return;
+        }
+        gateway.setReady(ready);
+    }
+
+    private void returnToLobby() {
+        if (fieldMode && modeGateway != null) {
+            modeGateway.returnToLobby();
+            return;
+        }
+        gateway.returnToLobby();
+    }
+
     private Page page() {
         if (fieldMode) {
             // A field session has no classic RoomState, so the classic guards below would answer
@@ -896,13 +921,13 @@ public final class LightChaseApp extends ApplicationAdapter {
                 recordPress("role-police");
                 lobby.suppressRoomRole = false;
                 rolePickPending = Role.POLICE;
-                if (!pending("SELECT_ROLE")) gateway.selectRole(Role.POLICE);
+                if (!pending("SELECT_ROLE")) selectRole(Role.POLICE);
                 break;
             case UiHitTest.ROLE_THIEF:
                 recordPress("role-thief");
                 lobby.suppressRoomRole = false;
                 rolePickPending = Role.THIEF;
-                if (!pending("SELECT_ROLE")) gateway.selectRole(Role.THIEF);
+                if (!pending("SELECT_ROLE")) selectRole(Role.THIEF);
                 break;
             case UiHitTest.READY:
                 recordPress("ready");
@@ -1699,7 +1724,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             if (lobby.readyPress >= 1f) {
                 lobby.readyQueued = false;
                 lobby.readyReturning = true;
-                if (!pending("SET_READY")) gateway.setReady(!isSelfReady());
+                if (!pending("SET_READY")) setReady(!isSelfReady());
             }
         } else if (lobby.readyReturning) {
             lobby.readyPress = Math.max(0f, lobby.readyPress - dt / WASH_DOWN);

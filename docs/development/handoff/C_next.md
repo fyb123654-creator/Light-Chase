@@ -124,10 +124,9 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
 剩下三条阻塞，按顺序：
 
 ```
-② 大厅的选角色 / READY 在 fieldMode 下改调 modeGateway.selectRole / setReady
-   （现在调的是经典 gateway，服务器收不到）
-③ 场地页提交地板：modeGateway.submitMap(fieldRoom.fieldRevision(), editor.draft())
-   （现在是本地把 floorSubmitted 置真）
+② ~~大厅选角色 / READY 走对应传输~~ ✅（selectRole / setReady / returnToLobby 三个分发器）
+③ 场地页提交地板（下一步）：modeGateway.submitMap(fieldRoom.fieldRevision(), editor.draft())
+   现在仍是本地把 floorSubmitted 置真；需要在 toggleMatch 里由 app 代发
 ④ 对局页改成读 snapshot 而不是本地 editor/假位姿
 ```
 
