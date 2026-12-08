@@ -1,157 +1,193 @@
-# 给 A（规则 / 契约 / 构建 + ARCore）的 agent 任务单：V2 real world
+# 给 A（规则 / 契约 / 构建 + **ARCore 位姿**）的 agent 任务单
 
-> 背景：V2 已确认为 **real world（半现实场地模式）**，暗道/道具/传送门线全面跳过。
-> 分工变化：**ARCore 位姿源整体交给 A 实现**（A 有可跑真机），C 提供已完成的纯逻辑层与集成契约。
-> 请只做本文列出的内容，`contracts.field` 已有 44 个类型请勿改语义（可加字段，需同步 docs）。
-
----
-
-## 0. 现状核对（A 侧已有的，不需要重做）
-
-```
-game-core/.../field/DefaultFieldGeometryService.java
-game-core/.../field/DefaultFieldMatchEngineFactory.java
-game-core/.../field/FieldBandCompiler.java
-game-core/.../field/FieldInteractionState.java
-game-core/.../field/FieldMapValidator.java
-game-core/.../field/FieldMatchState.java
-game-core/.../field/FieldPlanar.java
-game-core/.../field/FieldViewProjector.java
-```
-
-这些已覆盖：墙带厚度、地图合法性、30Hz 状态推进、交互读条、按角色裁剪可见信息。
-**不需要再动它们**，除非下面第 2 节需要加一处校验。
+> V2 = **real world**（半现实场地模式）。暗道/道具/传送门线已跳过。
+> 本文三部分：**A 要确认什么**、**A 要添加什么**、**ARCore 位姿的完整调试流程**（A 负责实现，需交回客户端所需数据）。
 
 ---
 
-## 1. 【交付给 A】ARCore 位姿源（重点）
+## 一、需要 A 确认的事
 
-### 1.1 目标
-
-手机上走动，把位置与朝向送进 `submitFieldPose(FieldPoseFrame)`，让 real world 真的"用脚画地图"。
-
-### 1.2 方案：起点锚点（**不要用打印参考图**）
+### 1. 地图校验的边界（已定，请照此实现，不要再改回去）
 
 ```
-· 玩家长按"开始绘制"读条完成时，在 ARCore 里对当前相机位姿建一个 Anchor
-· 该 Anchor 即地板坐标原点 (0,0)，其朝向即 +x 轴
-· 之后每帧：位置 = Camera Pose 相对 Anchor 的位移（米），朝向 = 相机 forward 投影到水平面
-· 不需要 LC_FIELD_REF_1 打印图、不需要图像识别、不需要现场标定
+· maxVertices: 40（已改 game-data/rules/field-v1.json、docs fixtures、两个测试断言）
+· 自相交: 不算非法。走地图时绕过柱子再回到起点是正常行为，FieldMapValidator 不得因此拒绝
+· minSegmentMm: 100 保持不变
+· 顶点上限之内的多边形，客户端会自行简化到 <40 点后再提交
 ```
 
-理由：real world 演示只需要 10~20 米精度，ARCore 相对位移误差约 1%，远好于需求；打印图反而是物料风险。
-
-### 1.3 必须复用的已有逻辑（C 已实现并有测试，**不要重写**）
+### 2. 一局结束条件
 
 ```
-client-core/.../field/FieldPoseTransform      标定变换：origin + yaw
-client-core/.../field/FieldPoseSampler        采样 → 协议帧，含三条硬规则
-client-core/.../field/FieldPosePipeline       传感器到协议帧的唯一入口
-    start(referenceId) / stop() / role(role) / calibrate(transform, maxAgeMs)
-    sample(tracking, x, y, posAtMs, headingRad, headingAtMs, nowMs) → FieldPoseFrame?
-    latest()
+请确认引擎里已实现的结束条件与 ResultReason 取值：
+  时间到（durationTicks 7200）/ 警察标记满 3 次 / 小偷 3 次交付并撤离 / 其他？
+客户端结算页直接读 MatchResult，需要知道有哪些 reason 要显示。
 ```
 
-`sample` 已经把三件事做对了，A 侧只要照着接：
+### 3. 位姿过期语义
 
 ```
-· 未 tracking            → 不发（返回 null）
-· 位置超过 maxAgeMs(500) → position 报 null，绝不画旧位置
-· 朝向过期              → 位置照发，aim 报 null
-· 小偷                   → 自动不发 aim（pipeline 里 role 判断）
-```
-
-### 1.4 落在哪个模块
-
-```
-新增：app/src/main/java/com/lightchase/android/AndroidFieldPoseSource.java
-     （实现 client-core 的 FieldPoseSource 接口；ARCore 类型只出现在这一类里）
-依赖：app/build.gradle 加 com.google.ar:core（版本按 compileSdk 选）
-      加依赖后先只跑 :app:assembleDebug 验证能编，再写业务代码
-清单：AndroidManifest 加 CAMERA 权限 + <meta-data android:name="com.google.ar.core" value="optional"/>
-      —— 用 optional 而不是 required，ARCore 起不来时游戏仍要能进（见 1.5）
-```
-
-### 1.5 必须实现的降级（演示保底）
-
-```
-ARCore 初始化失败 / 权限被拒 / 平板检测不到平面
-  → 自动切到 ManualPoseSource（按键或拖拽移动，每步 1 米）
-  → 页面页脚显示 "POSE: MANUAL"，让人看得出当前不是真定位
-理由：现场光线、机型、权限任一环节失败，游戏必须仍能跑完一整局
-```
-
-### 1.6 验收方式（A 在自己的真机上做）
-
-```
-· 手机对准地面点一下 → 页脚出现 POSE: AR
-· 走 5 米 → 地图上的红点走 5 米（误差 < 10%）
-· 转 90° → 光锥转 90°
-· 屏幕朝下/遮挡相机 → 红点消失（不许停在原地）
-· 走出房间再回来 → 位置仍对得上（Anchor 没漂到无法接受）
+FieldPoseFrame.position 为 null（未 tracking / 超过 poseMaxAgeMs）时，
+引擎应当忽略该帧并保留玩家上一个有效位置 —— 请确认这与 FieldMatchState 的实现一致。
 ```
 
 ---
 
-## 2. 【需要 A 确认】地图校验与平滑的责任边界
+## 二、需要 A 添加的事
 
-C 端 `FieldTrailRecorder` 已完成：去重（100 mm）→ Douglas-Peucker（300 mm）→ 三次平滑 → 首尾闭合。
-
-请确认 `FieldMapValidator` 的现状：
+### 唯一新增：ARCore 位姿源（app 模块，单文件）
 
 ```
-· 顶点数上限 maxVertices = 24
-  走路画出来的边界即便简化后也可能 30+ 个点 —— 是客户端继续简化到 24，
-  还是把 maxVertices 提高到 40 并同步 rules/field-v1.json？
-· 自相交判定：走路轨迹打结（比如绕过一个柱子再回来）算不算非法？
-  如果算，客户端需要额外做"去结"处理，请明确。
-· minSegmentMm = 100：简化后相邻点最小间隔是否会被这条规则拒？
+新增  app/src/main/java/com/lightchase/android/AndroidFieldPoseSource.java
+依赖  app/build.gradle:  implementation 'com.google.ar:core:<按 compileSdk 选版本>'
+清单  AndroidManifest: <uses-permission android:name="android.permission.CAMERA"/>
+      <meta-data android:name="com.google.ar.core" android:value="optional"/>   ← 用 optional
+      minSdk 需 >= 24
 ```
 
-**A 侧的答复已经下来了（2026-12-08），请照此执行，不要再改回去**：
+**用 optional 而不是 required**：ARCore 起不来时游戏必须仍能进入（见 3.4 降级）。
+
+---
+
+## 三、ARCore 位姿：完整调试流程
+
+### 3.1 方案：起点锚点（不要用打印参考图）
 
 ```
-· maxVertices：24 → 40
-  已改：game-data/src/main/resources/rules/field-v1.json
-        docs/development/fixtures/field-v1/rules.json
-        docs/.../fixtures/field-v1/room-running.json
-        game-core 的 FieldRulesTest、game-data 的 FieldDataFilesTest 同步改为 40
-· 自相交：绕柱子走一圈再回来 **不算非法**，FieldMapValidator 不要因为自相交拒绝
-· minSegmentMm = 100 保留不动
-· "结束绘制"按钮只在起点附近出现（边界与墙体都是），这一条实现放在 ARCore 那一侧的
-  trail 记录里（C 的 FieldTrailRecorder.backAtStart 已经实现判断，直接用）
+· 玩家长按"开始绘制"读条完成的那一刻，在相机当前位姿建一个 Anchor
+· 该 Anchor 就是地板原点 (0,0)，其朝向就是地板 +x 轴
+· 之后每帧：位置 = 相机相对 Anchor 的位移，朝向 = 相机前向在水平面的投影
+```
+
+理由：演示房间 10~20 米，ARCore 相对位移误差约 1%，远优于需求；打印图是额外物料风险。
+
+### 3.2 逐步实现
+
+**① 依赖与权限先单独验证**
+
+```
+1. 只加 build.gradle 依赖 -> 跑 :app:assembleDebug，必须通过才继续
+2. 加 manifest 权限与 meta-data -> 再跑一次
+3. 失败就立刻撤，不要在坏构建上加业务代码
+```
+
+**② Session 生命周期（照 ARCore 官方模板）**
+
+```
+onResume:  ArCoreApk.requestInstall -> Session(this) -> configure(Config) -> session.resume()
+onPause:   session.pause()
+onDestroy: session.close()
+配置：Config.PlaneFindingMode.HORIZONTAL（不需要深度、不需要云锚点）
+```
+
+**③ 建锚点（开始绘制时）**
+
+```java
+Pose cameraPose = session.getUpdate().getCamera().getPose();
+Anchor anchor = session.createAnchor(cameraPose);
+// 原点与朝向都取自锚点本身，所以变换是单位变换
+```
+
+**④ 每帧取位置与朝向（最容易搞错，照下面写）**
+
+```java
+Pose camera = frame.getCamera().getPose();
+Pose rel    = anchor.getPose().inverse().compose(camera);   // 锚点坐标系
+
+float x =  rel.tx();          // 米
+float y = -rel.tz();          // ARCore +z 朝后，地板 +y 朝前，故取负
+// 只取水平位移，忽略 rel.ty()（人的上下起伏）
+
+// 朝向：把相机前向 (0,0,-1) 转到锚点系，再取水平分量
+double headingRad = Math.atan2(-relRz, relRx);   // relRx/relRz 为旋转后的 x/z
+// 最后 wrap 到 [0, 2*PI)
+```
+
+**⑤ 交给已有的纯逻辑层（不要重写这三条规则）**
+
+```java
+FieldPosePipeline pipeline = new FieldPosePipeline(source);
+pipeline.start("anchor");
+pipeline.role(Role.POLICE);                 // 只有警察需要 aim
+pipeline.calibrate(FieldPoseTransform.identity(), rules.poseMaxAgeMs());  // 500
+
+FieldPoseFrame frame = pipeline.sample(
+        tracking,           // camera.getTrackingState() == TRACKING
+        x, y,
+        positionAtMs,       // 相机帧时间戳（纳秒/1e6）
+        headingRad,
+        headingAtMs,
+        nowMs);
+if (frame != null) modeGateway.submitFieldPose(frame);
+```
+
+pipeline 已实现：未 tracking 不发、位置过期报 null（绝不画旧位置）、朝向过期只丢 aim。
+
+### 3.3 坐标系符号必须现场验证（最易错，务必做）
+
+```
+1. 锚点建好后直走 3 米，红点应朝 +y 方向走 3 米
+   反了 -> y 取负号错了
+2. 向右转 90°，光锥应向右转 90°
+   反了 -> heading 的 atan2 参数顺序或符号错了
+```
+
+### 3.4 必须实现的降级（演示保底）
+
+```
+ARCore 初始化失败 / 无相机权限 / 设备不支持 / 长时间检测不到平面
+  -> 自动切 ManualPoseSource：方向键或拖拽，每次 1 米
+  -> 页脚显示 "POSE: MANUAL"
+  -> 仍走同一套 submitFieldPose，服务器无需区分
+```
+
+### 3.5 需要交回给 C 的数据（C 继续开发的前提）
+
+```
+① 实测精度
+   · 直走 5 m，地图测得 ____ m（误差应 < 10%）
+   · 直走 10 m，测得 ____ m
+   · 原地转 90°，heading 变化 ____ 度
+   · 绕房间一圈回起点，位置偏差 ____ m
+
+② 追踪丢失与恢复
+   · 遮挡相机 -> tracking=false 时红点是否消失（期望消失）
+   · 恢复后位置跳变 ____ m
+   · 走远到 ____ m 后锚点开始漂移
+
+③ 采样与时间戳
+   · 相机帧时间戳单位与来源
+   · 实际发送频率（期望 10~30 Hz）
+   · poseMaxAgeMs=500 是否合适，若否建议 ____
+
+④ 设备型号与结果
+   · 机型 / Android 版本 / ARCore 版本
+   · 不支持 ARCore 的机器走 Manual 是否正常
+
+⑤ 最终接口
+   · AndroidFieldPoseSource 的构造函数签名（C 在 app 里注入用）
+   · 锚点创建由谁调用、调用什么方法
+```
+
+### 3.6 验收清单（A 自测）
+
+```
+[ ] 加依赖后 :app:assembleDebug 通过
+[ ] 手机对准地面 -> 页脚 POSE: AR
+[ ] 走 5 m -> 红点走 5 m
+[ ] 转 90° -> 光锥转 90°
+[ ] 遮挡相机 -> 红点消失（不停在原地）
+[ ] 走出房间再回来 -> 位置仍对得上
+[ ] 关掉相机权限 -> 自动 POSE: MANUAL，一局能跑完
 ```
 
 ---
 
-## 3. 【需要 A 确认】结算入口
-
-请确认 real world 一局的结束条件在引擎里是哪几条：
+## 四、不要做
 
 ```
-· 时间到（durationTicks = 7200）
-· 警察标记满 3 次（maxMarks）
-· 小偷 3 次交付后从出口撤离
-· 其他？
-```
-
-C 端结算页直接读 `MatchResult`，只要确认这些条件都已实现、且 `ResultReason` 有对应取值即可。
-
----
-
-## 4. 【交付物】
-
-```
-· AndroidFieldPoseSource + ManualPoseSource 降级 + 真机验收记录
-· 第 2、3 节的确认答复（改 rules 或改客户端，二选一，写清楚）
-· 若改 rules，同步 docs/development/fixtures/field-v1/rules.json 与 docs
-```
-
-## 5. 不要做的事
-
-```
-✗ 不要复活 contracts.v2 / 暗道 / 道具 / 传送门
-✗ 不要引入 Sceneform（已废弃），只用 com.google.ar:core
-✗ 不要把 ARCore 类型泄漏进 client-core（保持纯 JVM 可测）
-✗ 不要改 FieldViewProjector 的可见性规则（警察永远拿不到小偷位置）
+x 不复活 contracts.v2 / 暗道 / 道具 / 传送门
+x 不引入 Sceneform（已废弃），只用 com.google.ar:core
+x 不把 ARCore 类型泄漏进 client-core（那边必须保持纯 JVM 可测）
+x 不改 FieldViewProjector：警察永远拿不到小偷位置
 ```
