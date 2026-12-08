@@ -612,7 +612,7 @@ public class ClientGatewayHealthTest {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("sessionId", "sess-001");
             body.put("playerId", "p-1");
-            body.put("protocolVersion", 1);
+            body.put("protocolVersion", Protocol.VERSION);
             body.put("mapHash", mapHash);
             body.put("configHash", configHash);
             body.put("heartbeatMs", 1000);

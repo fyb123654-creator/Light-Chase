@@ -6,10 +6,9 @@ public final class ActorPose {
     public final double x;
     public final double y;
     public final double headingRad;
-    // New A-facing fields stay transient until B migrates the wire schema.
-    public final transient Double aimRad;
-    public final transient BeamView beam;
-    public final transient Motion motion;
+    public final Double aimRad;
+    public final BeamView beam;
+    public final Motion motion;
 
     /** Legacy constructor used by the base game and old tests. */
     public ActorPose(String playerId, double x, double y, double headingRad) {

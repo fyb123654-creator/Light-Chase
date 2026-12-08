@@ -69,7 +69,7 @@ public class NaturalMatchNetworkTest {
         void input(boolean drop) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("inputSeq", ++inputSeq); body.put("moveX", x); body.put("moveY", y);
-            body.put("interactHeld", held); body.put("dropId", drop ? ++dropId : null);
+            body.put("aimRad", null); body.put("interactHeld", held); body.put("dropId", drop ? ++dropId : null);
             sendMessage("INPUT", null, match, body);
         }
     }

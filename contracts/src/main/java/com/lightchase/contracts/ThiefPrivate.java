@@ -5,15 +5,14 @@ public final class ThiefPrivate {
     public final String carriedMaterialId;
     public final Protection protection;
     public final int protectionRemainingTicks;
-    // New A-facing fields stay transient until B migrates the wire schema.
-    public final transient long invisibleUntilTick;
-    public final transient long markImmuneUntilTick;
+    public final long invisibleUntilTick;
+    public final long markImmuneUntilTick;
     public final java.util.List<GroundMaterial> groundMaterials;
     public final java.util.List<String> deliveredMaterialIds;
-    public final transient CardInstance card;
-    /** @deprecated C still reads this during the incremental migration; use PlayerView.interaction. */
+    public final CardInstance card;
+    /** @deprecated C still reads this during the incremental migration; omitted from wire JSON. */
     @Deprecated
-    public final InteractionView interaction;
+    public final transient InteractionView interaction;
 
     /** Legacy constructor used by the base game and old tests. */
     public ThiefPrivate(String carriedMaterialId, Protection protection,

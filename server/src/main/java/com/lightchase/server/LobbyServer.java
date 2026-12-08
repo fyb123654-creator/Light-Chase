@@ -367,6 +367,10 @@ public final class LobbyServer extends WebSocketServer {
                 input(connection, session, message);
                 return;
             }
+            if ("USE_ITEM".equals(message.type)) {
+                useItem(connection, session, message);
+                return;
+            }
             if (dualMode && "FIELD_POSE".equals(message.type)) {
                 fieldPose(connection, session, message);
                 return;
@@ -469,8 +473,11 @@ public final class LobbyServer extends WebSocketServer {
             return;
         }
         long now = clock.getAsLong();
+        Double aimRad = (message.body.has("aimRad") && !message.body.get("aimRad").isJsonNull())
+                ? message.body.get("aimRad").getAsDouble() : null;
         String error = room.match.input(session.playerId, WireCodec.integer(message.body, "inputSeq"),
                 message.body.get("moveX").getAsDouble(), message.body.get("moveY").getAsDouble(),
+                aimRad,
                 WireCodec.bool(message.body, "interactHeld"),
                 message.body.get("dropId").isJsonNull() ? null : WireCodec.integer(message.body, "dropId"), now);
         if (error == null) { validPacket(connection, session); return; }
@@ -479,6 +486,40 @@ public final class LobbyServer extends WebSocketServer {
             session.lastStaleInputReport = now;
         }
         reject(connection, session, message, error, "Input was not accepted", false);
+    }
+
+    private void useItem(WebSocket connection, Session session, WireCodec.Message message) {
+        Room room = session.roomId == null ? null : rooms.get(session.roomId);
+        if (room == null) {
+            fail(connection, session, message, "INVALID_PHASE", "Item use requires a running match", false);
+            return;
+        }
+        if (dualMode && room.mode != GameMode.CLASSIC) {
+            fail(connection, session, message, "WRONG_MODE", "Classic item use requires CLASSIC mode", false);
+            return;
+        }
+        if (room.phase != RoomPhase.RUNNING || room.match == null) {
+            String code = (room.matchId != null && !room.matchId.equals(message.matchId))
+                    ? "STALE_MATCH" : "INVALID_PHASE";
+            fail(connection, session, message, code, "Item use requires a running match", false);
+            return;
+        }
+        if (!room.matchId.equals(message.matchId)) {
+            fail(connection, session, message, "STALE_MATCH", "Item use belongs to another match", false);
+            return;
+        }
+        long actionId = WireCodec.integer(message.body, "actionId");
+        int slot = (int) WireCodec.integer(message.body, "slot");
+        String expectedItemId = WireCodec.string(message.body, "expectedItemId");
+        MatchRuntime.UseItemOutcome outcome = room.match.useItem(session.playerId, actionId, slot, expectedItemId);
+        if (outcome.errorCode != null) {
+            fail(connection, session, message, outcome.errorCode, "Item action was not accepted", false);
+            return;
+        }
+        validPacket(connection, session);
+        if (outcome.cachedResult != null) {
+            sendReliable(connection, session, "ACTION_RESULT", message.requestId, room.matchId, outcome.cachedResult);
+        }
     }
 
     private void fieldPose(WebSocket connection, Session session, WireCodec.Message message) {
@@ -636,6 +677,7 @@ public final class LobbyServer extends WebSocketServer {
 
     private boolean checkRateLimit(WebSocket connection, Session session, WireCodec.Message message, long now) {
         if ("INPUT".equals(message.type)
+                || "USE_ITEM".equals(message.type)
                 || (dualMode && ("FIELD_POSE".equals(message.type) || "FIELD_INTENT".equals(message.type)))) {
             if (now - session.inputWindowStart >= 1000) {
                 if (session.inputCount <= 60) session.inputViolationStart = null;
@@ -648,7 +690,11 @@ public final class LobbyServer extends WebSocketServer {
                 boolean fatal = (now - session.inputViolationStart >= 3000);
                 log.warn("[RATE_LIMIT] Client {} in roomId={} exceeded input rate limit (count={}), fatal={}",
                         session.playerId, session.roomId, session.inputCount, fatal);
-                reject(connection, session, message, "RATE_LIMITED", "Input rate limit exceeded (max 60/s)", fatal);
+                if ("USE_ITEM".equals(message.type)) {
+                    fail(connection, session, message, "RATE_LIMITED", "Input rate limit exceeded (max 60/s)", fatal);
+                } else {
+                    reject(connection, session, message, "RATE_LIMITED", "Input rate limit exceeded (max 60/s)", fatal);
+                }
                 return false;
             }
         } else if (message.requestId != null) {
@@ -1170,6 +1216,31 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    private void sendActionResults(Room room, List<PlayerActionResult> actionResults) {
+        if (actionResults.isEmpty()) return;
+        for (PlayerActionResult par : actionResults) {
+            for (WebSocket peer : new ArrayList<>(room.members)) {
+                Session session = sessions.get(peer);
+                if (session != null && Objects.equals(session.playerId, par.playerId)) {
+                    sendReliable(peer, session, "ACTION_RESULT",
+                            "a:" + par.result.actionId, room.matchId, par.result);
+                }
+            }
+        }
+    }
+
+    private void sendPublicEvents(Room room, List<PublicEvent> events) {
+        if (events.isEmpty()) return;
+        for (PublicEvent event : events) {
+            for (WebSocket peer : new ArrayList<>(room.members)) {
+                Session session = sessions.get(peer);
+                if (session != null) {
+                    sendReliable(peer, session, "PUBLIC_EVENT", null, room.matchId, event);
+                }
+            }
+        }
+    }
+
     private void sendFieldViews(Room room, long now, boolean reliable, boolean thiefOnly) {
         for (WebSocket peer : new ArrayList<>(room.members)) {
             Session session = sessions.get(peer);
@@ -1205,8 +1276,14 @@ public final class LobbyServer extends WebSocketServer {
                     });
                 } else {
                     room.match.pump(now, step -> {
-                        if (step.ended) finishMatch(entry.getKey(), room, step.result, now);
-                        else if (step.visibilityChanged || step.tick % 2 == 0) sendViews(room, now);
+                        sendActionResults(room, step.actionResults);
+                        if (!step.ended) {
+                            sendPublicEvents(room, step.events);
+                            if (step.visibilityChanged || step.tick % 2 == 0) sendViews(room, now);
+                        } else {
+                            sendActionResults(room, room.match.drainUnconsumedEnded());
+                            finishMatch(entry.getKey(), room, step.result, now);
+                        }
                     });
                 }
             } catch (RuntimeException ex) {
@@ -1215,6 +1292,9 @@ public final class LobbyServer extends WebSocketServer {
                     MatchResult aborted = (dualMode && room.mode == GameMode.FIELD)
                             ? room.fieldMatch.abort()
                             : room.match.abort();
+                    if (!(dualMode && room.mode == GameMode.FIELD) && room.match != null) {
+                        sendActionResults(room, room.match.drainUnconsumedEnded());
+                    }
                     finishMatch(entry.getKey(), room, aborted, now);
                 }
                 catch (RuntimeException abortFailure) {

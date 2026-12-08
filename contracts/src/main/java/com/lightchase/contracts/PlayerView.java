@@ -15,14 +15,13 @@ public final class PlayerView {
     public final VisibleOpponent opponent;
     public final java.util.List<OriginStatus> originStatus;
     public final ThiefPrivate thief;
-    // New A-facing fields stay transient until B migrates the wire schema in its own stage.
-    public final transient java.util.List<ItemInstance> inventory;
-    public final transient java.util.List<EffectView> effects;
-    public final transient InteractionView interaction;
-    public final transient java.util.List<GroundItem> groundItems;
-    public final transient java.util.List<GroundCard> groundCards;
-    public final transient java.util.List<PortalState> portals;
-    public final transient java.util.List<TransitView> transits;
+    public final java.util.List<ItemInstance> inventory;
+    public final java.util.List<EffectView> effects;
+    public final InteractionView interaction;
+    public final java.util.List<GroundItem> groundItems;
+    public final java.util.List<GroundCard> groundCards;
+    public final java.util.List<PortalState> portals;
+    public final java.util.List<TransitView> transits;
 
     /** Legacy constructor used by the base game and old tests. */
     public PlayerView(String matchId, long tick, long serverTimeMs, long ackInputSeq, Role role,
@@ -32,7 +31,9 @@ public final class PlayerView {
         this(matchId, tick, serverTimeMs, ackInputSeq, role, remainingTicks, marks,
                 deliveredCount, exitsOpen, self, opponent, originStatus, thief,
                 emptyInventory(), java.util.Collections.emptyList(),
-                thief == null ? null : thief.interaction,
+                thief != null && thief.interaction != null
+                        ? thief.interaction
+                        : new InteractionView(null, null, 0, 0, false, InteractionBlock.NO_TARGET),
                 java.util.Collections.emptyList(), java.util.Collections.emptyList(),
                 java.util.Collections.emptyList(), java.util.Collections.emptyList());
     }

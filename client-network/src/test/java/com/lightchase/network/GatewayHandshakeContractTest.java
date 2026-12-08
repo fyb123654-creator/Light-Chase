@@ -142,7 +142,7 @@ public class GatewayHandshakeContractTest {
 
     private void welcome(long seq, String requestId) {
         connection.send(codec.encode("WELCOME", seq, requestId, null,
-                Map.of("sessionId", "session", "playerId", "me", "protocolVersion", 1,
+                Map.of("sessionId", "session", "playerId", "me", "protocolVersion", Protocol.VERSION,
                         "mapHash", "map", "configHash", "config", "heartbeatMs", 1000, "disconnectMs", 5000)));
     }
 

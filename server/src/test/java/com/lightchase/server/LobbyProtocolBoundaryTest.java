@@ -60,7 +60,7 @@ public class LobbyProtocolBoundaryTest {
 
     @Test public void futureVersionStillGetsAnExplicitMismatchError() throws Exception {
         RawClient client = connect();
-        client.send("{\"v\":2,\"type\":\"FUTURE\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{}}");
+        client.send("{\"v\":99,\"type\":\"FUTURE\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{}}");
         assertEquals("VERSION_MISMATCH", WireCodec.string(receive(client).body, "code"));
     }
 

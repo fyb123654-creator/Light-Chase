@@ -4,8 +4,7 @@ package com.lightchase.contracts;
 public final class InteractionTarget {
     public final InteractionType type;
     public final String targetId;
-    // New A-facing field stays transient until B migrates the wire schema.
-    public final transient String expectedCardId;
+    public final String expectedCardId;
 
     /** Legacy constructor used by the base game and old tests. */
     public InteractionTarget(InteractionType type, String targetId) {

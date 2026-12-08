@@ -5,8 +5,7 @@ public final class InteractionView {
     public final InteractionTarget candidate;
     public final InteractionTarget active;
     public final int progressTicks;
-    // New A-facing field stays transient until B migrates the wire schema.
-    public final transient int requiredTicks;
+    public final int requiredTicks;
     public final boolean requiresRelease;
     public final InteractionBlock blockedReason;
 

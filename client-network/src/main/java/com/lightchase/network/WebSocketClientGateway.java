@@ -47,6 +47,7 @@ public final class WebSocketClientGateway implements ClientGateway {
     private long lastInput;
     private long lastHeartbeat;
     private long lastSend;
+    private static final long ACTION_TIMEOUT_MS = 5000;
 
     private boolean welcomed;
     private boolean suspect;
@@ -62,11 +63,31 @@ public final class WebSocketClientGateway implements ClientGateway {
     private long lastViewTick = -1;
     private boolean terminalViewReceived;
     private InputFrame currentFrame = InputFrame.ZERO;
+    private Double pendingAimRad;
+    private long actionSeq;
+    private final Map<Long, PendingAction> pendingActions = new LinkedHashMap<>();
+    private final Set<String> seenEventIds = new HashSet<>();
     // Raw activity is remembered only as release metadata, never as a queued movement/drop.
     private boolean sampledMoving, sampledInteracting, sampledDropping;
     private boolean movementNeedsNeutral, interactionNeedsRelease, dropNeedsRelease;
 
     private final Deque<Long> sentNonces = new ArrayDeque<>();
+
+    private static final class PendingAction {
+        final String matchId;
+        final long actionId;
+        final int slot;
+        final String expectedItemId;
+        final long startedAtMs;
+
+        PendingAction(String matchId, long actionId, int slot, String expectedItemId, long startedAtMs) {
+            this.matchId = matchId;
+            this.actionId = actionId;
+            this.slot = slot;
+            this.expectedItemId = expectedItemId;
+            this.startedAtMs = startedAtMs;
+        }
+    }
 
     public WebSocketClientGateway() {
         this(() -> System.nanoTime() / 1_000_000, 1000, 3000, 5000, 250, 50);
@@ -116,6 +137,9 @@ public final class WebSocketClientGateway implements ClientGateway {
         lastServerSeq = 0;
         inputSeq = 0;
         dropSeq = 0;
+        actionSeq = 0;
+        pendingActions.clear();
+        seenEventIds.clear();
         matchId = null;
         resultId = null;
         acceptedResult = null;
@@ -130,6 +154,7 @@ public final class WebSocketClientGateway implements ClientGateway {
         running = false;
         inputLeaseExpired = false;
         currentFrame = InputFrame.ZERO;
+        pendingAimRad = null;
         resetInputRecovery();
         sentNonces.clear();
 
@@ -166,9 +191,11 @@ public final class WebSocketClientGateway implements ClientGateway {
                         closed = true;
                         running = false;
                         currentFrame = InputFrame.ZERO;
+                        pendingAimRad = null;
                         inputLeaseExpired = false;
                         stopClock();
                         requests.cancel();
+                        cancelPendingActions();
                         notifySession(null);
                         transitionState("CLOSED", reason != null && !reason.isEmpty() ? reason : "Socket closed");
                     }
@@ -207,6 +234,11 @@ public final class WebSocketClientGateway implements ClientGateway {
             return;
         }
 
+        if (checkActionTimeouts(n)) {
+            close("Item action timeout");
+            return;
+        }
+
         if (n - lastPacket >= disconnectTimeoutMs) {
             notifyError(new GatewayError("CONNECTION_LOST", "No server response for 5 seconds", true, null));
             close("No server response for 5 seconds");
@@ -218,6 +250,7 @@ public final class WebSocketClientGateway implements ClientGateway {
         if ("CONNECTED".equals(connectionState) && n - lastPacket >= suspectTimeoutMs && !suspect) {
             suspect = true;
             currentFrame = InputFrame.ZERO;
+            pendingAimRad = null;
             movementNeedsNeutral = sampledMoving;
             interactionNeedsRelease = sampledInteracting;
             dropNeedsRelease = sampledDropping;
@@ -237,6 +270,7 @@ public final class WebSocketClientGateway implements ClientGateway {
                 if (!inputLeaseExpired) {
                     inputLeaseExpired = true;
                     currentFrame = InputFrame.ZERO;
+                    pendingAimRad = null;
                     sendInput(null);
                     lastSend = n;
                 }
@@ -265,6 +299,7 @@ public final class WebSocketClientGateway implements ClientGateway {
             if (suspect || "SUSPECT".equals(connectionState)) {
                 suspect = false;
                 currentFrame = InputFrame.ZERO;
+                pendingAimRad = null;
                 inputLeaseExpired = false;
                 transitionState("CONNECTED", null);
             }
@@ -312,7 +347,11 @@ public final class WebSocketClientGateway implements ClientGateway {
                         terminalViewReceived = false;
                         inputSeq = 0;
                         dropSeq = 0;
+                        actionSeq = 0;
+                        cancelPendingActions();
+                        seenEventIds.clear();
                         currentFrame = InputFrame.ZERO;
+                        pendingAimRad = null;
                         resetInputRecovery();
                         inputLeaseExpired = false;
                     }
@@ -363,6 +402,7 @@ public final class WebSocketClientGateway implements ClientGateway {
                         roomStates.finish(matchId);
                         running = false;
                         currentFrame = InputFrame.ZERO;
+                        pendingAimRad = null;
                         inputLeaseExpired = false;
                         acceptedResult = result;
                         resultId = result.resultId;
@@ -370,12 +410,53 @@ public final class WebSocketClientGateway implements ClientGateway {
                         notifyResult(result);
                     }
                     break;
+                case "ACTION_RESULT":
+                    ActionResult actionResult = codec.body(m, ActionResult.class);
+                    PendingAction pending = pendingActions.remove(actionResult.actionId);
+                    if (pending != null && Objects.equals(pending.matchId, actionResult.matchId)
+                            && Objects.equals(matchId, actionResult.matchId)) {
+                        notifyAction(new ActionStatus(
+                                pending.matchId,
+                                pending.actionId,
+                                pending.slot,
+                                pending.expectedItemId,
+                                actionResult.success ? ActionState.SUCCEEDED : ActionState.FAILED,
+                                actionResult.code,
+                                actionResult.appliedTick));
+                    }
+                    break;
+                case "PUBLIC_EVENT":
+                    if (resultId == null && snapshotRoom != null && Objects.equals(matchId, m.matchId)
+                            && (snapshotRoom.phase == RoomPhase.RUNNING || snapshotRoom.phase == RoomPhase.FINISHED)) {
+                        PublicEvent event = codec.body(m, PublicEvent.class);
+                        if (Objects.equals(matchId, event.matchId)
+                                && seenEventIds.add(event.matchId + ":" + event.eventId)) {
+                            notifyEvent(event);
+                        }
+                    }
+                    break;
                 case "ERROR":
                     WireCodec.exactFields(m.body, "code", "message", "fatal");
                     boolean fatal = WireCodec.bool(m.body, "fatal");
-                    requests.complete(m.requestId, null, WireCodec.string(m.body, "code"));
-                    notifyError(new GatewayError(WireCodec.string(m.body, "code"), WireCodec.string(m.body, "message"), !fatal, m.requestId));
-                    if (fatal) close("Server reported fatal error: " + WireCodec.string(m.body, "code"));
+                    String errorCode = WireCodec.string(m.body, "code");
+                    if (m.requestId != null && MessageSchema.isActionRequestId(m.requestId)) {
+                        long failedId = Long.parseLong(m.requestId.substring(2));
+                        PendingAction failedAction = pendingActions.remove(failedId);
+                        if (failedAction != null && (m.matchId == null || Objects.equals(failedAction.matchId, m.matchId))) {
+                            notifyAction(new ActionStatus(
+                                    failedAction.matchId,
+                                    failedAction.actionId,
+                                    failedAction.slot,
+                                    failedAction.expectedItemId,
+                                    ActionState.FAILED,
+                                    errorCode,
+                                    null));
+                        }
+                    } else {
+                        requests.complete(m.requestId, null, errorCode);
+                    }
+                    notifyError(new GatewayError(errorCode, WireCodec.string(m.body, "message"), !fatal, m.requestId));
+                    if (fatal) close("Server reported fatal error: " + errorCode);
                     break;
                 case "ACK":
                     WireCodec.exactFields(m.body, "action");
@@ -422,6 +503,7 @@ public final class WebSocketClientGateway implements ClientGateway {
             interactionNeedsRelease = sampledInteracting;
             dropNeedsRelease = sampledDropping;
             currentFrame = InputFrame.ZERO;
+            pendingAimRad = null;
             return;
         }
         if (!sampledMoving) movementNeedsNeutral = false;
@@ -433,9 +515,13 @@ public final class WebSocketClientGateway implements ClientGateway {
         boolean held = f.interactHeld && !interactionNeedsRelease;
         boolean edge = (currentFrame.interactHeld != held);
         boolean drop = f.dropPressed && !dropNeedsRelease;
+        Double effectiveAim = selfRole() == Role.THIEF ? null : f.aimRad;
+        if (effectiveAim != null) {
+            pendingAimRad = effectiveAim;
+        }
 
         currentFrame = new InputFrame(movementNeedsNeutral ? 0 : f.moveX,
-                movementNeedsNeutral ? 0 : f.moveY, held, false);
+                movementNeedsNeutral ? 0 : f.moveY, effectiveAim, held, false);
         inputLeaseExpired = false;
 
         if (running && !suspect) {
@@ -448,6 +534,39 @@ public final class WebSocketClientGateway implements ClientGateway {
                 lastSend = n;
             }
         }
+    }
+
+    @Override
+    public synchronized void useItem(int slot, String expectedItemId) {
+        if (listener == null) return;
+        if (closed || !welcomed || socket == null || !socket.isOpen()) {
+            notifyError(new GatewayError("NOT_CONNECTED", "Socket is not open", true, null));
+            return;
+        }
+        if (suspect || !"CONNECTED".equals(connectionState)) {
+            notifyError(new GatewayError("SUSPECT_CONNECTION", "Cannot use item while connection is suspect", true, null));
+            return;
+        }
+        if (!running || matchId == null || snapshotRoom == null || snapshotRoom.phase != RoomPhase.RUNNING
+                || acceptedResult != null) {
+            notifyError(new GatewayError("INVALID_PHASE", "Item use requires a running match", true, null));
+            return;
+        }
+        if ((slot != 0 && slot != 1) || expectedItemId == null || expectedItemId.trim().isEmpty()
+                || expectedItemId.length() > 64) {
+            notifyError(new GatewayError("INVALID_INPUT", "Invalid slot or item id", true, null));
+            return;
+        }
+        long actionId = ++actionSeq;
+        String requestId = "a:" + actionId;
+        PendingAction action = new PendingAction(matchId, actionId, slot, expectedItemId, now());
+        pendingActions.put(actionId, action);
+        notifyAction(new ActionStatus(matchId, actionId, slot, expectedItemId, ActionState.PENDING, null, null));
+        send("USE_ITEM", requestId, matchId, map(
+                "actionId", actionId,
+                "slot", slot,
+                "expectedItemId", expectedItemId
+        ));
     }
 
     private void resetInputRecovery() {
@@ -464,13 +583,65 @@ public final class WebSocketClientGateway implements ClientGateway {
     }
 
     private void sendInput(Long dropId) {
+        Double aimToSend = selfRole() == Role.THIEF ? null
+                : (pendingAimRad != null ? pendingAimRad : currentFrame.aimRad);
+        pendingAimRad = null;
         send("INPUT", null, matchId, map(
                 "inputSeq", ++inputSeq,
                 "moveX", currentFrame.moveX,
                 "moveY", currentFrame.moveY,
+                "aimRad", aimToSend,
                 "interactHeld", currentFrame.interactHeld,
                 "dropId", dropId
         ));
+    }
+
+    private Role selfRole() {
+        if (snapshotRoom == null || playerId == null) return null;
+        for (RoomPlayer p : snapshotRoom.players) {
+            if (Objects.equals(playerId, p.playerId)) return p.role;
+        }
+        return null;
+    }
+
+    private boolean checkActionTimeouts(long now) {
+        for (Iterator<Map.Entry<Long, PendingAction>> it = pendingActions.entrySet().iterator(); it.hasNext(); ) {
+            PendingAction pending = it.next().getValue();
+            if (now - pending.startedAtMs >= ACTION_TIMEOUT_MS) {
+                it.remove();
+                notifyAction(new ActionStatus(
+                        pending.matchId,
+                        pending.actionId,
+                        pending.slot,
+                        pending.expectedItemId,
+                        ActionState.TIMED_OUT,
+                        "ACTION_TIMEOUT",
+                        null));
+                notifyError(new GatewayError(
+                        "ACTION_TIMEOUT",
+                        "Item action timed out after 5 seconds",
+                        true,
+                        "a:" + pending.actionId));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cancelPendingActions() {
+        if (pendingActions.isEmpty()) return;
+        List<PendingAction> pendingList = new ArrayList<>(pendingActions.values());
+        pendingActions.clear();
+        for (PendingAction pending : pendingList) {
+            notifyAction(new ActionStatus(
+                    pending.matchId,
+                    pending.actionId,
+                    pending.slot,
+                    pending.expectedItemId,
+                    ActionState.CANCELLED,
+                    "CONNECTION_CLOSED",
+                    null));
+        }
     }
 
     @Override
@@ -512,9 +683,9 @@ public final class WebSocketClientGateway implements ClientGateway {
     synchronized void close(String reason) {
         if (closed || "CLOSED".equals(connectionState)) return;
         closed = true;
-        transitionState("CLOSED", reason);
         running = false;
         currentFrame = InputFrame.ZERO;
+        pendingAimRad = null;
         inputLeaseExpired = false;
         stopClock();
         WebSocketClient old = socket;
@@ -525,7 +696,9 @@ public final class WebSocketClientGateway implements ClientGateway {
             } catch (Throwable ignored) {}
         }
         requests.cancel();
+        cancelPendingActions();
         notifySession(null);
+        transitionState("CLOSED", reason);
     }
 
     private void stopClock() {
@@ -609,6 +782,22 @@ public final class WebSocketClientGateway implements ClientGateway {
         if (listener != null) {
             try {
                 listener.onResult(s);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyAction(ActionStatus s) {
+        if (listener != null) {
+            try {
+                listener.onAction(s);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyEvent(PublicEvent e) {
+        if (listener != null) {
+            try {
+                listener.onEvent(e);
             } catch (Throwable ignored) {}
         }
     }

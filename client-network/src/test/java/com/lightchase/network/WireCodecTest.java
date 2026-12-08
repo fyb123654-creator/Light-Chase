@@ -10,6 +10,6 @@ public class WireCodecTest {
     }
     @Test(expected=IllegalArgumentException.class) public void missingEnvelopeFieldsRejected() {new WireCodec().decode("{}");}
     @Test(expected=IllegalArgumentException.class) public void fractionalSequenceRejected() {
-        new WireCodec().decode("{\"v\":1,\"type\":\"X\",\"seq\":1.5,\"requestId\":null,\"matchId\":null,\"body\":{}}");
+        new WireCodec().decode("{\"v\":2,\"type\":\"X\",\"seq\":1.5,\"requestId\":null,\"matchId\":null,\"body\":{}}");
     }
 }

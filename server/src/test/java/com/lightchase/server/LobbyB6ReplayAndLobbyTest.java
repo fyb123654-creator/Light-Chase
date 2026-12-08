@@ -85,7 +85,8 @@ public class LobbyB6ReplayAndLobbyTest {
                     0,
                     0,
                     false,
-                    new ActorPose(playerId, isPolice ? 7.5 : 17.5, 4.5, 0),
+                    new ActorPose(playerId, isPolice ? 7.5 : 17.5, 4.5, 0,
+                            isPolice ? 0.0 : null, isPolice ? new BeamView(6.0, 0.5) : null, Motion.GROUND),
                     null,
                     Arrays.asList(new OriginStatus("M1", false), new OriginStatus("M2", false), new OriginStatus("M3", false)),
                     isPolice ? null : new ThiefPrivate(null, Protection.NORMAL, 0,
@@ -532,7 +533,7 @@ public class LobbyB6ReplayAndLobbyTest {
 
         // 1. INPUT with old matchId -> STALE_MATCH
         send(a, "INPUT", null, oldMatchId, fields(
-                "inputSeq", 1, "moveX", 0.5, "moveY", 0.0, "interactHeld", false, "dropId", null
+                "inputSeq", 1, "moveX", 0.5, "moveY", 0.0, "aimRad", null, "interactHeld", false, "dropId", null
         ));
         error(a, "STALE_MATCH", false);
 
@@ -546,7 +547,7 @@ public class LobbyB6ReplayAndLobbyTest {
 
         // Valid input for current matchId succeeds
         send(a, "INPUT", null, newMatchId, fields(
-                "inputSeq", 1, "moveX", 0.0, "moveY", 0.0, "interactHeld", false, "dropId", null
+                "inputSeq", 1, "moveX", 0.0, "moveY", 0.0, "aimRad", null, "interactHeld", false, "dropId", null
         ));
         assertTrue(a.incoming.isEmpty());
     }
@@ -659,14 +660,14 @@ public class LobbyB6ReplayAndLobbyTest {
         // Send 60 inputs within 1 second -> all succeed
         for (int i = 1; i <= 60; i++) {
             send(a, "INPUT", null, matchId, fields(
-                    "inputSeq", i, "moveX", 0.0, "moveY", 0.0, "interactHeld", false, "dropId", null
+                    "inputSeq", i, "moveX", 0.0, "moveY", 0.0, "aimRad", null, "interactHeld", false, "dropId", null
             ));
         }
         assertTrue("First 60 inputs must be accepted", a.incoming.isEmpty());
 
         // 61st input within the same second -> rejected with RATE_LIMITED (recoverable=true, fatal=false)
         send(a, "INPUT", null, matchId, fields(
-                "inputSeq", 61, "moveX", 0.0, "moveY", 0.0, "interactHeld", false, "dropId", null
+                "inputSeq", 61, "moveX", 0.0, "moveY", 0.0, "aimRad", null, "interactHeld", false, "dropId", null
         ));
         error(a, "RATE_LIMITED", false);
         assertTrue("Connection remains open on first violation", a.open);
@@ -677,11 +678,11 @@ public class LobbyB6ReplayAndLobbyTest {
             clock.addAndGet(1000);
             for (int i = 1; i <= 60; i++) {
                 send(a, "INPUT", null, matchId, fields(
-                        "inputSeq", seq++, "moveX", 0.0, "moveY", 0.0, "interactHeld", false, "dropId", null
+                        "inputSeq", seq++, "moveX", 0.0, "moveY", 0.0, "aimRad", null, "interactHeld", false, "dropId", null
                 ));
             }
             send(a, "INPUT", null, matchId, fields(
-                    "inputSeq", seq++, "moveX", 0.0, "moveY", 0.0, "interactHeld", false, "dropId", null
+                    "inputSeq", seq++, "moveX", 0.0, "moveY", 0.0, "aimRad", null, "interactHeld", false, "dropId", null
             ));
             if (sec < 3) {
                 error(a, "RATE_LIMITED", false);

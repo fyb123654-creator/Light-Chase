@@ -58,11 +58,15 @@ public class RunningMatchTest {
                     PlayerView view = real.viewFor(id);
                     if (!hideAtThirdTick || tick >= 3) return view;
                     // A scripted visible→hidden transition exercises odd-tick immediate delivery.
+                    Role oppRole = view.role == Role.POLICE ? Role.THIEF : Role.POLICE;
                     return new PlayerView(view.matchId, view.tick, 0, 0, view.role, view.remainingTicks,
                             view.marks, view.deliveredCount, view.exitsOpen, view.self,
                             new VisibleOpponent(id.equals(init.policePlayerId) ? init.thiefPlayerId : init.policePlayerId,
-                                    view.role == Role.POLICE ? Role.THIEF : Role.POLICE, 10, 8, 0, false),
-                            view.originStatus, view.thief);
+                                    oppRole, 10, 8, 0,
+                                    oppRole == Role.POLICE ? 0.0 : null,
+                                    oppRole == Role.POLICE ? new BeamView(6.0, 0.5) : null, false),
+                            view.originStatus, view.thief, view.inventory, view.effects, view.interaction,
+                            view.groundItems, view.groundCards, view.portals, view.transits);
                 }
                 public MatchResult result() { return real.result(); }
                 public MatchResult abort() {
@@ -154,7 +158,7 @@ public class RunningMatchTest {
         input(police, 1, 1, 0, false, null); drain(police); atTick(1); drain(police); drain(thief);
         clock.set(3249);
         input(police, 999, 2, 0, false, null); assertError(drain(police), "INVALID_INPUT");
-        input(police, 999, 0, 0, true, null); assertError(drain(police), "INVALID_ACTION");
+        input(police, 999, 0, 0, false, 1L); assertError(drain(police), "INVALID_ACTION");
         input(police, 1, 0, 0, false, null); assertError(drain(police), "STALE_INPUT");
         // Heartbeats refreshed packet liveness, but leave the t=3000 input lease untouched.
         pulse(); pulse(); drain(police); drain(thief);
@@ -168,7 +172,7 @@ public class RunningMatchTest {
 
     @Test public void wrongMatchAndZeroSequenceCannotPoisonCurrentInput() throws Exception {
         send(police, "INPUT", null, "old", fields("inputSeq", 500, "moveX", 1, "moveY", 0,
-                "interactHeld", false, "dropId", null)); assertError(drain(police), "STALE_MATCH");
+                "aimRad", null, "interactHeld", false, "dropId", null)); assertError(drain(police), "STALE_MATCH");
         input(police, 0, 1, 0, false, null); assertError(drain(police), "INVALID_INPUT");
         input(police, 1, 1, 0, false, null); assertTrue(drain(police).isEmpty());
         atTick(1); assertEquals(1, view(drain(police)).ackInputSeq); drain(thief);
@@ -297,7 +301,7 @@ public class RunningMatchTest {
     }
     private void input(Client client, long seq, double x, double y, boolean held, Long drop) {
         send(client, "INPUT", null, matchId, fields("inputSeq", seq, "moveX", x, "moveY", y,
-                "interactHeld", held, "dropId", drop));
+                "aimRad", null, "interactHeld", held, "dropId", drop));
     }
     private void send(Client client, String type, String request, String match, Object body) {
         client.send(codec.encode(type, ++client.seq, request, match, body));

@@ -7,11 +7,11 @@ import static org.junit.Assert.*;
 
 public class WireJsonTest {
     private final WireCodec codec = new WireCodec();
-    private static final String VALID = "{\"v\":1,\"type\":\"HEARTBEAT\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"nonce\":7}}";
+    private static final String VALID = "{\"v\":2,\"type\":\"HEARTBEAT\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"nonce\":7}}";
 
     @Test public void duplicateEnvelopeAndNestedKeysAreRejected() {
         for (String message : Arrays.asList(
-                VALID.replace("\"v\":1", "\"v\":2,\"v\":1"),
+                VALID.replace("\"v\":2", "\"v\":1,\"v\":2"),
                 VALID.replace("\"nonce\":7", "\"nonce\":8,\"nonce\":7"))) {
             assertBad(message);
         }
@@ -41,12 +41,12 @@ public class WireJsonTest {
 
     @Test public void missingEnvelopeFieldsAndUnknownFieldsFail() {
         assertBad(VALID.replace("\"matchId\":null,", ""));
-        assertBad(VALID.replace("\"v\":1", "\"v\":1,\"playerId\":\"forged\""));
+        assertBad(VALID.replace("\"v\":2", "\"v\":2,\"playerId\":\"forged\""));
         assertBad(VALID.replace("\"body\":{\"nonce\":7}", "\"body\":[]"));
     }
 
     @Test public void sizeLimitCountsUtf8BytesAndIncludesExactBoundary() {
-        String prefix = "{\"v\":1,\"type\":\"ERROR\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"code\":\"BAD_MESSAGE\",\"message\":\"";
+        String prefix = "{\"v\":2,\"type\":\"ERROR\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"code\":\"BAD_MESSAGE\",\"message\":\"";
         String suffix = "\",\"fatal\":false}}";
         int room = WireCodec.MAX_BYTES - prefix.length() - suffix.length();
         String exact = prefix + "a".repeat(room) + suffix;

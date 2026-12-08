@@ -13,7 +13,7 @@ import static org.junit.Assert.*;
 /** An intentionally faulty server tests the real gateway without any game engine. */
 public class GatewayProtocolBoundaryTest {
     @Test public void incompatibleVersionIsReportedInsteadOfSilentlyIgnored() throws Exception {
-        reject("VERSION_MISMATCH", "{\"v\":2,\"type\":\"FUTURE\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{}}");
+        reject("VERSION_MISMATCH", "{\"v\":1,\"type\":\"LEGACY\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{}}");
     }
 
     @Test public void wrongDirectionCannotMasqueradeAsAValidServerPacket() throws Exception {
@@ -22,12 +22,12 @@ public class GatewayProtocolBoundaryTest {
     }
 
     @Test public void duplicateIdentityFieldsNeverReachTheUi() throws Exception {
-        reject("BAD_MESSAGE", "{\"v\":1,\"type\":\"WELCOME\",\"seq\":1,\"requestId\":\"r-1\",\"matchId\":null,\"body\":{\"sessionId\":\"s1\",\"playerId\":\"forged\",\"playerId\":\"p1\",\"protocolVersion\":1,\"mapHash\":\"map\",\"configHash\":\"config\",\"heartbeatMs\":1000,\"disconnectMs\":5000}}");
+        reject("BAD_MESSAGE", "{\"v\":2,\"type\":\"WELCOME\",\"seq\":1,\"requestId\":\"r-1\",\"matchId\":null,\"body\":{\"sessionId\":\"s1\",\"playerId\":\"forged\",\"playerId\":\"p1\",\"protocolVersion\":2,\"mapHash\":\"map\",\"configHash\":\"config\",\"heartbeatMs\":1000,\"disconnectMs\":5000}}");
     }
 
     @Test public void malformedWelcomeIsRejectedBeforePublishingIdentity() throws Exception {
         reject("BAD_MESSAGE", new WireCodec().encode("WELCOME", 1, "r-1", null,
-                ProtocolContractTest.fields("sessionId", "s1", "playerId", "p1", "protocolVersion", 1,
+                ProtocolContractTest.fields("sessionId", "s1", "playerId", "p1", "protocolVersion", Protocol.VERSION,
                         "mapHash", "map", "configHash", "config", "heartbeatMs", "1000", "disconnectMs", 5000)));
     }
 

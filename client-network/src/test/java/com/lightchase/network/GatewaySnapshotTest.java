@@ -143,6 +143,14 @@ public class GatewaySnapshotTest {
         snapshot("m-002", thief); assertRejected();
     }
 
+    @Test public void duplicateEffectsOrMultipleTransitsAreRejected() throws Exception {
+        JsonObject dupEffects = view(100);
+        dupEffects.getAsJsonArray("effects").add(JsonParser.parseString("{\"type\":\"SPEED_BOOST\",\"untilTick\":200}"));
+        dupEffects.getAsJsonArray("effects").add(JsonParser.parseString("{\"type\":\"SPEED_BOOST\",\"untilTick\":250}"));
+        snapshot("m-001", dupEffects);
+        assertRejected();
+    }
+
     private void reject(Consumer<JsonObject> mutate) throws Exception {
         JsonObject body = view(100); mutate.accept(body); snapshot("m-001", body); assertRejected();
     }
@@ -169,7 +177,7 @@ public class GatewaySnapshotTest {
     }
     private JsonObject view(long tick) throws Exception {
         JsonObject body = fixture("police-hidden.json"); body.addProperty("tick", tick);
-        body.add("opponent", JsonParser.parseString("{\"playerId\":\"p-2\",\"role\":\"THIEF\",\"x\":8.5,\"y\":8.5,\"headingRad\":0.0,\"carrying\":false}"));
+        body.add("opponent", JsonParser.parseString("{\"playerId\":\"p-2\",\"role\":\"THIEF\",\"x\":8.5,\"y\":8.5,\"headingRad\":0.0,\"aimRad\":null,\"beam\":null,\"carrying\":false}"));
         return body;
     }
     private JsonObject thiefView(long tick) throws Exception {

@@ -27,9 +27,11 @@ public class MatchRuntimeTest {
             return result;
         }
         public PlayerView viewFor(String id) {
-            return new PlayerView("match", steps.size(), 0, 0, id.equals("p") ? Role.POLICE : Role.THIEF,
-                    5400 - steps.size(), 0, 0, false, new ActorPose(id, 7.5, 4.5, 0), null,
-                    Arrays.asList(new OriginStatus("M1", false)), null);
+            boolean police = id.equals("p");
+            return new PlayerView("match", steps.size(), 0, 0, police ? Role.POLICE : Role.THIEF,
+                    5400 - steps.size(), 0, 0, false,
+                    new ActorPose(id, 7.5, 4.5, 0, police ? 0.0 : null, police ? new BeamView(6.0, 0.5) : null, Motion.GROUND),
+                    null, Arrays.asList(new OriginStatus("M1", false)), null);
         }
     }
 
@@ -107,11 +109,11 @@ public class MatchRuntimeTest {
         assertEquals("INVALID_INPUT", runtime.input("t", 9, Double.NaN, 0, true, 100L, 0));
         assertEquals("INVALID_INPUT", runtime.input("t", 0, 0, 0, true, null, 0));
         assertEquals("INVALID_INPUT", runtime.input("t", 1, 0, 0, true, 0L, 0));
-        assertEquals("INVALID_ACTION", runtime.input("p", 1, 0, 0, true, null, 0));
-        assertEquals("INVALID_ACTION", runtime.input("p", 1, 0, 0, false, 1L, 0));
+        assertNull(runtime.input("p", 1, 0, 0, true, null, 0));
+        assertEquals("INVALID_ACTION", runtime.input("p", 2, 0, 0, false, 1L, 0));
         assertNull(runtime.input("t", 1, 0, 0, false, 1L, 0));
-        assertNull(runtime.input("p", 1, 0, 0, false, null, 0));
-        pump(34); assertEquals(2, engine.steps.get(0).commands.size());
+        assertNull(runtime.input("p", 2, 0, 0, false, null, 0));
+        pump(34); assertEquals(3, engine.steps.get(0).commands.size());
     }
 
     @Test public void leaseExpiresAt250msWithSameSeqAndNoDropExactlyOnce() {
@@ -167,5 +169,94 @@ public class MatchRuntimeTest {
         assertEquals(1, view.tick); assertEquals(5399, view.remainingTicks);
         assertEquals("p", view.self.playerId); assertEquals(7.5, view.self.x, 0);
         assertNull(view.thief); assertNull(view.opponent); assertEquals("M1", view.originStatus.get(0).materialId);
+    }
+
+    @Test public void aimRadValidationAndLeaseExpiryBehavior() {
+        assertEquals("INVALID_INPUT", runtime.input("p", 1, 0, 0, Double.NaN, false, null, 0));
+        assertEquals("INVALID_INPUT", runtime.input("p", 1, 0, 0, -0.1, false, null, 0));
+        assertEquals("INVALID_INPUT", runtime.input("p", 1, 0, 0, 2.0 * Math.PI, false, null, 0));
+        assertEquals("INVALID_INPUT", runtime.input("t", 1, 0, 0, 1.0, false, null, 0));
+
+        assertNull(runtime.input("p", 1, 1, 0, Math.PI, false, null, 0));
+        pump(34);
+        assertEquals(Math.PI, engine.steps.get(0).commands.get(0).aimRad, 1e-9);
+
+        // Lease expires at 250ms with aimRad=null so engine keeps last valid aim.
+        pump(249);
+        pump(249);
+        pump(270);
+        List<PlayerCommand> all = new ArrayList<>();
+        for (StepInput s : engine.steps) all.addAll(s.commands);
+        assertEquals(2, all.size());
+        PlayerCommand release = all.get(1);
+        assertNull(release.aimRad);
+        assertEquals(0.0, release.moveX, 0.0);
+    }
+
+    @Test public void useItemCoalescesReplaysCacheEvictsAfter128AndRejectsReusedOrStale() {
+        List<PlayerActionResult> stepResults = new ArrayList<>();
+        MatchEngine actionEngine = new MatchEngine() {
+            long tick;
+            @Override public StepResult step(StepInput input) {
+                tick = input.tick;
+                List<PlayerActionResult> out = new ArrayList<>();
+                for (PlayerAction a : input.actions) {
+                    out.add(new PlayerActionResult(a.playerId, new ActionResult(
+                            "match", a.actionId, a.slot, a.expectedItemId, true, "OK", tick)));
+                }
+                stepResults.addAll(out);
+                return new StepResult(tick, false, false, null, out, Collections.emptyList());
+            }
+            @Override public MatchResult result() { return null; }
+            @Override public MatchResult abort() { return engine.abort(); }
+            @Override public PlayerView viewFor(String id) { return engine.viewFor(id); }
+        };
+        MatchRuntime rt = new MatchRuntime(actionEngine, new MatchInit("match", "p", "t"), 30, 0);
+
+        // Action 1 queued; identical repeat while in-flight coalesces; mismatch rejects with ACTION_ID_REUSED.
+        MatchRuntime.UseItemOutcome q1 = rt.useItem("t", 1, 0, "S1");
+        assertTrue(q1.queued);
+        MatchRuntime.UseItemOutcome dupInFlight = rt.useItem("t", 1, 0, "S1");
+        assertFalse(dupInFlight.queued);
+        assertNull(dupInFlight.errorCode);
+        assertNull(dupInFlight.cachedResult);
+        assertEquals("ACTION_ID_REUSED", rt.useItem("t", 1, 1, "S1").errorCode);
+        assertEquals("ACTION_ID_REUSED", rt.useItem("t", 1, 0, "S2").errorCode);
+
+        rt.pump(34, step -> assertEquals(1, step.actionResults.size()));
+        assertEquals(1, stepResults.size());
+
+        // Completed action 1 replays cached result without hitting engine again; mismatch rejects.
+        MatchRuntime.UseItemOutcome replay = rt.useItem("t", 1, 0, "S1");
+        assertNotNull(replay.cachedResult);
+        assertEquals("OK", replay.cachedResult.code);
+        assertEquals(1, stepResults.size());
+        assertEquals("ACTION_ID_REUSED", rt.useItem("t", 1, 0, "OTHER").errorCode);
+
+        // Skipped actionId=2 below highestActionId=3 is STALE_ACTION.
+        assertTrue(rt.useItem("t", 3, 0, "S1").queued);
+        assertEquals("STALE_ACTION", rt.useItem("t", 2, 0, "S1").errorCode);
+        rt.pump(68, step -> {});
+
+        // Push 128 more completed actions (4..131); actionId=1 and 3 are evicted -> STALE_ACTION.
+        long clockMs = 68;
+        for (long id = 4; id <= 131; id++) {
+            assertTrue(rt.useItem("t", id, 0, "S1").queued);
+            clockMs += 34;
+            rt.pump(clockMs, step -> {});
+        }
+        assertEquals("STALE_ACTION", rt.useItem("t", 1, 0, "S1").errorCode);
+        assertEquals("STALE_ACTION", rt.useItem("t", 3, 0, "S1").errorCode);
+        assertNotNull(rt.useItem("t", 4, 0, "S1").cachedResult);
+        assertNotNull(rt.useItem("t", 131, 0, "S1").cachedResult);
+
+        // Unconsumed queued action gets MATCH_ENDED when match aborts/ends without consuming it.
+        assertTrue(rt.useItem("t", 200, 0, "S1").queued);
+        rt.abort();
+        List<PlayerActionResult> ended = rt.drainUnconsumedEnded();
+        assertEquals(1, ended.size());
+        assertEquals(200L, ended.get(0).result.actionId);
+        assertFalse(ended.get(0).result.success);
+        assertEquals("MATCH_ENDED", ended.get(0).result.code);
     }
 }

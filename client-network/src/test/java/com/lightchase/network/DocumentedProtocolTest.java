@@ -1,55 +1,86 @@
 package com.lightchase.network;
 
-import com.lightchase.contracts.ClientGateway;
-import java.nio.file.*;
-import java.nio.charset.StandardCharsets;
-import java.util.*;
-import java.util.regex.*;
+import com.google.gson.JsonParser;
+import com.lightchase.contracts.*;
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.stream.Stream;
 import javax.tools.ToolProvider;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
 import static org.junit.Assert.*;
 
-/** Reads the actual handoff document, not a separately maintained JSON fixture. */
+/** Validates the shared v2 JSON fixtures in docs/development/fixtures/v2 and ClientGateway signatures. */
 public class DocumentedProtocolTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
-    private String document() throws Exception {
+
+    @Test
+    public void allSharedV2WireFixturesPassDirectionalCodecAndRoundTrip() throws Exception {
         String root = System.getProperty("lightchase.repoRoot");
-        assertNotNull("Gradle must supply the repository root independently of the working directory", root);
-        return Files.readString(Paths.get(root, "server/B7_实现与交接.md"), StandardCharsets.UTF_8);
-    }
+        assertNotNull("Gradle must supply lightchase.repoRoot", root);
+        Path dir = Paths.get(root, "docs/development/fixtures/v2");
+        assertTrue(Files.isDirectory(dir));
 
-    @Test public void everyRealJsonExampleInB7PassesTheCurrentDirectionalCodec() throws Exception {
-        Matcher blocks = Pattern.compile("(?ms)^```json\\s*\\R(.*?)^```[ \\t]*$").matcher(document());
-        Set<String> clientTypes = new HashSet<>(Arrays.asList("HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY", "INPUT", "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK"));
-        Set<String> seen = new TreeSet<>(); List<String> failures = new ArrayList<>();
-        WireCodec codec = new WireCodec(); int count = 0;
-        while (blocks.find()) {
-            count++; String json = blocks.group(1);
-            try {
-                WireCodec.Message envelope = codec.decode(json); seen.add(envelope.type);
-                if (clientTypes.contains(envelope.type)) codec.decodeClient(json); else codec.decodeServer(json);
-            } catch (RuntimeException ex) { failures.add("JSON block " + count + ": " + ex.getClass().getSimpleName() + " " + ex.getMessage()); }
+        Set<String> clientTypes = new HashSet<>(Arrays.asList(
+                "HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY", "INPUT", "USE_ITEM",
+                "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK"));
+        WireCodec codec = new WireCodec();
+        Set<String> seenTypes = new TreeSet<>();
+        int count = 0;
+        try (Stream<Path> files = Files.list(dir)) {
+            List<Path> sorted = files.filter(p -> p.getFileName().toString().endsWith(".json"))
+                    .filter(p -> !p.getFileName().toString().equals("scenario-expectations.json"))
+                    .sorted()
+                    .toList();
+            for (Path file : sorted) {
+                count++;
+                String json = Files.readString(file, StandardCharsets.UTF_8);
+                WireCodec.Message msg = codec.decode(json);
+                assertEquals(Protocol.VERSION, msg.v);
+                seenTypes.add(msg.type);
+                if (clientTypes.contains(msg.type)) {
+                    codec.decodeClient(json);
+                } else {
+                    codec.decodeServer(json);
+                    if ("SNAPSHOT".equals(msg.type)) {
+                        PlayerView view = codec.body(msg, PlayerView.class);
+                        String reencoded = codec.encode("SNAPSHOT", msg.seq, msg.requestId, msg.matchId, view);
+                        assertEquals(msg.body, JsonParser.parseString(reencoded).getAsJsonObject().getAsJsonObject("body"));
+                    } else if ("ACTION_RESULT".equals(msg.type)) {
+                        ActionResult res = codec.body(msg, ActionResult.class);
+                        String reencoded = codec.encode("ACTION_RESULT", msg.seq, msg.requestId, msg.matchId, res);
+                        assertEquals(msg.body, JsonParser.parseString(reencoded).getAsJsonObject().getAsJsonObject("body"));
+                    } else if ("PUBLIC_EVENT".equals(msg.type)) {
+                        PublicEvent ev = codec.body(msg, PublicEvent.class);
+                        String reencoded = codec.encode("PUBLIC_EVENT", msg.seq, msg.requestId, msg.matchId, ev);
+                        assertEquals(msg.body, JsonParser.parseString(reencoded).getAsJsonObject().getAsJsonObject("body"));
+                    }
+                }
+            }
         }
-        assertTrue("B7 must retain the real protocol examples", count >= 14);
-        assertTrue("Actual document JSON failures: " + failures, failures.isEmpty());
-        assertTrue(seen.containsAll(Arrays.asList("HELLO", "WELCOME", "JOIN_ROOM", "ACK", "ROOM_STATE", "SELECT_ROLE", "SET_READY", "INPUT", "SNAPSHOT", "GAME_OVER", "RESULT_ACK", "RETURN_LOBBY")));
-        System.out.println("B7 actual Markdown JSON examples validated: " + count + "; types=" + seen);
+        assertEquals(15, count);
+        assertTrue(seenTypes.containsAll(Arrays.asList("INPUT", "USE_ITEM", "ACTION_RESULT", "PUBLIC_EVENT", "SNAPSHOT")));
     }
 
-    @Test public void actualDocumentedInputCallsCompileAgainstCurrentContracts() throws Exception {
-        Matcher calls = Pattern.compile("gateway\\.submitInput\\([^\\r\\n;`]*\\)").matcher(document());
-        StringBuilder statements = new StringBuilder(); int count = 0;
-        while (calls.find()) { statements.append(calls.group()).append(";\n"); count++; }
-        assertTrue("Keep an actual submitInput example in B7", count > 0);
-        String source = "import com.lightchase.contracts.*; class DocumentedInputCall { void sample(ClientGateway gateway, double moveX, double moveY, boolean interactHeld, boolean dropPressed) {\n" + statements + "} }";
-        Path file = temporary.newFile("DocumentedInputCall.java").toPath(); Files.writeString(file, source, StandardCharsets.UTF_8);
+    @Test
+    public void documentedV2GatewayCallsCompileAgainstCurrentContracts() throws Exception {
+        String source = "import com.lightchase.contracts.*;\n"
+                + "class DocumentedV2Calls {\n"
+                + "  void sample(ClientGateway gateway, double moveX, double moveY, Double aimRad, boolean held, boolean drop) {\n"
+                + "    gateway.submitInput(new InputFrame(moveX, moveY, aimRad, held, drop));\n"
+                + "    gateway.useItem(0, \"S1\");\n"
+                + "  }\n"
+                + "}\n";
+        Path file = temporary.newFile("DocumentedV2Calls.java").toPath();
+        Files.writeString(file, source, StandardCharsets.UTF_8);
         String contractClasses = Paths.get(ClientGateway.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
         ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
-        assertNotNull("This test runs on the configured JDK", ToolProvider.getSystemJavaCompiler());
-        int exit = ToolProvider.getSystemJavaCompiler().run(null, diagnostics, diagnostics, "-encoding", "UTF-8", "-classpath", contractClasses, "-d", temporary.getRoot().toString(), file.toString());
-        assertEquals("Actual document call does not compile: " + diagnostics.toString(StandardCharsets.UTF_8), 0, exit);
-        System.out.println("B7 actual submitInput calls compiled: " + count);
+        assertNotNull(ToolProvider.getSystemJavaCompiler());
+        int exit = ToolProvider.getSystemJavaCompiler().run(
+                null, diagnostics, diagnostics, "-encoding", "UTF-8", "-classpath", contractClasses,
+                "-d", temporary.getRoot().toString(), file.toString());
+        assertEquals(diagnostics.toString(StandardCharsets.UTF_8), 0, exit);
     }
 }
