@@ -353,13 +353,14 @@ final class FieldDemoPage {
 
     private PageChrome.Spec spec() {
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+        boolean carrying = view != null && view.thief() != null
+                && view.thief().carriedMaterialId() != null;
         List<PageChrome.Chip> chips = matchView
                 ? List.of(new PageChrome.Chip("MARKS",
                             (view == null ? 0 : view.marks()) + " / 3"),
+                          new PageChrome.Chip("CARRIED", carrying ? "1" : "NONE"),
                           new PageChrome.Chip("DELIVERED",
-                            (view == null ? 0 : view.deliveredCount()) + " / 3"),
-                          new PageChrome.Chip("EXITS",
-                            view != null && view.exitsOpen() ? "OPEN" : "CLOSED"))
+                            (view == null ? 0 : view.deliveredCount()) + " / 3"))
                 : List.of(new PageChrome.Chip("CORNERS", Integer.toString(editor.boundary().size())),
                           new PageChrome.Chip("WALLS", Integer.toString(editor.walls().size())),
                           new PageChrome.Chip("RING", ringWord()));
@@ -370,6 +371,16 @@ final class FieldDemoPage {
                 || FieldSetupFlow.canSubmit(stage, problem) || stage == FieldSetupFlow.Stage.READY;
 
         String footer;
+        if (matchView && view != null) {
+            String exits = view.exitsOpen() ? "EXITS OPEN" : "EXITS CLOSED";
+            String guard = view.thief() != null
+                    && view.thief().protectionRemainingTicks() > 0
+                    ? "  PROTECTED " + Math.round(view.thief().protectionRemainingTicks()
+                        / (double) Math.max(1, rules.tickRate())) + "S" : "";
+            footer = hint.isEmpty() ? exits + guard : hint + "   " + exits + guard;
+            return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
+                    "BACK TO EDIT", true, "F6 POLICE", "F5 EDIT", footer);
+        }
         if (problem != null) {
             footer = problem;
         } else if (!matchView) {

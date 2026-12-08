@@ -139,7 +139,8 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
         小偷 → 自己 + 偶尔的 policeBlip + 地上物资；永远没有 beam
    ✅ origins（MaterialOrigin(materialId, everPicked)）→ 取过的点变淡变小
    ✅ 小偷视角 FieldGround(materialId, position) → 地上物资白点
-   ⏳ 还差：outcome/保护状态（carried / protection）还没显示；⑥ ARCore
+   ✅ CARRIED chip（拿着/空手）+ 页脚 EXITS OPEN/CLOSED 与 PROTECTED ns
+   ⏳ 唯一剩下的大项：⑥ ARCore 位姿源（真机）；其余均为精修级细节，用户已同意 Beta 之后调
 
    已核实的契约形状（照抄，别再猜）：
      FieldPlayerView(matchId, tick, fieldRevision, mapHash, role, remainingTicks,
