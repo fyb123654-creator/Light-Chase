@@ -12,6 +12,7 @@ import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldHandles;
 import com.lightchase.client.field.FieldHold;
 import com.lightchase.client.field.FieldSector;
+import com.lightchase.client.field.FieldSetupFlow;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.client.field.WallSegments;
 import com.lightchase.contracts.InteractionType;
@@ -58,6 +59,10 @@ final class FieldDemoPage {
     private boolean touchedLastFrame;
     private String hint = "";
     private PointM blip;
+    /** True when this player owns the floor for the round. */
+    private boolean host = true;
+    /** True once the floor has been handed over and accepted. */
+    private boolean floorSubmitted;
 
     boolean active() {
         return active;
@@ -177,6 +182,32 @@ final class FieldDemoPage {
 
     private void toggleMatch() {
         String problem = editor.firstProblem(rules);
+        FieldSetupFlow.Stage stage = FieldSetupFlow.stage(host, floorSubmitted);
+        if (matchView) {
+            matchView = false;
+            pose.stop();
+            blip = null;
+            hint = "BACK TO EDITING";
+            return;
+        }
+        if (!FieldSetupFlow.canSubmit(stage, problem) && stage != FieldSetupFlow.Stage.READY) {
+            hint = problem == null ? FieldSetupFlow.status(stage) : problem;
+            return;
+        }
+        floorSubmitted = true;          // the floor is handed over on the way in
+        matchView = true;
+        pose.start("LC_FIELD_REF_1");
+        pose.setRole(Role.THIEF);
+        pose.requestAlignment();
+        pose.placeAt(2.0, 2.0);
+        blip = null;
+        hint = "TAP TO WALK";
+        return;
+    }
+
+    /** Kept for the old flow shape: the body above replaces it. */
+    private void toggleMatchLegacy() {
+        String problem = editor.firstProblem(rules);
         if (problem != null || !editor.boundaryClosed()) {
             hint = problem == null ? "CLOSE THE RING FIRST" : problem;
             return;
@@ -244,15 +275,28 @@ final class FieldDemoPage {
                           new PageChrome.Chip("RING", ringWord()));
 
         String problem = editor.firstProblem(rules);
+        FieldSetupFlow.Stage stage = FieldSetupFlow.stage(host, floorSubmitted);
+        boolean canStart = matchView
+                || FieldSetupFlow.canSubmit(stage, problem) || stage == FieldSetupFlow.Stage.READY;
+
+        String footer;
+        if (problem != null) {
+            footer = problem;
+        } else if (!matchView) {
+            footer = FieldSetupFlow.status(stage);
+        } else {
+            footer = hint;
+        }
+
         return new PageChrome.Spec(
                 "LIGHT \u00B7 CHASE",
                 matchView ? "FIELD MATCH" : "FIELD MAP",
                 chips,
                 matchView ? "BACK TO EDIT" : "WALK IT",
-                matchView || problem == null,
+                canStart,
                 matchView ? "F6 POLICE" : "F2 CLOSE",
                 matchView ? "F5 EDIT" : "F8 REMOVE",
-                problem == null ? hint : problem);
+                footer);
     }
 
     private String ringWord() {
