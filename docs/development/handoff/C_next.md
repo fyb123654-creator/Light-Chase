@@ -5,6 +5,16 @@
 
 ---
 
+## 零、最新进展（读完这段再往下）
+
+```
+连接页已能选游戏：第四块 chip  "GAME  V1 CLASSIC" / "GAME  V2 FIELD"
+  connectColumn 从 3 列改成 4 列：(w - 2*MARGIN - 3*GRID_GAP) / 4
+  UiHitTest.CONNECT_GAME = 7，命中矩形是第 4 列
+  LightChaseApp.fieldMode 由这个 chip 翻转
+  ⚠ fieldMode 目前只是存下来，还没有参与路由 —— 这是下一步
+```
+
 ## 一、现在的位置
 
 ```
@@ -30,11 +40,8 @@ FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生�
 ## 三、下一步（按顺序，别跳）
 
 ```
-① 连接页加 GAME 控件（V1 / V2）
-   - UiHitTest 加一个 id（例如 CONNECT_GAME）
-   - ConnectView 画一行 chip：GAME  V1  /  GAME  V2
-   - LightChaseApp 的 tap 分发处理它，切换一个 gameMode 字段
-   - 这个控件要受现有 wash/fade 机制管辖（和其它控件一致，不做瞬时切换）
+① ~~连接页加 GAME 控件~~  ✅ 已完成（4a656a9）
+   待补：chip 切换目前是瞬时的，规范第 6 条要求走 wash —— 给 GAME 传一个 wash 值即可
 
 ② page() 的路由：gameMode == FIELD 且房间已就绪 → Page.FIELD（否则仍走 LOBBY）
 
