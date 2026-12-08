@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 public final class LightChaseApp extends ApplicationAdapter {
 
-    private enum Page { CONNECT, LOBBY, COUNTDOWN, MATCH, RESULT }
+    private enum Page { CONNECT, LOBBY, COUNTDOWN, MATCH, RESULT, FIELD }
     private enum Mode { OFFLINE, LAN }
 
     private static final long INTERP_WINDOW_MS = 100;
@@ -995,7 +995,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
             fieldDemo.toggle();
         }
-        if (fieldDemo.active()) {
+        if (fieldDemo.active() || shownPage == Page.FIELD) {
             fieldDemo.handleInput(ui);
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;
