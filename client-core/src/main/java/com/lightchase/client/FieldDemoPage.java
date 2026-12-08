@@ -85,6 +85,8 @@ final class FieldDemoPage {
     private float uiHeight = 900f;
     /** The walk being recorded while the boundary pass is open. */
     private final FieldTrailRecorder trail = new FieldTrailRecorder(100);
+    /** What the other player is drawing right now, as last reported by the server. */
+    private java.util.List<PointMm> previewTrail;
 
     boolean active() {
         return active;
@@ -115,6 +117,18 @@ final class FieldDemoPage {
         }
         submitRequested = false;
         return editor.draft();
+    }
+
+    /**
+     * The other player's walk, as the server forwards it.
+     *
+     * <p>It is drawn as a faint line and never becomes part of the draft: the player who is not
+     * drawing can watch, and has no way to change what is being drawn. A null or empty trail clears
+     * it immediately, because a preview that lingers after the drawer stopped is a lie.
+     */
+    void acceptPreview(java.util.List<PointMm> trail) {
+        this.previewTrail = trail == null || trail.isEmpty() ? null
+                : java.util.List.copyOf(trail);
     }
 
     /** Called by the app once per frame with what the room says about this player. */
@@ -664,6 +678,7 @@ final class FieldDemoPage {
             }
         }
         drawProps(shapes, fit, lift);
+        drawPreview(shapes, fit, lift);
         if (matchView) {
             drawBeam(shapes, fit, lift);
             drawActors(shapes, fit, lift);
@@ -745,6 +760,17 @@ final class FieldDemoPage {
                     dot(shapes, fit, millimetres(ground.position()), 6f, lift);
                 }
             }
+        }
+    }
+
+    /** The other player's line in progress, faint and thin so it cannot be mistaken for the floor. */
+    private void drawPreview(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+        if (previewTrail == null || previewTrail.size() < 2) {
+            return;
+        }
+        shapes.setColor(1f, 1f, 1f, 0.28f);
+        for (int i = 0; i + 1 < previewTrail.size(); i++) {
+            thickLine(shapes, fit, previewTrail.get(i), previewTrail.get(i + 1), 3f, lift);
         }
     }
 
