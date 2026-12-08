@@ -88,6 +88,29 @@ LightChaseApp 增加：
   → FieldDemoPage 加一个 update(boolean host, boolean submitted) 入口，render 里每帧喂
 ```
 
+## 二之补 2：第 ⑧ 步（ARCore）已经铺好的纯逻辑
+
+```
+FieldPoseTransform   标定：从"房主站在已知点朝已知边"算出 rotation + origin
+FieldPoseSampler     一次传感器采样 → 协议帧，含三条硬规则：
+                       未 tracking          → 不发
+                       位置超过 maxAgeMs    → 报 null 位置（绝不画旧位置）
+                       朝向过期            → 位置照发，aim 发 null
+FieldPoseFrame       record(tracking, position, positionSampleAtMs, aimRad, aimSampleAtMs)
+```
+
+⇒ ⑧ 的 Android 部分只剩"喂数据"：
+
+```
+app 模块：加 ARCore 依赖 + CAMERA 权限
+AndroidFieldPoseSource implements FieldPoseSource：
+  Session.create / SessionResume / 图像识别 LC_FIELD_REF_1 → Anchor
+  frame.getCamera().getPose() → sessionX/sessionY（米）
+  TYPE_ROTATION_VECTOR → sessionHeadingRad
+  送进 FieldPoseSampler.sample(...) → gateway.submitFieldPose(frame)
+  maxAge 用 rules.poseMaxAgeMs（field-v1.json 里是 500）
+```
+
 ## 三、下一步（按顺序，别跳）
 
 ```
