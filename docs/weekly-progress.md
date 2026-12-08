@@ -167,6 +167,8 @@
 
 ## Plan for Weeks 10–11
 
+> Historical record: the gyroscope option mentioned below was not implemented. The current 2026-12-08 plan uses touch AIM only.
+
 1. Work on the classic extension with two item slots, card-unlocked passages and independent aiming with optional gyroscope control.
 2. Prepare the shared messages and fixed test map so the rules, network and Android modules can use the same cases.
 

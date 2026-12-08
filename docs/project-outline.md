@@ -20,7 +20,7 @@ Light Chase is a two-player pursuit game with a classic top-down 2D mode and a p
 
 The target users are friends who want a short competitive game on their phones. The roles have different objectives, controls and information. The police must predict routes and aim the flashlight, while the thief must decide when to complete tasks, use items or unlock a shortcut. Public travel effects give the police clues without allowing permanent tracking of a hidden thief.
 
-The basic game is already playable. In our playtesting, two Android emulators on one computer could complete matches at different screen sizes, including a police marking win, a thief escape win and a police timeout win. The classic-mode extension adds items, card-unlocked one-way passages and independent flashlight aiming, including an optional gyroscope mode.
+The basic game is already playable. In our playtesting, two Android emulators on one computer could complete matches at different screen sizes, including a police marking win, a thief escape win and a police timeout win. The classic-mode extension adds items, card-unlocked one-way passages and independent flashlight aiming through a touch-only AIM control.
 
 In Field Chase, both players move within an area set by the host. Phone location determines each character's position, and the officer aims a virtual beam with the phone's compass heading. The app shows the boundary and virtual objectives, handles interactions and decides the result. Classic is the default mode, and the host can select Field Chase in the lobby.
 
@@ -43,7 +43,7 @@ In Field Chase, both players move within an area set by the host. Phone location
 
 ### Analysis of Existing Applications
 
-These games show that pursuit, stealth, tools and escape objectives are established mechanics. Our proposed contribution is their combination in a two-player Android game: the thief can unlock an exclusive route, but each use publicly reveals travel between its endpoints; the police can move in one direction while aiming in another, with a choice of touch or phone-motion input. Limited item slots add a decision about what to carry and when to use it.
+These games show that pursuit, stealth, tools and escape objectives are established mechanics. Our proposed contribution is their combination in a two-player Android game: the thief can unlock an exclusive route, but each use publicly reveals travel between its endpoints; the police can move in one direction while aiming in another with a touch AIM control. Limited item slots add a decision about what to carry and when to use it.
 
 Field Chase extends the pursuit and delivery loop into a real location, using measured movement and compass-based aiming rather than joystick movement. Its design challenge is making location quality, objective proximity and sustained detection usable in a shared physical area. This is a proposed addition to our project, not a claim that location-based games are a new category.
 
@@ -87,15 +87,15 @@ Each trip alerts the police and shows both players an orb moving in a straight l
 
 Define passages, cards and fixed reachable spawn points in JSON. The server validates the card match and travel conditions and filters what each role can see on the existing minimap. Use event IDs so each trip sends one alert, and clear old markers on arrival or when the opponent leaves view.
 
-### Feature 4 — Independent flashlight aiming and gyroscope controls
+### Feature 4 — Independent flashlight aiming with a touch AIM control
 
 **Description**
 
-The officer moves with the left joystick and aims with the right, keeping the last aim when the right joystick is released. Gyroscope mode can be selected outside a match. It uses phone orientation to aim and replaces the right joystick with a calibration button. Calibration resets the orientation reference and aligns aim with the current movement direction when available, then the last valid movement direction, then the spawn direction. Devices without a suitable sensor use touch controls.
+The officer moves with the left joystick and presses/holds the right AIM control, dragging to aim. Releasing keeps the last aim angle. There is no gyroscope mode or calibration step; the same touch control is available on every device.
 
 **Implementation**
 
-Treat movement and aim as independent values in inputs, messages and rules. Android computes the aim angle locally, sends the result to the server and manages sensor listeners with the app lifecycle. Verify calibration on a phone.
+Treat movement and aim as independent values in inputs, messages and rules. Android computes the aim angle locally, sends the result to the server and clears it on release. Verify multi-touch, release and lifecycle cleanup on a phone.
 
 ### Feature 5 — Field Chase with location and compass controls
 
@@ -112,7 +112,7 @@ Start with the basic task/detection loop. The first item-enabled field version c
 **Technical implementation approach:**
 
 - Use Android location updates and timestamps/accuracy information. Convert both players' coordinates to a shared local east/north frame in metres. Filter stale samples and implausible jumps; do not count repeated use of one old location as fresh evidence for a mark or interaction. Quality estimates must be checked against real tests. See [Android Location](https://developer.android.com/reference/android/location/Location).
-- Derive compass heading from north-referenced orientation sensors, map it to the landscape screen's indicated pointing edge, and align heading and location to the same north reference. Keep this distinct from classic mode's relative gyroscope calibration. Use shortest-angle differences so headings near 359° and 1° behave correctly. See [Android position sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position).
+- Derive compass heading from north-referenced orientation sensors, map it to the landscape screen's indicated pointing edge, and align heading and location to the same north reference. Classic aiming is touch-only; this field heading is a separate mode input and does not reintroduce classic gyroscope controls. Use shortest-angle differences so headings near 359° and 1° behave correctly. See [Android position sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_position).
 - Send mode-specific position, heading and quality/time information through the existing network architecture. The server validates input freshness, order and area bounds, then evaluates distance, beam angle, sustained detection, task progress and wins. This branch bypasses grid collision and wall-ray tests; it does not add simulated walls to the real area.
 - If compass data becomes unreliable, disable detection and clear its unfinished progress. Invalid/stale positioning, confirmed boundary exit, network loss or backgrounding pauses field-mode scoring and the match clock while preserving completed work. Restore valid data and both players inside the area before a short resume countdown. Initially cap cumulative pauses at 30 seconds; unresolved equipment/site problems end the round without a capture win. Only a reliably established one-sided boundary violation can be treated as forfeiture. These thresholds remain provisional.
 - Request precise foreground location for field setup, preparation and play; classic mode does not start location collection. Stop collection when leaving the foreground. Keep the shared geographic origin and relative positions in session memory, without persistent precise-location or route logs. Permission refusal or unsuitable hardware leaves classic mode available.
@@ -129,7 +129,7 @@ Field Chase has a gameplay and MVP design, but location-driven movement, compass
 
 ### Data Input
 
-Input includes the host/port/room fields, role and ready controls, multi-touch movement and aiming, held interaction, item-slot presses and the optional gyroscope/calibration controls. Field Chase additionally uses mode/area selection, foreground location with quality/time information and compass heading. It replaces joystick movement with measured position. The client also receives room updates, role-specific match snapshots, action responses and final results from the server. Classic touch controls remain available independently of field-mode permission or hardware availability.
+Input includes the host/port/room fields, role and ready controls, multi-touch movement and AIM, held interaction, item-slot presses and the touch AIM control. Field Chase additionally uses mode/area selection, foreground location with quality/time information and compass heading. It replaces joystick movement with measured position. The client also receives room updates, role-specific match snapshots, action responses and final results from the server. Classic touch controls remain available independently of field-mode permission or hardware availability.
 
 ### Data Processing
 
@@ -199,10 +199,10 @@ The original course plan runs from Week 5 to Week 15. The table retains that str
 | 8–9 | Complete the base match flow, playtest different results and screen sizes, and define the extension features. | A playable base game and an agreed extension design. |
 | 10–11 | Prepare the extension contracts, message examples and fixed configurations; begin independent aiming and item-slot work. | A common interface for rules, network and Android development. |
 | 12–13 | Integrate classic aiming, slots/effects, cards/unlocking, passage travel and minimap updates. In parallel, test two-phone location/heading feasibility and build the smallest Field Chase task/detection loop. | Classic extension integration progresses; field feasibility is measured before committing to final parameters. |
-| 14 | Check gyroscope controls and run field matches on phones, including position loss, boundary pause/resume and both winning paths. Check classic visibility, results and rematches, then tune values. | A tested classic extension and a field prototype whose demonstrated capabilities and remaining issues are documented. |
+| 14 | Check AIM touch controls and run field matches on phones, including position loss, boundary pause/resume and both winning paths. Check classic visibility, results and rematches, then tune values. | A tested classic extension and a field prototype whose demonstrated capabilities and remaining issues are documented. |
 | 15 | Fix remaining problems, prepare the final demonstration and explain implementation and learning outcomes. | Final deliverables and a project each member can explain. |
 
-As of the 17 November development note, the base game is running and the extension's shared interfaces and test resources are ready. Extension gameplay integration remains to be completed. The immediate order is independent aiming → item slots and shield → cards and unlocking → travel and minimap → real-phone gyroscope → full-match and rematch checks. If integration takes longer, complete this sequence before adding random spawns, additional maps or match history.
+As of the 8 December development note, the base game is running and the extension requirements and contracts are ready. Extension gameplay integration remains to be completed on the existing v1 engine, network and pages. The immediate order is independent AIM touch → item slots and shield → cards and unlocking → travel and minimap → full-match and rematch checks. If integration takes longer, complete this sequence before adding random spawns, additional maps or match history.
 
 The 19 November addition makes the field feasibility test an immediate parallel task, not something that must wait for all classic items and passages. First demonstrate position and heading on two phones, then connect field tasks and sustained detection, then add shield reuse if available. Optional reconnaissance, indoor maps and extra field items do not take priority over a complete playable round.
 
@@ -210,7 +210,7 @@ The 19 November addition makes the field feasibility test an immediate parallel 
 |---|---|
 | Hui Wang (24107693) | Rules engine, map/rule data and validation; independent aiming, item effects, interactions and passage states. For Field Chase: area/point rules, proximity and beam geometry, quality-dependent scoring and pause rules. |
 | Yibo Fan (24107688) | Server and client gateway; version-2 messages, action deduplication, role-specific views and match lifecycle. For Field Chase: agree mode/position messages, synchronize area and readiness, validate incoming measurements and synchronize pause/results. |
-| Bin Ju (24107677) | Android/client-core screens and rendering; dual controls, item/card slots, minimap, travel effects and gyroscope lifecycle. For Field Chase: foreground permission/location, compass alignment, mode/area UI, quality feedback and phone testing. |
+| Bin Ju (24107677) | Android/client-core screens and rendering; dual controls, item/card slots, minimap, travel effects and AIM touch lifecycle. For Field Chase: foreground permission/location, compass alignment, mode/area UI, quality feedback and phone testing. |
 
 The members review shared contracts together and test their components independently before integration. New runtime entry points and resource versions are switched together after the modules work together, rather than enabling version 2 by changing only a version number.
 
@@ -228,9 +228,9 @@ The members review shared contracts together and test their components independe
 
 **Possible solution:** Build separate public and private view fields, remove hidden coordinates on the server, and clear old opponent markers and interpolation when visibility changes. Deduplicate travel events so snapshots do not repeat notifications.
 
-**Challenge 4 — Making aiming usable across devices.** Screen sizes, simultaneous touches and sensor orientation may differ, and some devices lack the required sensor.
+**Challenge 4 — Making aiming usable across devices.** Screen sizes, simultaneous touches and pointer ownership may differ between phones.
 
-**Possible solution:** Keep movement and aiming independent, assign touch pointers consistently, provide calibration and touch fallback, and test actual phone motion and lifecycle changes in addition to emulator layouts.
+**Possible solution:** Keep movement and aiming independent, assign touch pointers consistently, test release/lifecycle cleanup and different screen layouts on emulators and real phones. Classic aiming is touch-only; no sensor fallback is required.
 
 **Challenge 5 — Finishing the extension within the course schedule.** Extra maps, random item refresh and persistent history would increase work before the main mechanics are integrated.
 
@@ -244,7 +244,7 @@ The members review shared contracts together and test their components independe
 
 **20 October 2026 — Extension concepts.** Ideas discussed at this stage included using keys to unlock routes, using physical movement to control characters, and giving players temporary location clues.
 
-**16 November 2026 — Confirmed extension rules.** The group settled on two item slots, role-specific effects, a separate card slot, two thief-only one-way passages, public travel orbs, a top-right minimap and independent police aiming. Gyroscope aiming is the selected sensor feature, replacing the earlier back-tap/noise proposal. One-way travel replaces the earlier bidirectional secret-passage concept. Fixed item/card positions come first; balance and random placement come later.
+**16 November 2026 — Confirmed extension rules.** The group settled on two item slots, role-specific effects, a separate card slot, two thief-only one-way passages, public travel orbs, a top-right minimap and independent police aiming. Touch AIM is the selected control; gyroscope aiming is not implemented. One-way travel replaces the earlier bidirectional secret-passage concept. Fixed item/card positions come first; balance and random placement come later.
 
 **17 November 2026 — Development sequence.** The shared extension baseline was ready, while the running application still used the basic rules. The next tasks were divided across rules, networking and Android so each member could begin with common data and test substitutes.
 

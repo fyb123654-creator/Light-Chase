@@ -134,8 +134,7 @@ them after playtesting.
 
 The Field Chase design keeps the area centre and boundary, recent relative positions,
 heading and pause state in session memory. Location and route history are outside the
-storage design. A future local preferences store could remember control choices, such as
-the gyro setting, across launches.
+storage design. A future local preferences store could remember control choices across launches.
 
 ---
 
@@ -144,7 +143,7 @@ the gyro setting, across launches.
 | API / Service | Purpose | Link |
 |---|---|---|
 | Project server | The phone connects to the team's Java server at `ws://<host>:8080/game` on the local network | [Project outline](project-outline.md) |
-| Android sensor framework (planned) | Device-relative orientation for optional classic aiming, and north-referenced heading for Field Chase | [Android sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview) |
+| Android sensor framework (planned) | North-referenced heading for Field Chase only; classic aiming is touch-only | [Android sensors](https://developer.android.com/develop/sensors-and-location/sensors/sensors_overview) |
 | Android location APIs (planned) | Foreground position samples, sample age and accuracy estimates for Field Chase | [Location reference](https://developer.android.com/reference/android/location/Location), [location permissions](https://developer.android.com/develop/sensors-and-location/location/permissions/runtime) |
 
 ## Justification
@@ -303,29 +302,28 @@ measurable requirement instead of an implementation detail.
 **Problem.** Both clients need to agree on what was consumed, which passages are open and
 when a travel clue appears. A delayed request can refer to a slot that now holds a different item.
 
-**Chosen solution.** The v2 design identifies an item use by slot, item instance and action ID.
+**Chosen solution.** The classic upgrade identifies an item use by slot, item instance and action ID.
 The server checks and consumes the item and reports the result to the requesting player. The
 engine manages the shield, card matching, passage unlock and timed travel as round state. A
 successful trip sends a public orb and a police alert linked to the trip ID. Inventories and
 ordinary opponent positions follow the existing role visibility rules.
 
 **Reason.** Both clients can draw the same passage and effect state from server snapshots.
-The action ID and item instance let the server ignore duplicate or delayed requests. The v2
-message and map definitions now support these cases for integration.
+The action ID and item instance let the server ignore duplicate or delayed requests. The
+unified classic message and map definitions support these cases for integration.
 
 ## Decision 8. Give the officer separate movement and aim input
 
 **Problem.** Using movement direction for aim prevents players from backing away while keeping
-the beam on a route. Phones also vary in which sensors they provide.
+the beam on a route.
 
-**Chosen solution.** Use separate movement and aim values in the v2 contract. In the Android
-design the player moves with the left joystick and uses either the right joystick or relative
-phone orientation to aim. The gyro mode has a calibration button. The phone computes the angle
-locally and sends it to the server. Sensor listeners follow the app lifecycle and touch remains
-available when the sensor is unavailable.
+**Chosen solution.** Use separate movement and aim values in the unified classic contract. In the
+Android design the player moves with the left joystick and presses/holds the right AIM control,
+dragging to aim; releasing keeps the last angle. There is no gyroscope mode, calibration step or
+sensor permission in classic play. The phone computes the angle locally and sends it to the server.
 
-**Reason.** The server can use one aiming rule regardless of how an Android client produced
-the angle. Device testing can then focus on calibration, touch fallback and pausing the app.
+**Reason.** The server can use one aiming rule on every device. Device testing focuses on
+multi-touch, release, lifecycle cleanup and screen layouts rather than sensor calibration.
 
 ## Decision 9. Use a separate position and compass input for Field Chase
 
@@ -381,7 +379,7 @@ beam range and sample limits.
 # 9. Future Improvements
 
 1. Extend the existing classic rules, gateway and Android client. Check a full match and rematch,
-   plus gyro calibration, touch fallback and backgrounding on a phone.
+   plus AIM touch multi-touch, release and backgrounding on a phone.
 2. Measure location drift and heading on two phones before setting Field Chase values.
    Complete the core round, then test both win paths, location loss, boundary handling and
    permission refusal.
@@ -416,12 +414,12 @@ beam range and sample limits.
   check that the clients and server start with the same configuration. Settings and match
   history would have different storage needs.
 - **Sensors, location and permissions (Lectures 12 and 13).** We applied the course's hardware
-  availability checks and listener lifecycle examples to the aiming and field designs. In
-  classic mode, calibration sets a relative direction. Field Chase needs a common north
-  reference, screen-axis remapping and recent location readings with usable accuracy.
+  availability checks and listener lifecycle examples to the Field Chase design. Classic aiming
+  is touch-only and does not use a sensor; Field Chase needs a common north reference,
+  screen-axis remapping and recent location readings with usable accuracy.
   Designing these paths taught us to handle sensor availability and permission refusal as
-  part of the game flow. The existing Android launcher already checks LAN access. Calibration
-  and field measurement are the next phone checks.
+  part of the game flow. The existing Android launcher already checks LAN access. Field
+  calibration and measurement are the next phone checks.
 - **Debugging (Lecture 14).** The emulator run checked the screens and all three base-game
   results. JVM scenarios let us step through the exact tick of a mark, and protocol examples
   let us inspect a message without running Android. We learned to choose a check that
