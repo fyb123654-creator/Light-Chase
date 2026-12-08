@@ -350,7 +350,9 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** Fills the result page's frame the same way. */
     private ResultView.Frame resultFrame() {
         ResultView.Frame f = resultFrame;
-        f.result = result;
+        // A field match ends with the same kind of result as a classic one, so the page that
+        // already exists renders it; only where the result came from changes.
+        f.result = result != null ? result : fieldResult;
         f.selfRole = lobby.selectedRole;
         f.data = data;
         f.ticksPerSecond = (float) ticksPerSecond();
