@@ -1,0 +1,120 @@
+# C 侧交接清单（每轮上下文用尽前更新）
+
+> 给下一次开局的自己：**先读完这份再动手**。压缩摘要会丢细节，这份不会。
+> 最后更新：Page.FIELD 接入路由之后。
+
+---
+
+## 一、现在的位置
+
+```
+远端 main = 组长重写的"经典增量升级"主线
+          V1 完整 + contracts/field(44 类) + client/field(13 类) 都在
+          V2 的 6 个页面（组长试手）已被组长删除，由 C 重写
+
+本地 比远端多 2 个提交（未推送）：
+  928df49  client: give the field flow a page in the app's own routing
+  2b51c3a  field: map a walked pose onto the floor plan
+
+构建状态：:client-core:test 240 项全绿，:app:assembleDebug 通过
+```
+
+## 二、这一步已经做完的事
+
+```
+Page 枚举新增 FIELD；render() 里：fieldDemo.active() || shownPage == FIELD
+  → 场地页接管整帧（它自己开 shapes 和 batch 两遍，不能塞进 drawText 的 batch）
+FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生成演示房间、F5 切换）
+```
+
+## 三、下一步（按顺序，别跳）
+
+```
+① 连接页加 GAME 控件（V1 / V2）
+   - UiHitTest 加一个 id（例如 CONNECT_GAME）
+   - ConnectView 画一行 chip：GAME  V1  /  GAME  V2
+   - LightChaseApp 的 tap 分发处理它，切换一个 gameMode 字段
+   - 这个控件要受现有 wash/fade 机制管辖（和其它控件一致，不做瞬时切换）
+
+② page() 的路由：gameMode == FIELD 且房间已就绪 → Page.FIELD（否则仍走 LOBBY）
+
+③ 场地流程分角色：
+   房主 → 画地图 → 提交（FieldPreviewSession 已有 / 或走真网关）
+   客人 → 等待房主提交
+
+④ 提交成功 → 场地对局（真实位姿）→ 结束 → 复用 RESULT 页
+
+⑤ AndroidFieldPoseSource（ARCore + 指南针 + 参考图 LC_FIELD_REF_1）
+   纯数学部分已就绪：FieldPoseTransform.fromCalibration(...)
+```
+
+## 三之补充：第 ① 步的精确落点（已核实）
+
+```
+UiHitTest 现有 id
+  NONE=-1  CONNECT_GO=0  RETURN_LOBBY=1  CONNECT_SCENARIO=2  CONNECT_MODE=3
+  CHIP_HOST=4  CHIP_PORT=5  CHIP_ROOM=6  QUIT=9  ROLE_POLICE=10  ROLE_THIEF=11
+  READY=12  LEAVE=13
+  → 新增一个 CONNECT_GAME（用 7，空着的位置）
+
+ConnectView.Frame 已有字段（照抄即可，不用新造布局模型）
+  margin / chipTop / chipW / chipH / gap / actionTop / ctaW / ctaH
+  scenarioW / scenarioX / modeW / modeX / rule2Top / kickerTop / bottomShift
+ConnectView.draw 里现成的控件调用
+  ctx.widgets.chip(x, f.chipTop, f.chipW, f.chipH, LABEL, value, wash)
+  ctx.widgets.framedAction(x, f.actionTop, w, f.ctaH, label, true, wash, fade)
+  ctx.widgets.primaryButton(x, f.actionTop, f.ctaW, f.ctaH, "CONNECT", enabled, wash)
+
+LightChaseApp 的 tap 分发
+  case UiHitTest.CONNECT_MODE: 在 L835 附近，照着它写 CONNECT_GAME 的分支
+  注意：控件变化要走 wash/fade，不许瞬时切换（规范第 6 条）
+```
+
+## 四、不要重做的事（踩过的坑）
+
+```
+✗ 另起一套页面骨架 —— 用 PageChrome（masthead/双白线/chip/主按钮/次级动作/页脚）
+✗ 动 LobbyView 的角色卡 —— 那是组长/用户专门设计的，明确禁止改
+✗ 把场地页塞进 drawText —— 它自带 batch 与 shapes 两遍绘制
+✗ 自己造房间数据 —— 走 FieldClientState + 网关，不要在页面里写假数据
+✗ 在 main 上找回"并行 V2 原型" —— 组长已删，方向是经典增量升级
+```
+
+## 五、可用的现成零件（别重复实现）
+
+```
+client/field/FieldCoordinates      米 / 毫米 / 屏幕 互转，两轴同比例
+client/field/FieldEditorState      边界、矩形、墙、门投影、拖点、删点、撤销、firstProblem
+client/field/FieldMapChecks        门宽、面积、墙出界、自相交、点位越界
+client/field/FieldClientState      丢旧帧 / 换局清空 / 警察标记消失即清
+client/field/FieldSector           光束扇形 + contains（含 0/2π 绕回）
+client/field/FieldHold             按住按钮的label / progress / pressable
+client/field/FieldHandles          屏幕空间的抓取命中（角点优先于墙端）
+client/field/WallSegments          墙带按门洞切开
+client/field/FieldPoseTransform    行走坐标标定（rotation + origin）
+client/field/FakeModeGateway       脚本房间，revision 校验
+client/field/FieldPreviewSession   发布草稿 → 房间 → 快照（假网关跑通整链）
+PageChrome                          所有页面共用骨架（一份实现）
+```
+
+## 六、验收标准（用户原话）
+
+```
+可以选择 V2，在两部手机上跑完整的一整局：
+1. 角色选择与准备
+2. 地图与墙体绘制（真实位置走动）
+3. 跑完一整局
+4. 正确的结算界面
+```
+
+## 七、环境备忘
+
+```
+仓库     D:\1.Studying\AndroidStudio\Light-Chase   （origin = fyb123654-creator/Light-Chase）
+正式仓库 Group_23 —— 未经用户手打"允许推上正式仓库"绝对不动
+JAVA_HOME C:\Users\jubl2\.jdks\ms-21.0.9
+git 需带  -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890
+命令必须传 workdir（会话默认目录已失效）
+截图     docs/ui/shots/*.png ；adb screencap 有 200–300ms 延迟，抓不到 0.2s 级动画
+模拟器   Pixel_9 ；截图前要等 15s 以上，否则拍到黑屏
+```
