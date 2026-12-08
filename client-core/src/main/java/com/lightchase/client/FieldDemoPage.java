@@ -9,7 +9,9 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
+import com.lightchase.client.field.FieldDrawFlow;
 import com.lightchase.client.field.FieldHandles;
+import com.lightchase.client.field.HoldBar;
 import com.lightchase.client.field.FieldMaterialSpawner;
 import com.lightchase.client.field.FieldHold;
 import com.lightchase.client.field.FieldSector;
@@ -73,6 +75,10 @@ final class FieldDemoPage {
     private java.util.List<com.lightchase.contracts.field.PointMm> remoteRing;
     /** Set when the host asks to start; drained once by the app, which owns the transport. */
     private boolean submitRequested;
+    /** Which pass of the floor the room is in. */
+    private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
+    /** The hold that starts a drawing pass; every irreversible step is a hold. */
+    private final HoldBar startBar = new HoldBar(900);
 
     boolean active() {
         return active;
@@ -122,7 +128,8 @@ final class FieldDemoPage {
 
     // ---- input ---------------------------------------------------------------------------
 
-    void handleInput(Viewport ui) {
+    void handleInput(Viewport ui, float deltaSeconds) {
+        holdLogic(deltaSeconds);
         if (Gdx.input.isKeyJustPressed(Input.Keys.F4)) {
             demoRoom();
         }
@@ -155,6 +162,27 @@ final class FieldDemoPage {
         if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
             hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
                     ? "CORNER REMOVED" : "THREE CORNERS ARE THE MINIMUM";
+        }
+    }
+
+    /** The drawer is whoever the server picked; for now the host is the one who walks first. */
+    private String drawerId() {
+        return "drawer";
+    }
+
+    private String meId() {
+        return host ? "drawer" : "walker";
+    }
+
+    private void holdLogic(float deltaSeconds) {
+        if (Gdx.input.isTouched()) {
+            startBar.press((long) (deltaSeconds * 1000f));
+            if (startBar.consumeFired()) {
+                drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.START);
+                hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
+            }
+        } else {
+            startBar.release();
         }
     }
 
@@ -371,6 +399,11 @@ final class FieldDemoPage {
                 || FieldSetupFlow.canSubmit(stage, problem) || stage == FieldSetupFlow.Stage.READY;
 
         String footer;
+        if (!matchView && drawStage != FieldDrawFlow.Stage.NONE) {
+            chips = List.of(new PageChrome.Chip("STAGE", stageWord()),
+                    new PageChrome.Chip("WALLS", Integer.toString(editor.walls().size())),
+                    new PageChrome.Chip("RING", ringWord()));
+        }
         if (matchView && view != null) {
             String exits = view.exitsOpen() ? "EXITS OPEN" : "EXITS CLOSED";
             String guard = view.thief() != null
@@ -398,6 +431,19 @@ final class FieldDemoPage {
                 matchView ? "F6 POLICE" : "F2 CLOSE",
                 matchView ? "F5 EDIT" : "F8 REMOVE",
                 footer);
+    }
+
+    private String stageWord() {
+        switch (drawStage) {
+            case BOUNDARY_DRAWING: return "BOUNDARY";
+            case BOUNDARY_REVIEW:
+            case BOUNDARY_CONFIRMING: return "REVIEW";
+            case WALL_DRAWING: return "WALLS";
+            case WALL_REVIEW:
+            case WALL_CONFIRMING: return "REVIEW";
+            case READY: return "READY";
+            default: return "IDLE";
+        }
     }
 
     private String ringWord() {

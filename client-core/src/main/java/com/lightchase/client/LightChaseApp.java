@@ -1134,7 +1134,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     fieldRoom != null && fieldRoom.fieldMap() != null,
                     fieldRoom != null && fieldRoom.fieldMap() != null
                             ? fieldRoom.fieldMap().map().boundary() : null);
-            fieldDemo.handleInput(ui);
+            fieldDemo.handleInput(ui, Gdx.graphics.getDeltaTime());
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;
         }
