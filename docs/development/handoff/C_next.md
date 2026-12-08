@@ -48,10 +48,13 @@ FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生�
 
 ② ~~page() 路由~~ ✅ 已完成（V2 复用 LOBBY 页做角色与准备）
 
-③ 场地流程分角色（下一步）：
-   房主 → 画地图 → 提交（FieldPreviewSession 已有 / 或走真网关）
-   客人 → 等待房主提交
-   现状：F4/F5 是键盘捷径，还没有"谁是房主、我在等什么"的状态
+③ 场地流程分角色
+   ✅ 判定逻辑已有：FieldSetupFlow.stage(host, floorSubmitted) → DRAW_FLOOR / WAITING_FOR_HOST / READY
+      FieldSetupFlow.canSubmit(stage, firstProblem) 决定提交按钮是否可按
+      FieldSetupFlow.status(stage) 给页脚一行字
+   ⚠ 还没接进页面：FieldDemoPage 仍然用 F4/F5 键盘捷径，没有读 host / floorSubmitted
+   接法：页面持有 host 与 submitted 两个布尔（来源见下一步），spec() 里把 footer 换成
+         FieldSetupFlow.status(stage)，主按钮 enabled 换成 canSubmit(stage, firstProblem)
 
 ④ 提交成功 → 场地对局（真实位姿）→ 结束 → 复用 RESULT 页
 
