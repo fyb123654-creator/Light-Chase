@@ -280,7 +280,12 @@ public final class ModeWireCodec {
             return gson.fromJson(message.body, type);
         }
         validateValue(message.body, type);
-        return gson.fromJson(message.body, type);
+        try {
+            return gson.fromJson(message.body, type);
+        } catch (RuntimeException ex) {
+            bad();
+            return null;
+        }
     }
 
     public String encodeClient(String type, long seq, String requestId, String matchId, Object body) {
@@ -322,9 +327,9 @@ public final class ModeWireCodec {
     }
 
     private static void validateDrawPreview(FieldDrawPreview preview) {
-        if (preview.fieldRevision() < 0) bad();
-        if (!"BOUNDARY".equals(preview.stage()) && !"WALL".equals(preview.stage())) bad();
-        if (preview.trail().size() > 2000) bad();
+        if (preview.fieldRevision() < 0 || preview.stage() == null || preview.trail().size() > 40) {
+            bad();
+        }
     }
 
     private static void validateRoomState(ModeRoomState room) {

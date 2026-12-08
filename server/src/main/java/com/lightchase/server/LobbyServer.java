@@ -12,6 +12,7 @@ import com.lightchase.contracts.field.FieldMapException;
 import com.lightchase.contracts.field.FieldMatchEngine;
 import com.lightchase.contracts.field.FieldMatchEngineFactory;
 import com.lightchase.contracts.field.FieldPoseBody;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldReady;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSetupStage;
@@ -632,11 +633,11 @@ public final class LobbyServer extends WebSocketServer {
         switch (room.setupStage) {
             case BOUNDARY_DRAWING, BOUNDARY_REVIEW, BOUNDARY_CONFIRMING -> {
                 room.setupStage = FieldSetupStage.BOUNDARY_DRAWING;
-                clearDrawPreview(room, "BOUNDARY");
+                clearDrawPreview(room, FieldPreviewStage.BOUNDARY);
             }
             case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> {
                 room.setupStage = FieldSetupStage.WALL_DRAWING;
-                clearDrawPreview(room, "WALL");
+                clearDrawPreview(room, FieldPreviewStage.WALL);
             }
             default -> {
                 reject(connection, session, message, "INVALID_STAGE",
@@ -681,7 +682,7 @@ public final class LobbyServer extends WebSocketServer {
         return false;
     }
 
-    private void clearDrawPreview(Room room, String stage) {
+    private void clearDrawPreview(Room room, FieldPreviewStage stage) {
         if (stage == null || room.members.isEmpty()) return;
         FieldDrawPreview clear = new FieldDrawPreview(room.fieldRevision, stage, List.of());
         for (WebSocket peer : new ArrayList<>(room.members)) {
@@ -692,11 +693,11 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
-    private static String previewStageName(FieldSetupStage stage) {
+    private static FieldPreviewStage previewStageName(FieldSetupStage stage) {
         if (stage == null) return null;
         return switch (stage) {
-            case BOUNDARY_DRAWING, BOUNDARY_REVIEW, BOUNDARY_CONFIRMING -> "BOUNDARY";
-            case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> "WALL";
+            case BOUNDARY_DRAWING, BOUNDARY_REVIEW, BOUNDARY_CONFIRMING -> FieldPreviewStage.BOUNDARY;
+            case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> FieldPreviewStage.WALL;
             default -> null;
         };
     }
@@ -1860,10 +1861,10 @@ public final class LobbyServer extends WebSocketServer {
                 if (room != null && room.mode == GameMode.FIELD && room.phase == RoomPhase.LOBBY) {
                     if (room.setupStage == FieldSetupStage.BOUNDARY_CONFIRMING) {
                         room.setupStage = FieldSetupStage.BOUNDARY_DRAWING;
-                        clearDrawPreview(room, "BOUNDARY");
+                        clearDrawPreview(room, FieldPreviewStage.BOUNDARY);
                     } else if (room.setupStage == FieldSetupStage.WALL_CONFIRMING) {
                         room.setupStage = FieldSetupStage.WALL_DRAWING;
-                        clearDrawPreview(room, "WALL");
+                        clearDrawPreview(room, FieldPreviewStage.WALL);
                     }
                 }
             }

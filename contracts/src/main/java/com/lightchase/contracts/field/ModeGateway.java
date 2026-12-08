@@ -11,11 +11,15 @@ public interface ModeGateway {
 
     void submitMap(long baseFieldRevision, FieldMapDraft draft);
 
-    default void sendDrawPreview(FieldDrawPreview preview) {}
+    /** Optional setup-preview channel; the default keeps older fake gateways source-compatible. */
+    default void submitFieldDrawPreview(FieldDrawPreview preview) {
+    }
 
-    default void confirmFieldSetup(String stage) {}
+    default void confirmFieldSetup(ConfirmFieldSetup confirmation) {
+    }
 
-    default void restartFieldDraw() {}
+    default void restartFieldDraw() {
+    }
 
     void selectRole(Role role);
 

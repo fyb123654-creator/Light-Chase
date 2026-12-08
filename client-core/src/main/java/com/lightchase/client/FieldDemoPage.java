@@ -55,10 +55,10 @@ final class FieldDemoPage {
     private String selfPlayerId;
     private com.lightchase.contracts.field.FieldSetupStage lastServerSetupStage =
             com.lightchase.contracts.field.FieldSetupStage.NONE;
-    private String pendingConfirmStage;
+    private com.lightchase.contracts.field.FieldPreviewStage pendingConfirmStage;
     private boolean pendingRestart;
     private boolean previewDirty;
-    private String previewClearStage;
+    private com.lightchase.contracts.field.FieldPreviewStage previewClearStage;
     private long lastPreviewSentAtMs;
     private static final Color SELF_RED = new Color(0.68f, 0.23f, 0.23f, 1f);
     private static final Color POLICE_BLUE = new Color(0.20f, 0.42f, 0.62f, 1f);
@@ -426,7 +426,8 @@ final class FieldDemoPage {
         if (networkSetup) {
             pendingConfirmStage = (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW
                     || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING)
-                    ? "BOUNDARY" : "WALL";
+                    ? com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY
+                    : com.lightchase.contracts.field.FieldPreviewStage.WALL;
             hint = "CONFIRMING " + pendingConfirmStage + "...";
             return;
         }
@@ -452,10 +453,10 @@ final class FieldDemoPage {
                 || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING) {
             trail.clear();
             editor.undo();
-            previewClearStage = "BOUNDARY";
+            previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
         } else {
             trail.clear();
-            previewClearStage = "WALL";
+            previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
         }
         previewDirty = false;
         if (networkSetup) {
@@ -578,10 +579,10 @@ final class FieldDemoPage {
         pollActivePose();
     }
 
-    String takeConfirmStage() {
-        String s = pendingConfirmStage;
+    com.lightchase.contracts.field.ConfirmFieldSetup takeConfirmStage() {
+        com.lightchase.contracts.field.FieldPreviewStage s = pendingConfirmStage;
         pendingConfirmStage = null;
-        return s;
+        return s == null ? null : new com.lightchase.contracts.field.ConfirmFieldSetup(s);
     }
 
     boolean takeRestartRequest() {
@@ -592,27 +593,36 @@ final class FieldDemoPage {
 
     com.lightchase.contracts.field.FieldDrawPreview takePreviewToSend(long nowMs, long fieldRevision) {
         if (previewClearStage != null) {
-            String s = previewClearStage;
+            com.lightchase.contracts.field.FieldPreviewStage s = previewClearStage;
             previewClearStage = null;
             return new com.lightchase.contracts.field.FieldDrawPreview(fieldRevision, s, List.of());
         }
         if (!previewDirty || nowMs - lastPreviewSentAtMs < 80L) {
             return null;
         }
-        String stageName;
+        com.lightchase.contracts.field.FieldPreviewStage stageName;
         if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
-            stageName = "BOUNDARY";
+            stageName = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
         } else if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
-            stageName = "WALL";
+            stageName = com.lightchase.contracts.field.FieldPreviewStage.WALL;
         } else {
             return null;
         }
         List<PointMm> raw = trail.trail();
-        int cap = Math.min(raw.size(), 2000);
-        List<PointM> pts = new ArrayList<>(cap);
-        for (int i = 0; i < cap; i++) {
-            PointMm p = raw.get(i);
-            pts.add(new PointM(p.xMm() / 1000.0, p.yMm() / 1000.0));
+        int maxPoints = 40;
+        List<PointM> pts;
+        if (raw.size() <= maxPoints) {
+            pts = new ArrayList<>(raw.size());
+            for (PointMm p : raw) {
+                pts.add(new PointM(p.xMm() / 1000.0, p.yMm() / 1000.0));
+            }
+        } else {
+            pts = new ArrayList<>(maxPoints);
+            for (int i = 0; i < maxPoints; i++) {
+                int idx = (int) Math.round(i * (raw.size() - 1.0) / (maxPoints - 1.0));
+                PointMm p = raw.get(idx);
+                pts.add(new PointM(p.xMm() / 1000.0, p.yMm() / 1000.0));
+            }
         }
         previewDirty = false;
         lastPreviewSentAtMs = nowMs;

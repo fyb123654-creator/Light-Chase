@@ -16,6 +16,7 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.SessionInfo;
 import com.lightchase.contracts.field.AimStatus;
+import com.lightchase.contracts.field.ConfirmFieldSetup;
 import com.lightchase.contracts.field.FieldBeam;
 import com.lightchase.contracts.field.FieldBlock;
 import com.lightchase.contracts.field.FieldDrawPreview;
@@ -27,6 +28,7 @@ import com.lightchase.contracts.field.FieldMatchEngine;
 import com.lightchase.contracts.field.FieldMatchEngineFactory;
 import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSelf;
 import com.lightchase.contracts.field.FieldSetupStage;
@@ -78,7 +80,7 @@ public class ModeNetworkIntegrationTest {
         @Override public void onControl(ControlStatus status) { controls.add(status); }
         @Override public void onConnection(ConnectionStatus status) {}
         @Override public void onRoom(ModeRoomState room) { rooms.add(room); }
-        @Override public void onDrawPreview(FieldDrawPreview preview) { previews.add(preview); }
+        @Override public void onFieldDrawPreview(FieldDrawPreview preview) { previews.add(preview); }
         @Override public void onClassicView(PlayerView view) { classicViews.add(view); }
         @Override public void onFieldView(FieldSnapshot snapshot) { fieldViews.add(snapshot); }
         @Override public void onResult(MatchResult result) { results.add(result); }
@@ -348,25 +350,26 @@ public class ModeNetworkIntegrationTest {
             TestListener otherL = c1DrawsBoundary ? l2 : l1;
 
             // Illegal early confirm by non-drawer fails cleanly without disconnecting.
-            other.confirmFieldSetup("BOUNDARY");
+            other.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.BOUNDARY));
             ControlStatus failedEarly = awaitControlStatus(otherL, "CONFIRM_FIELD_SETUP", ControlStatus.State.FAILED);
             assertNotNull(failedEarly);
 
             // Live boundary preview relayed to peer only.
             List<PointM> boundaryTrail = List.of(new PointM(0, 0), new PointM(4, 0), new PointM(4, 4));
-            drawer.sendDrawPreview(new FieldDrawPreview(start.fieldRevision(), "BOUNDARY", boundaryTrail));
+            drawer.submitFieldDrawPreview(
+                    new FieldDrawPreview(start.fieldRevision(), FieldPreviewStage.BOUNDARY, boundaryTrail));
             FieldDrawPreview receivedBoundary = otherL.previews.poll(3, TimeUnit.SECONDS);
             assertNotNull(receivedBoundary);
-            assertEquals("BOUNDARY", receivedBoundary.stage());
+            assertEquals(FieldPreviewStage.BOUNDARY, receivedBoundary.stage());
             assertEquals(boundaryTrail, receivedBoundary.trail());
             assertNull(drawerL.previews.poll(80, TimeUnit.MILLISECONDS));
 
             // Boundary handshake: drawer -> BOUNDARY_CONFIRMING -> other -> WALL_DRAWING.
-            drawer.confirmFieldSetup("BOUNDARY");
+            drawer.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.BOUNDARY));
             awaitControl(drawerL, "CONFIRM_FIELD_SETUP");
             awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.BOUNDARY_CONFIRMING);
 
-            other.confirmFieldSetup("BOUNDARY");
+            other.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.BOUNDARY));
             awaitControl(otherL, "CONFIRM_FIELD_SETUP");
             ModeRoomState wallDrawing = awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
             assertTrue(wallDrawing.fieldRevision() > start.fieldRevision());
@@ -374,14 +377,15 @@ public class ModeNetworkIntegrationTest {
 
             // Other player draws walls and sends live preview to boundary drawer.
             List<PointM> wallTrail = List.of(new PointM(1, 1), new PointM(1, 3));
-            other.sendDrawPreview(new FieldDrawPreview(wallDrawing.fieldRevision(), "WALL", wallTrail));
+            other.submitFieldDrawPreview(
+                    new FieldDrawPreview(wallDrawing.fieldRevision(), FieldPreviewStage.WALL, wallTrail));
             FieldDrawPreview receivedWall = drawerL.previews.poll(3, TimeUnit.SECONDS);
             assertNotNull(receivedWall);
-            assertEquals("WALL", receivedWall.stage());
+            assertEquals(FieldPreviewStage.WALL, receivedWall.stage());
             assertEquals(wallTrail, receivedWall.trail());
 
             // Wall drawer confirms -> WALL_CONFIRMING -> drawer restarts -> WALL_DRAWING + empty preview.
-            other.confirmFieldSetup("WALL");
+            other.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
             awaitControl(otherL, "CONFIRM_FIELD_SETUP");
             awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
 
@@ -390,15 +394,15 @@ public class ModeNetworkIntegrationTest {
             awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
             FieldDrawPreview clearedWall = otherL.previews.poll(3, TimeUnit.SECONDS);
             assertNotNull(clearedWall);
-            assertEquals("WALL", clearedWall.stage());
+            assertEquals(FieldPreviewStage.WALL, clearedWall.stage());
             assertTrue(clearedWall.trail().isEmpty());
 
             // Complete wall handshake -> READY with incremented fieldRevision.
-            other.confirmFieldSetup("WALL");
+            other.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
             awaitControl(otherL, "CONFIRM_FIELD_SETUP");
             awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
 
-            drawer.confirmFieldSetup("WALL");
+            drawer.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
             awaitControl(drawerL, "CONFIRM_FIELD_SETUP");
             ModeRoomState ready = awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.READY);
             awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.READY);

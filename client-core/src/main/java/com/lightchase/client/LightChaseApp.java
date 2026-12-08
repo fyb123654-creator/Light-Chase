@@ -442,7 +442,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     fieldRoom = room;
                 }
 
-                @Override public void onDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
+                @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
                     if (preview == null || preview.trail().isEmpty()) {
                         callbacks.add(() -> fieldDemo.acceptPreview(java.util.List.of()));
                         return;
@@ -1176,7 +1176,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 if (draft != null) {
                     modeGateway.submitMap(fieldRoom.fieldRevision(), draft);
                 }
-                String confirmStage = fieldDemo.takeConfirmStage();
+                com.lightchase.contracts.field.ConfirmFieldSetup confirmStage = fieldDemo.takeConfirmStage();
                 if (confirmStage != null) {
                     modeGateway.confirmFieldSetup(confirmStage);
                 }
@@ -1187,7 +1187,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 com.lightchase.contracts.field.FieldDrawPreview previewToSend =
                         fieldDemo.takePreviewToSend(now, fieldRoom.fieldRevision());
                 if (previewToSend != null) {
-                    modeGateway.sendDrawPreview(previewToSend);
+                    modeGateway.submitFieldDrawPreview(previewToSend);
                 }
                 if (poseSource != null
                         && fieldRoom.mode() == com.lightchase.contracts.field.GameMode.FIELD

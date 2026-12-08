@@ -21,7 +21,12 @@ public record ModeRoomState(
         List<ModeRoomPlayer> players,
         FieldSetupStage setupStage,
         String setupDrawerId) {
+    public ModeRoomState {
+        players = List.copyOf(players);
+        setupStage = setupStage == null ? FieldSetupStage.NONE : setupStage;
+    }
 
+    /** Keeps older callers and tests source-compatible while setup data is rolled out. */
     public ModeRoomState(
             String roomId,
             long revision,
@@ -39,14 +44,7 @@ public record ModeRoomState(
             int countdownRemainingMs,
             List<ModeRoomPlayer> players) {
         this(roomId, revision, phase, mode, hostPlayerId, modeRevision, fieldRevision,
-                classicMapId, classicMapHash, classicConfigHash, fieldMap, fieldRules,
-                matchId, countdownRemainingMs, players, FieldSetupStage.NONE, null);
-    }
-
-    public ModeRoomState {
-        players = List.copyOf(players);
-        if (setupStage == null) {
-            setupStage = FieldSetupStage.NONE;
-        }
+                classicMapId, classicMapHash, classicConfigHash, fieldMap, fieldRules, matchId,
+                countdownRemainingMs, players, FieldSetupStage.NONE, null);
     }
 }

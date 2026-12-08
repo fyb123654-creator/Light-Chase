@@ -12,6 +12,7 @@ import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.RoomPlayer;
 import com.lightchase.contracts.RoomState;
 import com.lightchase.contracts.SessionInfo;
+import com.lightchase.contracts.field.ConfirmFieldSetup;
 import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldIntentBody;
 import com.lightchase.contracts.field.FieldIntentFrame;
@@ -538,7 +539,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
     }
 
     @Override
-    public synchronized void sendDrawPreview(FieldDrawPreview preview) {
+    public synchronized void submitFieldDrawPreview(FieldDrawPreview preview) {
         if (preview == null || suspect || closed || socket == null || !socket.isOpen()) return;
         if (snapshotRoom == null
                 || snapshotRoom.mode() != GameMode.FIELD
@@ -552,9 +553,9 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
     }
 
     @Override
-    public synchronized void confirmFieldSetup(String stage) {
-        if (!"BOUNDARY".equals(stage) && !"WALL".equals(stage)) return;
-        sendControl("CONFIRM_FIELD_SETUP", map("stage", stage), null);
+    public synchronized void confirmFieldSetup(ConfirmFieldSetup confirmation) {
+        if (confirmation == null || confirmation.stage() == null) return;
+        sendControl("CONFIRM_FIELD_SETUP", map("stage", confirmation.stage().name()), null);
     }
 
     @Override
@@ -880,7 +881,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
 
     private void notifyDrawPreview(FieldDrawPreview p) {
         if (listener != null) {
-            try { listener.onDrawPreview(p); } catch (Throwable ignored) {}
+            try { listener.onFieldDrawPreview(p); } catch (Throwable ignored) {}
         }
     }
 

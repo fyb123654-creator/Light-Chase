@@ -14,6 +14,7 @@ import com.lightchase.contracts.field.FieldMatchEngine;
 import com.lightchase.contracts.field.FieldMatchEngineFactory;
 import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldPoseBody;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSelf;
 import com.lightchase.contracts.field.FieldSetupStage;
@@ -342,11 +343,12 @@ public class ModeRoomServerTest {
 
             // Stale fieldRevision preview is silently dropped.
             drawer.sendStream("FIELD_DRAW_PREVIEW", null,
-                    new FieldDrawPreview(fieldLobby.fieldRevision() + 1, "BOUNDARY", List.of(new PointM(1, 1))));
+                    new FieldDrawPreview(fieldLobby.fieldRevision() + 1, FieldPreviewStage.BOUNDARY,
+                            List.of(new PointM(1, 1))));
             // Fresh preview reaches peer only; burst beyond 30/s silently dropped without ERROR or disconnect.
             for (int i = 0; i < 40; i++) {
                 drawer.sendStream("FIELD_DRAW_PREVIEW", null,
-                        new FieldDrawPreview(fieldLobby.fieldRevision(), "BOUNDARY",
+                        new FieldDrawPreview(fieldLobby.fieldRevision(), FieldPreviewStage.BOUNDARY,
                                 List.of(new PointM(i, i + 1.0))));
             }
             int receivedPreviews = 0;

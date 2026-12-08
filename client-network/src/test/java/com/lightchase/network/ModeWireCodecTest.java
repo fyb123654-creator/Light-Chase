@@ -10,6 +10,7 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.FieldSnapshot;
@@ -218,25 +219,26 @@ public class ModeWireCodecTest {
     @Test
     public void validatesFieldDrawPreviewAndSetupControlMessages() {
         FieldDrawPreview preview = new FieldDrawPreview(
-                3L, "BOUNDARY", List.of(new PointM(0.0, 0.0), new PointM(1.5, 2.0)));
+                3L, FieldPreviewStage.BOUNDARY, List.of(new PointM(0.0, 0.0), new PointM(1.5, 2.0)));
         String clientPreview = codec.encodeClient("FIELD_DRAW_PREVIEW", 4, null, null, preview);
         FieldDrawPreview decodedClientPreview = codec.body(
                 codec.decodeClient(clientPreview), FieldDrawPreview.class);
         assertEquals(preview, decodedClientPreview);
 
-        FieldDrawPreview clearPreview = new FieldDrawPreview(3L, "WALL", List.of());
+        FieldDrawPreview clearPreview = new FieldDrawPreview(3L, FieldPreviewStage.WALL, List.of());
         String serverPreview = codec.encodeServer("FIELD_DRAW_PREVIEW", 5, null, null, clearPreview);
         assertEquals(clearPreview, codec.body(codec.decodeServer(serverPreview), FieldDrawPreview.class));
 
-        // Reject >2000 trail points or unknown stage or requestId on preview.
-        List<PointM> tooLong = new ArrayList<>();
-        for (int i = 0; i < 2001; i++) tooLong.add(new PointM(i, 0));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
-                codec.encodeClient("FIELD_DRAW_PREVIEW", 6, null, null,
-                        new FieldDrawPreview(3L, "BOUNDARY", tooLong))));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
-                codec.encodeClient("FIELD_DRAW_PREVIEW", 7, null, null,
-                        new FieldDrawPreview(3L, "OTHER", List.of()))));
+        // Reject >40 trail points, unknown stage string, or requestId on preview.
+        List<PointM> tooLongPts = new ArrayList<>();
+        for (int i = 0; i < 41; i++) tooLongPts.add(new PointM(i, 0));
+        String tooLongJson = "{\"v\":3,\"type\":\"FIELD_DRAW_PREVIEW\",\"seq\":6,\"requestId\":null,\"matchId\":null,"
+                + "\"body\":{\"fieldRevision\":3,\"stage\":\"BOUNDARY\",\"trail\":"
+                + new com.google.gson.Gson().toJson(tooLongPts) + "}}";
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(tooLongJson));
+        String badStageJson = "{\"v\":3,\"type\":\"FIELD_DRAW_PREVIEW\",\"seq\":7,\"requestId\":null,\"matchId\":null,"
+                + "\"body\":{\"fieldRevision\":3,\"stage\":\"OTHER\",\"trail\":[]}}";
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(badStageJson));
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
                 codec.encodeClient("FIELD_DRAW_PREVIEW", 8, "req-1", null, preview)));
 

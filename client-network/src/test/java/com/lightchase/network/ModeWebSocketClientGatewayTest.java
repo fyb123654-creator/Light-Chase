@@ -16,10 +16,12 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.SessionInfo;
 import com.lightchase.contracts.field.AimStatus;
+import com.lightchase.contracts.field.ConfirmFieldSetup;
 import com.lightchase.contracts.field.FieldBeam;
 import com.lightchase.contracts.field.FieldBlock;
 import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldGeometry;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldIntentFrame;
 import com.lightchase.contracts.field.FieldInteraction;
 import com.lightchase.contracts.field.FieldMap;
@@ -78,7 +80,7 @@ public class ModeWebSocketClientGatewayTest {
 
         // Control actions before open produce NOT_CONNECTED lifecycle without throwing.
         gateway.setMode(GameMode.FIELD);
-        gateway.confirmFieldSetup("BOUNDARY");
+        gateway.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.BOUNDARY));
         gateway.restartFieldDraw();
         assertTrue(listener.controls.stream().anyMatch(
                 c -> "SET_MODE".equals(c.action) && c.state == ControlStatus.State.FAILED));
@@ -89,7 +91,8 @@ public class ModeWebSocketClientGatewayTest {
         assertTrue(listener.errors.stream().anyMatch(e -> "NOT_CONNECTED".equals(e.code)));
 
         // Inert pose/intent/preview submissions before room/match do not throw or allocate sequence numbers.
-        gateway.sendDrawPreview(new FieldDrawPreview(0L, "BOUNDARY", List.of(new PointM(1, 2))));
+        gateway.submitFieldDrawPreview(
+                new FieldDrawPreview(0L, FieldPreviewStage.BOUNDARY, List.of(new PointM(1, 2))));
         gateway.submitFieldPose(new FieldPoseFrame(true, new PointM(1, 2), 990L, 0.0, 990L));
         gateway.submitFieldIntent(new FieldIntentFrame(true, true));
         assertEquals(0L, gateway.getPoseSeq());

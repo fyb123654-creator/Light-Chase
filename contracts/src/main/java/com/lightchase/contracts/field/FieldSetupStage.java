@@ -1,6 +1,6 @@
 package com.lightchase.contracts.field;
 
-/** Orthogonal two-player field floor drawing and confirmation stage in LOBBY. */
+/** The two-stage field setup handshake, independent of the classic {@code RoomPhase}. */
 public enum FieldSetupStage {
     NONE,
     BOUNDARY_DRAWING,
