@@ -509,7 +509,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     }
                     return true;
                 }
-                if (key == Input.Keys.ESCAPE) { touch.clear(); gateway.returnToLobby(); return true; }
+                if (key == Input.Keys.ESCAPE) { touch.clear(); returnToLobby(); return true; }
                 return false;
             }
             @Override public boolean keyTyped(char c) {
@@ -1008,7 +1008,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     private void runPress(int id) {
         switch (id) {
             case 0: connect(); break;
-            case 1: touch.clear(); gateway.returnToLobby(); break;
+            case 1: touch.clear(); returnToLobby(); break;
             case 2: {
                 FakeGateway.Scenario[] all = FakeGateway.Scenario.values();
                 scenario = all[(scenario.ordinal() + 1) % all.length];
