@@ -12,7 +12,9 @@
   connectColumn 从 3 列改成 4 列：(w - 2*MARGIN - 3*GRID_GAP) / 4
   UiHitTest.CONNECT_GAME = 7，命中矩形是第 4 列
   LightChaseApp.fieldMode 由这个 chip 翻转
-  ⚠ fieldMode 目前只是存下来，还没有参与路由 —— 这是下一步
+  ✅ fieldMode 已参与路由：page() 里 fieldMode → Page.FIELD（RUNNING/FINISHED 也留在场地线，
+     结算仍走 RESULT）
+  ⚠ 现在选 V2 后，房间的 LOBBY/COUNTDOWN 阶段也画在场地页里 —— 角色选择与准备还没接回去，这是下一步
 ```
 
 ## 一、现在的位置
@@ -43,7 +45,8 @@ FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生�
 ① ~~连接页加 GAME 控件~~  ✅ 已完成（4a656a9）
    待补：chip 切换目前是瞬时的，规范第 6 条要求走 wash —— 给 GAME 传一个 wash 值即可
 
-② page() 的路由：gameMode == FIELD 且房间已就绪 → Page.FIELD（否则仍走 LOBBY）
+② ~~page() 路由~~ ✅ 已完成
+   待补：场地页要把 LOBBY 阶段的角色选择与 READY 接回来（可复用 LobbyView，或场地页内画一份）
 
 ③ 场地流程分角色：
    房主 → 画地图 → 提交（FieldPreviewSession 已有 / 或走真网关）
