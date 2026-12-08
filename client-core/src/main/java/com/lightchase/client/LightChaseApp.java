@@ -404,7 +404,9 @@ public final class LightChaseApp extends ApplicationAdapter {
      */
     private final com.lightchase.contracts.field.ModeGatewayListener modeListener =
             new com.lightchase.contracts.field.ModeGatewayListener() {
-                @Override public void onSession(com.lightchase.contracts.SessionInfo session) { }
+                @Override public void onSession(com.lightchase.contracts.SessionInfo session) {
+                    LightChaseApp.this.session = session;   // identity is the same concept in both modes
+                }
 
                 @Override public void onControl(com.lightchase.contracts.ControlStatus status) { }
 
@@ -809,20 +811,20 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     private Page page() {
+        if (fieldMode) {
+            // A field session has no classic RoomState, so the classic guards below would answer
+            // CONNECT forever. The field room is the only thing that knows the phase here.
+            if (fieldRoom == null) return Page.CONNECT;
+            switch (fieldRoom.phase()) {
+                case LOBBY: return Page.LOBBY;
+                case COUNTDOWN:
+                case RUNNING: return Page.FIELD;
+                case FINISHED: return Page.RESULT;
+                default: return Page.CONNECT;
+            }
+        }
         if (!ConnectionStates.isSessionAlive(connectionState) || session == null) return Page.CONNECT;
         if (room == null) return Page.CONNECT;
-        if (fieldMode) {
-            // The field game shares the session, the room, the lobby and the result page. It only
-            // replaces the screens that show the arena: the floor replaces the classic world.
-            switch (room.phase) {
-                case LOBBY: return Page.LOBBY;      // role cards and READY are the same job here
-                case RUNNING: return Page.FIELD;
-                case COUNTDOWN: return Page.FIELD;
-                case FINISHED: return Page.RESULT;
-                default: break;
-            }
-            return Page.CONNECT;
-        }
         switch (room.phase) {
             case LOBBY: return Page.LOBBY;
             case COUNTDOWN: return Page.COUNTDOWN;

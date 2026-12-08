@@ -111,6 +111,26 @@ AndroidFieldPoseSource implements FieldPoseSource：
   maxAge 用 rules.poseMaxAgeMs（field-v1.json 里是 500）
 ```
 
+## 二之补 3：① 已修（场地会话进状态机）
+
+```
+modeListener.onSession  → session = s
+page() 开头新增 fieldMode 分支：fieldRoom 决定页面
+  fieldRoom == null → CONNECT
+  LOBBY → LOBBY（复用大厅）  COUNTDOWN/RUNNING → FIELD  FINISHED → RESULT
+（原来 page() 里那段 fieldMode 分支已删，避免重复）
+```
+
+剩下三条阻塞，按顺序：
+
+```
+② 大厅的选角色 / READY 在 fieldMode 下改调 modeGateway.selectRole / setReady
+   （现在调的是经典 gateway，服务器收不到）
+③ 场地页提交地板：modeGateway.submitMap(fieldRoom.fieldRevision(), editor.draft())
+   （现在是本地把 floorSubmitted 置真）
+④ 对局页改成读 snapshot 而不是本地 editor/假位姿
+```
+
 ## 三、下一步（按顺序，别跳）
 
 ```
