@@ -625,8 +625,26 @@ public final class LightChaseApp extends ApplicationAdapter {
         connectionDetail = "";
         resetSession();
 
-        gateway.connect(new ConnectionOptions(host.trim(), portNumber, roomId.trim(), "s0",
-                data.mapHash, data.configHash), new GatewayListener() {
+        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber, roomId.trim(),
+                "s0", data.mapHash, data.configHash);
+        if (fieldMode && modeGatewayFactory != null) {
+            // The field game speaks its own protocol on its own socket; the classic gateway stays
+            // closed so no classic frame can be mistaken for a field one.
+            try {
+                if (modeGateway != null) modeGateway.close();
+            } catch (RuntimeException ignored) {
+                // A failing close must not block the new connection.
+            }
+            modeGateway = modeGatewayFactory.get();
+            if (modeGateway == null) {
+                errorText = "FIELD gateway unavailable";
+                return;
+            }
+            modeGateway.connect(options, modeListener);
+            modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
+            return;
+        }
+        gateway.connect(options, new GatewayListener() {
             public void onSession(SessionInfo s) { callbacks.add(() -> {
                 session = s;
                 // docs/接口契约.md §12.1: a null session must clear identity, the old room and every
@@ -1075,6 +1093,10 @@ public final class LightChaseApp extends ApplicationAdapter {
             fieldDemo.toggle();
         }
         if (fieldDemo.active() || shownPage == Page.FIELD) {
+            fieldDemo.updateRoom(
+                    fieldRoom != null && session != null
+                            && session.playerId.equals(fieldRoom.hostPlayerId()),
+                    fieldRoom != null && fieldRoom.fieldMap() != null);
             fieldDemo.handleInput(ui);
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;
