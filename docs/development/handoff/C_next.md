@@ -140,7 +140,22 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
    ✅ origins（MaterialOrigin(materialId, everPicked)）→ 取过的点变淡变小
    ✅ 小偷视角 FieldGround(materialId, position) → 地上物资白点
    ✅ CARRIED chip（拿着/空手）+ 页脚 EXITS OPEN/CLOSED 与 PROTECTED ns
-   ⏳ 唯一剩下的大项：⑥ ARCore 位姿源（真机）；其余均为精修级细节，用户已同意 Beta 之后调
+   ⏳ 唯一剩下的大项：⑥ ARCore 位姿源（真机）—— 纯逻辑已全部就位，只剩"喂数"：
+
+```
+FieldPoseTransform   标定（rotation + origin）
+FieldPoseSampler     采样 → 帧（tracking / maxAge / 朝向过期）
+FieldPosePipeline    start/stop/role/calibrate/sample/latest —— 传感器到协议帧的唯一入口
+                     ⚠ 还没有测试（写入时上下文已尽），下次补 3~4 项
+
+Android 侧只需要：
+  ARCore Session + 图像识别 LC_FIELD_REF_1 → Anchor → 取 Camera Pose 的 x/y（米）
+  SensorManager TYPE_ROTATION_VECTOR → heading（弧度）
+  两者送进 pipeline.sample(...)；能用就 modeGateway.submitFieldPose(frame)
+  依赖：app/build.gradle 加 com.google.ar:core，AndroidManifest 加 CAMERA + ARCore meta
+  注意：加依赖需要联网下载，离线环境会直接构建失败 —— 加之前先确认能拉到
+```
+；其余均为精修级细节，用户已同意 Beta 之后调
 
    已核实的契约形状（照抄，别再猜）：
      FieldPlayerView(matchId, tick, fieldRevision, mapHash, role, remainingTicks,
