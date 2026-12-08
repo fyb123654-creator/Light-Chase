@@ -203,7 +203,9 @@ FieldMaterialSpawner.generate(ring, walls, sites, clearanceMm, seed)
          命中半径 60，进度用 ACCENT 圆环填充；键盘 F9/F10/F11 仅作调试保留
    2. BOUNDARY_REVIEW 的「确认 / 重画」两个长按按钮
    3. 墙体那一趟：添加新墙壁 / 确认 / 取消 / 结束绘制
-   4. 收到对手预览（等 B 的协议）画半透明线
+   4. ✅ 对手预览的客户端已就绪：acceptPreview(List<PointMm>) 存下，drawPreview 画
+         alpha 0.28 / 3 粗的半透明线；null 或空列表立即清除（不留"上次看见"）
+      ⏳ 剩：把 B 的协议消息接到 acceptPreview（app 里一行）
 ```
 
 ## 三、下一步（按顺序，别跳）
