@@ -10,6 +10,7 @@ import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldHandles;
+import com.lightchase.client.field.FieldMaterialSpawner;
 import com.lightchase.client.field.FieldHold;
 import com.lightchase.client.field.FieldSector;
 import com.lightchase.client.field.FieldSetupFlow;
@@ -134,7 +135,11 @@ final class FieldDemoPage {
 
     private void editorKeys() {
         if (Gdx.input.isKeyJustPressed(Input.Keys.F2)) {
-            hint = editor.closeBoundary() ? "RING CLOSED" : "NEED THREE CORNERS";
+            boolean closed = editor.closeBoundary();
+            hint = closed ? "RING CLOSED, TASK POINTS DRAWN" : "NEED THREE CORNERS";
+            if (closed) {
+                spawnMaterials();
+            }
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F3)) {
             editor.undo();
@@ -268,6 +273,27 @@ final class FieldDemoPage {
     /** The server's view of this match, or null while nothing has arrived. */
     private com.lightchase.contracts.field.FieldPlayerView fieldView() {
         return lastSnapshot == null ? null : lastSnapshot.view();
+    }
+
+    /**
+     * Places the pickups and drops once the floor exists. The host never decides where the loot is,
+     * so this runs off the room's own shape and a seed derived from it.
+     */
+    private void spawnMaterials() {
+        if (editor.boundary().size() < 3) {
+            return;
+        }
+        java.util.List<java.util.List<com.lightchase.contracts.field.PointMm>> walls =
+                new java.util.ArrayList<>();
+        for (Wall wall : editor.walls()) {
+            walls.add(java.util.List.of(wall.a(), wall.b()));
+        }
+        long seed = editor.boundary().size() * 1000L + editor.walls().size();
+        java.util.List<FieldMaterialSpawner.Site> sites =
+                FieldMaterialSpawner.generate(editor.boundary(), walls, 3, 800, seed);
+        for (int i = 0; i < sites.size(); i++) {
+            editor.placeMaterial(i, sites.get(i).pickup, sites.get(i).delivery);
+        }
     }
 
     private void demoRoom() {

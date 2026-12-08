@@ -144,6 +144,16 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
      FieldBeam(progressTicks, requiredTicks)
 ```
 
+## 二之补 4：物资随机生成（已完成）
+
+```
+FieldMaterialSpawner.generate(ring, walls, sites, clearanceMm, seed)
+  · 点在多边形内（射线法）· 距边界/墙 ≥ clearance · 彼此不重叠
+  · 同种子同结果（可复现调查）· 房间放不下就返回空，绝不放边缘
+页面：闭合边界（F2）时自动生成 3 组取物/交付点，种子 = 顶点数*1000 + 墙数
+测试：8 项（内含空房、太小房间、两种子不同、同种子相同）
+```
+
 ## 三、下一步（按顺序，别跳）
 
 ```
