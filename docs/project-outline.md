@@ -121,7 +121,7 @@ Start with the basic task/detection loop. The first item-enabled field version c
 
 ### Current Implementation Status
 
-The base game and five-screen client flow are implemented, and the group has played complete matches using two emulators of different sizes. For the extension, shared version-2 types, a strict message codec, map/rule loaders, fixed test configurations and protocol examples are available. The running game still uses version 1. The new rules engine, server gateway and Android controls must be connected before the extension can be described as playable. The configured extension values are for functional testing and are not final balance values.
+The base game and five-screen client flow are implemented, and the group has played complete matches using two emulators of different sizes. The classic extension adds AIM, items and passages to the existing rules engine, server gateway and Android screens. The group will verify the extended match through the ordinary lobby, match and result flow. The configured extension values are for functional testing and are not final balance values.
 
 Field Chase has a gameplay and MVP design, but location-driven movement, compass detection and real-world matches have not been implemented or field-validated. The available version-2 baseline covers the classic extension and must not be assumed to include the new mode's messages or states. Field input, shared area configuration and pause/resume behaviour require their own agreed contract and implementation.
 

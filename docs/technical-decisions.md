@@ -51,12 +51,12 @@ Threading model: one logic thread per room on the server (network threads only d
 validate and enqueue), and client callbacks are queued to the render thread so that no
 `Stage`, texture or actor is touched from a socket callback.
 
-The classic extension uses the same module split. The shared v2 message types, codec and
-test configuration are ready for integration. The playable build still uses v1. The rules
-engine, gateway and Android client will move to v2 together once they can run the extended
-match with the same protocol and map. Field Chase is a separate room option in the design.
-It can reuse the lobby, task, result and display components, with its own position input
-and detection rules.
+The classic extension builds on the existing V1 rules engine, gateway and Android screens.
+Item use and passage travel extend the same fixed-step match. AIM and the new status
+indicators use the existing match HUD, world renderer and minimap. Classic message fields
+are updated together on the existing server and client when the wire protocol changes.
+The base regression tests run against the extended engine, and Git records the release
+to roll back to. Field Chase keeps its own position input and detection rules.
 
 ---
 
@@ -380,7 +380,7 @@ beam range and sample limits.
 
 # 9. Future Improvements
 
-1. Connect the classic v2 rules, gateway and Android client. Check a full match and rematch,
+1. Extend the existing classic rules, gateway and Android client. Check a full match and rematch,
    plus gyro calibration, touch fallback and backgrounding on a phone.
 2. Measure location drift and heading on two phones before setting Field Chase values.
    Complete the core round, then test both win paths, location loss, boundary handling and

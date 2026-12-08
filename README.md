@@ -1,28 +1,14 @@
 # Light Chase
 
-**实地追光开发入口**：[首版实现、共享接口和三人任务书](docs/development/field-chase/README.md)。这是独立的可选模式，开发采用无道具基线，经典模式保持不变。
+**经典玩法升级（2026-12-08）**　从团队 `main` 的现有 v1 工程开工。规则、网络和界面沿原入口升级，先接入 `AIM`，再逐段加入道具、卡和传送。组员请读[本轮开发需求与开工说明](docs/requirements/本轮开发需求与开工说明.md)。
 
-**本轮开发从这里开始（2026-11-17）**　拉取 `main` 后先读[本轮开发需求与开工说明](docs/requirements/本轮开发需求与开工说明.md)。共享 v2 接口、消息样例和测试地图已经可以使用。实际游戏运行 v1，三位成员接下来分别接入规则、网络和 Android 界面。
+**实地追光开发入口**　米制场地与定位玩法的接口和三人任务见[实地追光开发交接](docs/development/field-chase/README.md)。
 
-最新契约修复（2026-10-24）：入站有界保护、WELCOME关联、首包序号、未连接返回错误码已修复，并恢复原协作资料的ROOM_BUSY约定。435项JVM测试、服务端分发包、Android debug构建及lint通过，详见 [最后修改](最后修改.md)。C仍保持原骨架；B6双Android完整集成受C接入依赖阻塞、未验收。此前418项记录保留作历史追溯。
+基础版 2026-10-24 的契约修复与验证记录见[最后修改](最后修改.md)。
 
 Java + libGDX 的 Android 双人非对称追捕游戏。目标是两台客户端通过局域网连接电脑上的 Java 权威服务器，完成一局基础游戏。
 
-历史逐项审核与本轮B侧综合复核统一记录于 [最终闭环报告](docs/verification/2026-10-24_B-闭环报告.md)（本轮按仅修改B的范围归档）；本页仅记录已有实现与实测范围。
-
-**当前状态（2026-10-24）：B网络/服务端已接入V1引擎并具备B5–B7代码，B-F01–B-F05逐项独立通过；B-F06及整轮验收以最终闭环报告为准。** Android仍是离线替身，双Android完整集成因C接入依赖未就绪而未验收；不能宣称完整V1或自然玩法联合验收完成。唯一当前结论见 [B部分状态与证据](docs/verification/2026-10-24_B-repair-status.md)。
-
-## 基础版历史分工（2026-10-24）
-
-先读 [骨架运行与交接](docs/development/08_骨架运行与交接.md)，再读 [接口契约](docs/development/02_接口契约.md)。完整文档入口见 [docs/ 文档总目录](docs/README.md)。
-
-| 成员 | 主要目录 | 首个任务 |
-|---|---|---|
-| A：游戏逻辑 | game-core、game-data | 维护现有V1规则，推进正式图联合切换与试玩 |
-| B：双端网络 | server、client-network | 维护已实现网络边界，完成本轮文档/综合复审与设备联调配合 |
-| C：Android 界面 | app、client-core | 保留离线替身，增加服务器地址/房间输入及真实网关切换 |
-
-contracts 和地图/规则文件需要三人协调变更。客户端只发送操作意图，服务器计算位置与胜负，界面消费按角色过滤的 PlayerView。
+组员的第一项交付、接口和验收顺序统一维护在[开发文档总入口](docs/development/README.md)。客户端提交操作意图，服务器裁定位置、交互与胜负，界面消费按角色过滤的 `PlayerView`。
 
 ## 快速运行（Windows PowerShell）
 
@@ -45,7 +31,7 @@ cd C:\dev\Light-Chase
 
 Android Studio 选择 app 运行配置和 API 37 模拟器，点击 Run。或用 SDK 的 adb 安装 app/build/outputs/apk/debug/app-debug.apk。第一次同步需下载依赖，local.properties 由 Android Studio 创建，不提交到 Git。
 
-## 已有内容与限制
+## 基础工程参考（2026-10-24 记录）
 
 - 七模块工程、Gradle Wrapper、Java 契约、测试地图与规则 JSON。
 - 保留旧移动原型；实际JVM服务端已使用V1EngineFactory接入权威固定步与角色视图。
