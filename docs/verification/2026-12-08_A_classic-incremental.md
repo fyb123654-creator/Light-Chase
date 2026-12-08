@@ -33,7 +33,7 @@
 - `NaturalMatchNetworkTest.bundledV1CompletesBothNaturalWinsAndResetsAcrossThreeRounds`
 - `V2NetworkIntegrationTest.thiefPicksUpCardUnlocksAndTransitsPortalEndToEnd`
 
-前者单独运行时通过；后者属于未改动的独立 v2 原型路径。未把这两个既有时间敏感用例算作 A 规则失败，也未修改它们的超时或语义。
+前者单独运行时通过；后者属于已从主线删除的独立 v2 原型路径，本记录不把它算作 A 规则失败。
 
 ## 交接要点
 
