@@ -14,6 +14,8 @@ final class UiHitTest {
     static final int RETURN_LOBBY = 1;
     static final int CONNECT_SCENARIO = 2;
     static final int CONNECT_MODE = 3;
+    /** Fourth chip: which game the room is for. */
+    static final int CONNECT_GAME = 7;
     static final int CHIP_HOST = 4;
     static final int CHIP_PORT = 5;
     static final int CHIP_ROOM = 6;
@@ -63,6 +65,10 @@ final class UiHitTest {
         if (inside(px, py, UiTheme.MARGIN + 2f * (column + Layout.GRID_GAP), chipY, column,
                 Layout.BOX_H)) {
             return CHIP_ROOM;
+        }
+        if (inside(px, py, UiTheme.MARGIN + 3f * (column + Layout.GRID_GAP), chipY, column,
+                Layout.BOX_H)) {
+            return CONNECT_GAME;
         }
         float actionY = UiTheme.yFromTop(Layout.CONNECT_ACTION_TOP, Layout.CTA_H);
         if (inside(px, py, UiTheme.MARGIN, actionY, Layout.CTA_W, Layout.CTA_H)) {

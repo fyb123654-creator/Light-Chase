@@ -50,6 +50,8 @@ final class ConnectView {
         float rule2Top;
         float kickerTop;
         float bottomShift;
+        /** "V1 CLASSIC" or "V2 FIELD". */
+        String game;
     }
 
     static void draw(PageContext ctx, Frame f) {
@@ -70,6 +72,8 @@ final class ConnectView {
         ctx.widgets.chip(m + f.chipW + f.gap, f.chipTop, f.chipW, f.chipH, "PORT", f.port, chips[1]);
         ctx.widgets.chip(m + 2f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "ROOM",
                 f.room, chips[2]);
+        ctx.widgets.chip(m + 3f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "GAME",
+                f.game, 0f);
 
         ctx.widgets.primaryButton(m, f.actionTop, f.ctaW, f.ctaH, "CONNECT", f.lanAvailable,
                 f.wash.apply(0));

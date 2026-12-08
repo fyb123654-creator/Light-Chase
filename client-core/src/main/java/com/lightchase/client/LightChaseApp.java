@@ -114,6 +114,8 @@ public final class LightChaseApp extends ApplicationAdapter {
     private final java.util.function.Supplier<ClientGateway> lanGatewayFactory;
     private final LanPermission permission;
     private Mode mode = Mode.OFFLINE;
+    /** Which game the room is for: the classic phone game, or the field one. */
+    private boolean fieldMode;
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
     private final OrthographicCamera worldCamera = new OrthographicCamera();
     private final OrthographicCamera uiCamera = new OrthographicCamera();
@@ -318,6 +320,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.margin = UiTheme.MARGIN;
         f.chipTop = CONNECT_CHIP_TOP;
         f.chipW = connectColumn(w);
+        f.game = fieldMode ? "V2 FIELD" : "V1 CLASSIC";
         f.chipH = BOX_H;
         f.gap = GRID_GAP;
         f.actionTop = CONNECT_ACTION_TOP;
@@ -832,6 +835,9 @@ public final class LightChaseApp extends ApplicationAdapter {
                     lobby.leaveT = 0f;
                 }
                 break;
+            case UiHitTest.CONNECT_GAME:
+                fieldMode = !fieldMode;
+                break;
             case UiHitTest.CONNECT_MODE:
                 startWash(3);
                 // Switching transport drops the current one: leaving a live LAN socket behind while
@@ -1326,7 +1332,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     private float connectColumn(float w) {
-        return (w - 2 * UiTheme.MARGIN - 2 * GRID_GAP) / 3f;
+        return (w - 2 * UiTheme.MARGIN - 3 * GRID_GAP) / 4f;
     }
 
     private static final float MODE_W = Layout.MODE_W;
