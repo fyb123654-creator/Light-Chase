@@ -22,6 +22,7 @@ import com.lightchase.contracts.field.FieldBlock;
 import com.lightchase.contracts.field.FieldInteraction;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldTarget;
+import com.lightchase.contracts.field.ExitSite;
 import com.lightchase.contracts.field.MaterialSite;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PointMm;
@@ -46,6 +47,8 @@ final class FieldDemoPage {
     private static final float MINIMAP_MAX = 200f;
     private static final Color SELF_RED = new Color(0.68f, 0.23f, 0.23f, 1f);
     private static final Color POLICE_BLUE = new Color(0.20f, 0.42f, 0.62f, 1f);
+    private static final Color ACCENT_SOFT =
+            new Color(0.76f, 0.38f, 0.33f, 0.55f);
     private static final Color CONE = new Color(0.72f, 0.88f, 1f, 0.13f);
 
     private final FieldRules rules = com.lightchase.data.FieldDataFiles.bundledRules();
@@ -415,6 +418,7 @@ final class FieldDemoPage {
                 thickLine(shapes, fit, piece.a, piece.b, 6f, lift);
             }
         }
+        drawProps(shapes, fit, lift);
         if (matchView) {
             drawBeam(shapes, fit, lift);
             drawActors(shapes, fit, lift);
@@ -429,6 +433,33 @@ final class FieldDemoPage {
             for (PointMm p : pending) {
                 dot(shapes, fit, p, 7f, lift);
             }
+        }
+    }
+
+    /**
+     * The task points on the floor: a hollow ring for where loot is picked up, a filled ring for
+     * where it is dropped, and a square for each exit. Shapes rather than colours alone, so the two
+     * kinds stay apart for a colour-blind player.
+     */
+    private void drawProps(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+        for (MaterialSite site : editor.materials()) {
+            if (site.pickup() != null) {
+                shapes.setColor(UiTheme.MUTED);
+                dot(shapes, fit, site.pickup(), 7f, lift);
+            }
+            if (site.delivery() != null) {
+                shapes.setColor(SELF_RED);
+                dot(shapes, fit, site.delivery(), 7f, lift);
+            }
+        }
+        for (ExitSite exit : editor.exits()) {
+            if (exit.point() == null) {
+                continue;
+            }
+            float x = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(exit.point().xMm()));
+            float y = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(exit.point().yMm())) + lift;
+            shapes.setColor(ACCENT_SOFT);
+            shapes.rect(x - 9f, y - 9f, 18f, 18f);
         }
     }
 
