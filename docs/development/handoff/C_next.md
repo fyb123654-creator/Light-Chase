@@ -52,9 +52,13 @@ FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生�
    ✅ 判定逻辑已有：FieldSetupFlow.stage(host, floorSubmitted) → DRAW_FLOOR / WAITING_FOR_HOST / READY
       FieldSetupFlow.canSubmit(stage, firstProblem) 决定提交按钮是否可按
       FieldSetupFlow.status(stage) 给页脚一行字
-   ⚠ 还没接进页面：FieldDemoPage 仍然用 F4/F5 键盘捷径，没有读 host / floorSubmitted
-   接法：页面持有 host 与 submitted 两个布尔（来源见下一步），spec() 里把 footer 换成
-         FieldSetupFlow.status(stage)，主按钮 enabled 换成 canSubmit(stage, firstProblem)
+   ✅ 已接进页面：FieldDemoPage 持有 host / floorSubmitted
+      页脚 = FieldSetupFlow.status(stage)（有 physical problem 时问题优先）
+      主按钮 enabled = canSubmit(...) 或 stage == READY
+      进屋（F5）时把 floorSubmitted 置真，模拟"提交并接受"
+   ⚠ host / floorSubmitted 目前是页面的本地布尔，**还没从房间读**
+      正解：host = room.hostPlayerId().equals(自己的 playerId)；floorSubmitted = room.map() != null
+      需要 LightChaseApp 把这两个值传进来（页面现在没有 room 引用）
 
 ④ 提交成功 → 场地对局（真实位姿）→ 结束 → 复用 RESULT 页
 
