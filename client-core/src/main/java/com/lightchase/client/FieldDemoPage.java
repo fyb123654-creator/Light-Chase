@@ -165,6 +165,12 @@ final class FieldDemoPage {
         if (Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
             finishPass();
         }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.F10)) {
+            confirmPass();
+        }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.F11)) {
+            restartPass();
+        }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
             hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
                     ? "CORNER REMOVED" : "THREE CORNERS ARE THE MINIMUM";
@@ -272,10 +278,48 @@ final class FieldDemoPage {
             editor.setBoundary(ring);
             hint = "BOUNDARY " + ring.size() + " CORNERS";
         } else {
-            hint = "WALL RECORDED - NOT WIRED YET";
+            // A wall is a straight line: the walk that drew it becomes its two ends.
+            List<PointMm> walked = trail.trail();
+            PointMm start = walked.get(0);
+            PointMm end = walked.get(walked.size() - 1);
+            double length = Math.hypot(end.xMm() - start.xMm(), end.yMm() - start.yMm());
+            if (length < rules.minSegmentMm()) {
+                hint = "THE WALL IS TOO SHORT TO KEEP";
+                return;
+            }
+            String id = editor.addWall(start, end);
+            hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " ADDED";
         }
         trail.clear();
         drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.DRAWING_FINISHED);
+    }
+
+    /** Confirming whatever the room is waiting on this player to confirm. */
+    private void confirmPass() {
+        if (!FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())) {
+            hint = "THERE IS NOTHING FOR YOU TO CONFIRM";
+            return;
+        }
+        drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.DRAWER_CONFIRMED);
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING) {
+            drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.OTHER_CONFIRMED);
+        }
+        hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
+    }
+
+    /** Throwing the last pass away and walking it again. */
+    private void restartPass() {
+        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_REVIEW
+                && drawStage != FieldDrawFlow.Stage.WALL_REVIEW) {
+            hint = "THERE IS NOTHING TO REDRAW";
+            return;
+        }
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW) {
+            trail.clear();
+            editor.undo();
+        }
+        drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.RESTART);
+        hint = "DRAW IT AGAIN";
     }
 
     private void moveHandle(PointMm point) {
