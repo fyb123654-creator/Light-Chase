@@ -14,7 +14,8 @@
   LightChaseApp.fieldMode 由这个 chip 翻转
   ✅ fieldMode 已参与路由：page() 里 fieldMode → Page.FIELD（RUNNING/FINISHED 也留在场地线，
      结算仍走 RESULT）
-  ⚠ 现在选 V2 后，房间的 LOBBY/COUNTDOWN 阶段也画在场地页里 —— 角色选择与准备还没接回去，这是下一步
+  ✅ 角色选择与准备：V2 直接复用 V1 的 LOBBY 页（角色卡 + READY + 离开），一个字都没改
+     LOBBY→LOBBY  COUNTDOWN/RUNNING→FIELD  FINISHED→RESULT
 ```
 
 ## 一、现在的位置
@@ -45,12 +46,12 @@ FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生�
 ① ~~连接页加 GAME 控件~~  ✅ 已完成（4a656a9）
    待补：chip 切换目前是瞬时的，规范第 6 条要求走 wash —— 给 GAME 传一个 wash 值即可
 
-② ~~page() 路由~~ ✅ 已完成
-   待补：场地页要把 LOBBY 阶段的角色选择与 READY 接回来（可复用 LobbyView，或场地页内画一份）
+② ~~page() 路由~~ ✅ 已完成（V2 复用 LOBBY 页做角色与准备）
 
-③ 场地流程分角色：
+③ 场地流程分角色（下一步）：
    房主 → 画地图 → 提交（FieldPreviewSession 已有 / 或走真网关）
    客人 → 等待房主提交
+   现状：F4/F5 是键盘捷径，还没有"谁是房主、我在等什么"的状态
 
 ④ 提交成功 → 场地对局（真实位姿）→ 结束 → 复用 RESULT 页
 

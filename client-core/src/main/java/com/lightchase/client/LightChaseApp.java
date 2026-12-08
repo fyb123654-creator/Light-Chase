@@ -733,14 +733,16 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (!ConnectionStates.isSessionAlive(connectionState) || session == null) return Page.CONNECT;
         if (room == null) return Page.CONNECT;
         if (fieldMode) {
-            // The field game shares the session, the room and the phase, but not the screens:
-            // it draws its own floor instead of the classic arena.
+            // The field game shares the session, the room, the lobby and the result page. It only
+            // replaces the screens that show the arena: the floor replaces the classic world.
             switch (room.phase) {
+                case LOBBY: return Page.LOBBY;      // role cards and READY are the same job here
                 case RUNNING: return Page.FIELD;
+                case COUNTDOWN: return Page.FIELD;
                 case FINISHED: return Page.RESULT;
                 default: break;
             }
-            return Page.FIELD;              // lobby and countdown are drawn inside the field page
+            return Page.CONNECT;
         }
         switch (room.phase) {
             case LOBBY: return Page.LOBBY;
