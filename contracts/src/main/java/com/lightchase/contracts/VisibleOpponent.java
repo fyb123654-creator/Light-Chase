@@ -1,18 +1,41 @@
 package com.lightchase.contracts;
-/** Immutable wire/domain DTO. Nullability is defined in docs/development/02_接口契约.md. */
+
+/** Role-filtered opponent information. */
 public final class VisibleOpponent {
     public final String playerId;
     public final Role role;
     public final double x;
     public final double y;
     public final double headingRad;
+    public final Double aimRad;
+    public final BeamView beam;
     public final boolean carrying;
-    public VisibleOpponent(String playerId, Role role, double x, double y, double headingRad, boolean carrying) {
+
+    /** Legacy constructor used by the base game and old tests. */
+    public VisibleOpponent(String playerId, Role role, double x, double y,
+                           double headingRad, boolean carrying) {
+        this(playerId, role, x, y, headingRad, null, null, carrying);
+    }
+
+    public VisibleOpponent(String playerId, Role role, double x, double y,
+                           double headingRad, Double aimRad, BeamView beam,
+                           boolean carrying) {
+        if (playerId == null || playerId.trim().isEmpty()) {
+            throw new IllegalArgumentException("playerId must not be blank");
+        }
+        if (role == null) {
+            throw new IllegalArgumentException("role must not be null");
+        }
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(headingRad)) {
+            throw new IllegalArgumentException("opponent pose must be finite");
+        }
         this.playerId = playerId;
         this.role = role;
         this.x = x;
         this.y = y;
         this.headingRad = headingRad;
+        this.aimRad = aimRad;
+        this.beam = beam;
         this.carrying = carrying;
     }
 }
