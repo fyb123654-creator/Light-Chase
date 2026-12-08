@@ -195,7 +195,9 @@ FieldMaterialSpawner.generate(ring, walls, sites, clearanceMm, seed)
          FieldTrailRecorder；F9（将来的长按）在 trail.backAtStart(1200) 时调
          editor.setBoundary(trail.boundary(300, 2))，然后推进 DRAWING_FINISHED
          editor.setBoundary 有 undo、拒绝少于 3 点（3 项测试）
-      ⏳ 墙体那一趟还没写进 draft（现在只提示 WALL RECORDED - NOT WIRED YET）
+      ✅ 墙体那一趟：走出来的轨迹取首尾 → 短于 minSegmentMm 拒绝 → editor.addWall(a,b)
+      ✅ 复核动作：F10 确认（只允许 mayConfirm 的人）、F11 重画（边界会 undo 掉刚写入的那一版）
+      ⏳ 这些还挂在键盘上，下一步换成屏幕上的长按按钮（HoldBar 已就位，可直接复用）
    2. BOUNDARY_REVIEW 的「确认 / 重画」两个长按按钮
    3. 墙体那一趟：添加新墙壁 / 确认 / 取消 / 结束绘制
    4. 收到对手预览（等 B 的协议）画半透明线
