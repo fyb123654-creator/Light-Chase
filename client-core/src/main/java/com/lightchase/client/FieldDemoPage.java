@@ -468,6 +468,9 @@ final class FieldDemoPage {
         // FieldBeam decides how far the marking has got. A local guess here would show a player a
         // beam the authority does not agree exists.
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+        if (view != null && view.role() == Role.THIEF) {
+            return;                      // the thief is never sent a beam; drawing one would be a lie
+        }
         PointM self = view != null && view.self() != null && view.self().position() != null
                 ? view.self().position() : pose.latest().position();
         Double aim = view != null && view.self() != null && view.self().aimRad() != null
@@ -492,8 +495,15 @@ final class FieldDemoPage {
 
     private void drawActors(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
-        PointM seenPolice = view != null && view.policeBlip() != null
-                ? view.policeBlip().position() : blip;
+        // Only the thief is ever sent a police blip, and only while the server decides it is visible.
+        // The local toggle exists for the editor preview alone.
+        PointM seenPolice;
+        if (view != null) {
+            seenPolice = view.role() == Role.THIEF && view.policeBlip() != null
+                    ? view.policeBlip().position() : null;
+        } else {
+            seenPolice = blip;
+        }
         PointM self = view != null && view.self() != null && view.self().position() != null
                 ? view.self().position() : pose.latest().position();
 
