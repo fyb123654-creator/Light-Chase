@@ -300,4 +300,35 @@ public class FieldEditorStateTest {
 
         assertEquals(4, state.boundary().size());
     }
+
+    @Test
+    public void aWalkedRingReplacesTheBoundary() {
+        FieldEditorState state = withRectangle();
+        List<PointMm> walked = List.of(new PointMm(0, 0), new PointMm(8000, 0),
+                new PointMm(8000, 7000), new PointMm(0, 7000));
+
+        assertTrue(state.setBoundary(walked));
+
+        assertEquals(4, state.boundary().size());
+        assertEquals(8000, state.boundary().get(1).xMm());
+    }
+
+    @Test
+    public void aRingWithTwoPointsIsNotABoundary() {
+        FieldEditorState state = withRectangle();
+
+        assertFalse(state.setBoundary(List.of(new PointMm(0, 0), new PointMm(1, 1))));
+        assertEquals(4, state.boundary().size());
+    }
+
+    @Test
+    public void replacingTheBoundaryCanBeUndone() {
+        FieldEditorState state = withRectangle();
+        state.setBoundary(List.of(new PointMm(0, 0), new PointMm(5000, 0),
+                new PointMm(5000, 5000)));
+
+        state.undo();
+
+        assertEquals(4, state.boundary().size());
+    }
 }

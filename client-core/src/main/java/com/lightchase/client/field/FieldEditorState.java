@@ -208,6 +208,22 @@ public final class FieldEditorState {
      *
      * @return true when the corner was removed
      */
+    /**
+     * Replaces the whole boundary, for a ring that was walked rather than tapped.
+     *
+     * <p>The trail arrives simplified and smoothed, so this is the one entry point a walked floor
+     * needs; it keeps the undo stack honest by snapshotting the previous ring exactly like an edit.
+     */
+    public boolean setBoundary(List<PointMm> ring) {
+        if (ring == null || ring.size() < 3) {
+            return false;                       // a ring needs an inside
+        }
+        pushUndo();
+        boundary.clear();
+        boundary.addAll(ring);
+        return true;
+    }
+
     public boolean deleteBoundaryPoint(int index) {
         if (index < 0 || index >= boundary.size() || boundary.size() <= 3) {
             return false;

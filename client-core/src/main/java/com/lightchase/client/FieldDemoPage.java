@@ -15,6 +15,7 @@ import com.lightchase.client.field.HoldBar;
 import com.lightchase.client.field.FieldMaterialSpawner;
 import com.lightchase.client.field.FieldHold;
 import com.lightchase.client.field.FieldSector;
+import com.lightchase.client.field.FieldTrailRecorder;
 import com.lightchase.client.field.FieldSetupFlow;
 import com.lightchase.client.field.SimulatedFieldPoseSource;
 import com.lightchase.client.field.WallSegments;
@@ -79,6 +80,8 @@ final class FieldDemoPage {
     private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
     /** The hold that starts a drawing pass; every irreversible step is a hold. */
     private final HoldBar startBar = new HoldBar(900);
+    /** The walk being recorded while the boundary pass is open. */
+    private final FieldTrailRecorder trail = new FieldTrailRecorder(100);
 
     boolean active() {
         return active;
@@ -159,6 +162,9 @@ final class FieldDemoPage {
             editor.undo();
             hint = "UNDONE";
         }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
+            finishPass();
+        }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
             hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
                     ? "CORNER REMOVED" : "THREE CORNERS ARE THE MINIMUM";
@@ -222,6 +228,15 @@ final class FieldDemoPage {
 
     private void addPoint(PointM metres) {
         PointMm point = FieldCoordinates.quantize(metres.x(), metres.y());
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                || drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
+            // While a pass is open every position is a step of the walk, not a corner.
+            if (trail.add(point)) {
+                hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
+                        ? "BACK AT THE START - END THE PASS" : "");
+            }
+            return;
+        }
         if (!editor.boundaryClosed()) {
             editor.addBoundaryPoint(point);
             hint = "CORNER ADDED";
@@ -235,6 +250,32 @@ final class FieldDemoPage {
         } else {
             hint = "WALL START SET";
         }
+    }
+
+    /** Closing the walk: the trail becomes the floor, and the pass moves to review. */
+    private void finishPass() {
+        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                && drawStage != FieldDrawFlow.Stage.WALL_DRAWING) {
+            hint = "NOTHING IS BEING DRAWN";
+            return;
+        }
+        if (!trail.backAtStart(1200)) {
+            hint = "WALK BACK TO THE START BEFORE ENDING THE PASS";
+            return;
+        }
+        List<PointMm> ring = trail.boundary(300, 2);
+        if (ring.size() < 3) {
+            hint = "THE WALK IS TOO SHORT TO MAKE A WALL";
+            return;
+        }
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
+            editor.setBoundary(ring);
+            hint = "BOUNDARY " + ring.size() + " CORNERS";
+        } else {
+            hint = "WALL RECORDED - NOT WIRED YET";
+        }
+        trail.clear();
+        drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.DRAWING_FINISHED);
     }
 
     private void moveHandle(PointMm point) {
