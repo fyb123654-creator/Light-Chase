@@ -133,7 +133,10 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
    角色：self().position() 与 policeBlip().position() 优先，没有快照才退回本地 pose
    ✅ 地板边界：房间已接受地板时画 fieldMap().map().boundary()，否则画草稿
    ✅ 物资（灰环）/ 投放（红环）/ 撤离（浅红方块）已画，形状区分不靠颜色
-   ⏳ 还差：光束扇形仍用本地 aim（应改用快照的 beam 判定）；对手小偷还没画
+   ✅ 光束：aim 取自 view().self().aimRad()，cone 亮度按 view().beam().progressTicks/requiredTicks 加深
+   ⏳ 还差：对手小偷还没画（FieldPlayerView.thief() 是 FieldThief，没有位置字段，
+            说明对手位置只能通过 policeBlip（警察视角）或 origins/ground 表示；
+            画之前先确认设计，别自己发明一个位置字段）
 
    已核实的契约形状（照抄，别再猜）：
      FieldPlayerView(matchId, tick, fieldRevision, mapHash, role, remainingTicks,

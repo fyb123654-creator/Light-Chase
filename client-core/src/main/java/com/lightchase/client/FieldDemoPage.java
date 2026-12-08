@@ -464,8 +464,14 @@ final class FieldDemoPage {
     }
 
     private void drawBeam(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
-        PointM self = pose.latest().position();
-        Double aim = pose.latest().aimRad();
+        // The cone is the server's, not ours: its aim decides where the beam points and its
+        // FieldBeam decides how far the marking has got. A local guess here would show a player a
+        // beam the authority does not agree exists.
+        com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+        PointM self = view != null && view.self() != null && view.self().position() != null
+                ? view.self().position() : pose.latest().position();
+        Double aim = view != null && view.self() != null && view.self().aimRad() != null
+                ? view.self().aimRad() : pose.latest().aimRad();
         if (self == null || aim == null) {
             return;
         }
@@ -473,7 +479,12 @@ final class FieldDemoPage {
         float oy = FieldCoordinates.screenY(fit, self.y()) + lift;
         float range = (float) (rules.beamRangeM() * fit.scale());
         float[] fan = FieldSector.fan(ox, oy, aim, range, rules.beamHalfAngleRad(), 24);
-        shapes.setColor(CONE);
+        // A beam that is making progress brightens, so the player sees the mark filling up.
+        float progress = 0f;
+        if (view != null && view.beam() != null && view.beam().requiredTicks() > 0) {
+            progress = Math.min(1f, view.beam().progressTicks() / (float) view.beam().requiredTicks());
+        }
+        shapes.setColor(CONE.r, CONE.g, CONE.b, CONE.a + 0.35f * progress);
         for (int i = 2; i + 3 < fan.length; i += 2) {
             shapes.triangle(fan[0], fan[1], fan[i], fan[i + 1], fan[i + 2], fan[i + 3]);
         }
