@@ -520,6 +520,12 @@ public final class V2WebSocketClientGateway implements ClientGateway {
             } else if (edge) {
                 sendInput(null);
                 lastSend = n;
+            } else if (n - lastSend >= 33) {
+                // The render loop also feeds packets while the pulse scheduler is quiet. This keeps
+                // the server lease and the 5 s disconnect timer alive even if a scheduled pulse is
+                // delayed by the platform.
+                sendInput(null);
+                lastSend = n;
             }
         }
     }

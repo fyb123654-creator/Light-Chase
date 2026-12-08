@@ -185,7 +185,7 @@ final class V2Page {
             banner = "PORTAL STARTED " + cue;
             bannerUntil = nowMs() + BANNER_MS;
         }
-        if (stage == V2ClientState.Stage.MATCH && gateway != null && state.connected()) {
+        if (stage == V2ClientState.Stage.MATCH && gateway != null) {
             Double aim = state.role() == Role.POLICE ? hud.stick().aimRad() : null;
             InputFrame frame = state.frame(hud.stick().moveX(), hud.stick().moveY(),
                     aim, interactionHeld, dropPressed);

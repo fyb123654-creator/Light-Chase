@@ -135,7 +135,7 @@ final class V2MatchRuntime {
         if (player == null || player.departed || result != null) return;
         player.departed = true;
         player.leased = false;
-        commands.add(new PlayerCommand(playerId, player.receivedSeq, 0, 0, null, false, null));
+        commands.add(new PlayerCommand(playerId, Math.max(1, player.receivedSeq), 0, 0, null, false, null));
         departures.put(playerId, new Departure(playerId, reason));
     }
 
