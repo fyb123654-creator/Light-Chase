@@ -225,6 +225,8 @@ public final class LightChaseApp extends ApplicationAdapter {
     private final ViewFeed feed = new ViewFeed(INTERP_WINDOW_MS);
     /** Debug-only field map page; F1 toggles it and the classic flow is untouched. */
     private final FieldDemoPage fieldDemo = new FieldDemoPage();
+    /** The R3/v2 screen; V2 MATCH on the connect page or F7 toggles it. */
+    private final V2Page v2Page;
     private static long nowMs() { return System.nanoTime() / 1_000_000L; }
     private final java.util.Set<String> pendingControls = new java.util.HashSet<>();
     private WorldRenderer worldRenderer;
@@ -354,7 +356,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     public LightChaseApp(ClientGateway offlineGateway) {
-        this(offlineGateway, null, null);
+        this(offlineGateway, null, null, null);
     }
 
     /**
@@ -365,10 +367,22 @@ public final class LightChaseApp extends ApplicationAdapter {
     public LightChaseApp(ClientGateway offlineGateway,
                          java.util.function.Supplier<ClientGateway> lanGatewayFactory,
                          LanPermission permission) {
+        this(offlineGateway, lanGatewayFactory, permission, null);
+    }
+
+    /**
+     * @param v2GatewayFactory builds a fresh v2 gateway for the V2 MATCH screen; {@code null}
+     *                         leaves the screen reachable but unable to connect.
+     */
+    public LightChaseApp(ClientGateway offlineGateway,
+                         java.util.function.Supplier<ClientGateway> lanGatewayFactory,
+                         LanPermission permission,
+                         java.util.function.Supplier<com.lightchase.contracts.v2.ClientGateway> v2GatewayFactory) {
         this.offlineGateway = offlineGateway;
         this.gateway = offlineGateway;
         this.lanGatewayFactory = lanGatewayFactory;
         this.permission = permission;
+        this.v2Page = new V2Page(v2GatewayFactory);
     }
 
     // ---------------------------------------------------------------- lifecycle
@@ -403,6 +417,10 @@ public final class LightChaseApp extends ApplicationAdapter {
 
             @Override public boolean touchDown(int sx, int sy, int pointer, int button) {
                 Vector2 p = unproject(sx, sy);
+                if (v2Page.active()) {
+                    v2Page.touchDown(pointer, p.x, p.y, ui.getWorldWidth());
+                    return true;
+                }
                 if (p.x < 0 || p.x > ui.getWorldWidth() || p.y < 0 || p.y > TouchController.UI_HEIGHT) return false;
                 if (page() != Page.MATCH) return tap(p, pointer);
                 actionDownMs = System.nanoTime() / 1_000_000L;
@@ -412,11 +430,20 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return touch.down(pointer, p.x, p.y, lobby.selectedRole == Role.THIEF, carrying());
             }
             @Override public boolean touchDragged(int sx, int sy, int pointer) {
+                if (v2Page.active()) {
+                    Vector2 p = unproject(sx, sy);
+                    v2Page.touchDragged(pointer, p.x, p.y, ui.getWorldWidth());
+                    return true;
+                }
                 if (page() != Page.MATCH) return false;
                 Vector2 p = unproject(sx, sy);
                 return touch.drag(pointer, p.x, p.y);
             }
             @Override public boolean touchUp(int sx, int sy, int pointer, int button) {
+                if (v2Page.active()) {
+                    v2Page.touchUp(pointer);
+                    return true;
+                }
                 boolean wasAction = touch.holdPointer() == pointer;
                 long heldMs = System.nanoTime() / 1_000_000L - actionDownMs;
                 touch.up(pointer);
@@ -427,6 +454,10 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return true;
             }
             @Override public boolean touchCancelled(int sx, int sy, int pointer, int button) {
+                if (v2Page.active()) {
+                    v2Page.touchCancelled(pointer);
+                    return true;
+                }
                 touch.cancel(pointer);
                 return true;
             }
@@ -459,11 +490,19 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     @Override public void pause() {
+        if (v2Page.active()) {
+            v2Page.pause();
+            return;
+        }
         touch.clear();
         gateway.background();
     }
 
     @Override public void resume() {
+        if (v2Page.active()) {
+            v2Page.resume();
+            return;
+        }
         if (data == null) return;
         callbacks.clear();
         resetSession();
@@ -486,6 +525,7 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     @Override public void dispose() {
         touch.clear();
+        v2Page.dispose();
         gateway.close();
         if (shapes != null) shapes.dispose();
         if (batch != null) batch.dispose();
@@ -764,6 +804,10 @@ public final class LightChaseApp extends ApplicationAdapter {
         int hit;
         switch (page) {
             case CONNECT:
+                if (insideV2Entry(p, width)) {
+                    v2Page.toggle();
+                    return true;
+                }
                 hit = UiHitTest.connect(hitGeometry, width, p.x, p.y, scenarioFade);
                 break;
             case LOBBY:
@@ -791,6 +835,23 @@ public final class LightChaseApp extends ApplicationAdapter {
             default:
                 return false;
         }
+    }
+
+    private static boolean insideV2Entry(Vector2 p, float width) {
+        float left = V2Page.entryLeft(width);
+        float bottom = V2Page.entryBottom();
+        return p.x >= left && p.x <= left + V2Page.entryWidth()
+                && p.y >= bottom && p.y <= bottom + V2Page.entryHeight();
+    }
+
+    private void drawV2EntryText(Batch batch, UiFonts fonts) {
+        float width = ui.getWorldWidth();
+        float left = V2Page.entryLeft(width);
+        float top = UiTheme.H - V2Page.entryBottom() - V2Page.entryHeight();
+        String label = "V2 MATCH";
+        float labelWidth = UiDraw.width(fonts.monoBold, label, 1f);
+        UiDraw.text(batch, fonts.monoBold, label, left + (V2Page.entryWidth() - labelWidth) / 2f,
+                top + 12f, UiTheme.TEXT, 1f);
     }
 
     /** What a tap on a control does; the ids come from {@link UiHitTest}. */
@@ -971,6 +1032,18 @@ public final class LightChaseApp extends ApplicationAdapter {
         Runnable next;
         while ((next = callbacks.poll()) != null) next.run();
 
+        boolean v2Shortcut = Gdx.input.isKeyJustPressed(Input.Keys.F7);
+        if (v2Shortcut && (v2Page.active() || shownPage == null || shownPage == Page.CONNECT)) {
+            v2Page.toggle();
+        }
+        if (v2Page.active()) {
+            Gdx.gl.glClearColor(UiTheme.BG.r, UiTheme.BG.g, UiTheme.BG.b, 1f);
+            Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+            v2Page.update(Gdx.graphics.getDeltaTime());
+            v2Page.draw(shapes, batch, fonts, ui);
+            return;
+        }
+
         if (quit.tick(System.nanoTime() / 1_000_000L)) {
             // The server never acknowledged the departure; keep the match usable rather than
             // leaving the button spinning forever.
@@ -1023,6 +1096,9 @@ public final class LightChaseApp extends ApplicationAdapter {
                 float w = ui.getWorldWidth();
                 pageRule(shapes, w, CONNECT_RULE1);
                 pageRule(shapes, w, CONNECT_RULE2 + bottomShift());
+                ShapeKit.rounded(shapes, V2Page.entryLeft(w), V2Page.entryBottom(),
+                        V2Page.entryWidth(), V2Page.entryHeight(), 8f,
+                        new Color(0.16f, 0.24f, 0.33f, 0.95f));
                 break;
             }
             case LOBBY: {
@@ -1126,7 +1202,10 @@ public final class LightChaseApp extends ApplicationAdapter {
         batch.begin();
 
         switch (page) {
-            case CONNECT: ConnectView.draw(pageContext(), connectFrame()); break;
+            case CONNECT:
+                ConnectView.draw(pageContext(), connectFrame());
+                drawV2EntryText(batch, fonts);
+                break;
             case LOBBY:
                 if (room != null) lobbyView.draw(pageContext(), lobbyFrame(ui.getWorldWidth()));
                 break;
