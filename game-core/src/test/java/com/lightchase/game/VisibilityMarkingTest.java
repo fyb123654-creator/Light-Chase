@@ -351,7 +351,7 @@ public class VisibilityMarkingTest {
         assertTrue(engine.step(empty(69)).visibilityChanged); // invisible -> immune visible
 
         run(engine, 70, 29); // 70..98: immune visible, no flip
-        assertFalse(engine.step(empty(99)).visibilityChanged); // normal, still visible
+        assertTrue(engine.step(empty(99)).visibilityChanged); // immune -> normal protection change
     }
 
     @Test
