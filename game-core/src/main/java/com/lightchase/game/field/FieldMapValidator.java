@@ -91,20 +91,6 @@ final class FieldMapValidator {
                 fail("boundary[" + ((i + 1) % size) + "]", "adjacent edges must not fold back");
             }
         }
-        for (int i = 0; i < size; i++) {
-            for (int j = i + 1; j < size; j++) {
-                if (adjacent(i, j, size)) {
-                    continue;
-                }
-                PointMm a = boundary.get(i);
-                PointMm b = boundary.get((i + 1) % size);
-                PointMm c = boundary.get(j);
-                PointMm d = boundary.get((j + 1) % size);
-                if (segmentsIntersect(a, b, c, d)) {
-                    fail("boundary[" + i + "]", "edges must not intersect or touch");
-                }
-            }
-        }
         long doubledArea = 0L;
         for (int i = 0; i < size; i++) {
             PointMm a = boundary.get(i);
@@ -280,10 +266,6 @@ final class FieldMapValidator {
         }
     }
 
-    private static boolean adjacent(int i, int j, int size) {
-        return (i + 1) % size == j || (j + 1) % size == i;
-    }
-
     private static double lengthMm(PointMm a, PointMm b) {
         return Math.hypot((double) b.xMm() - a.xMm(), (double) b.yMm() - a.yMm());
     }
@@ -296,38 +278,6 @@ final class FieldMapValidator {
             second = a;
         }
         return first.xMm() + "," + first.yMm() + "," + second.xMm() + "," + second.yMm();
-    }
-
-    private static boolean segmentsIntersect(PointMm a, PointMm b, PointMm c, PointMm d) {
-        int o1 = orient(a, b, c);
-        int o2 = orient(a, b, d);
-        int o3 = orient(c, d, a);
-        int o4 = orient(c, d, b);
-        if (o1 == 0 && onSegment(a, b, c)) {
-            return true;
-        }
-        if (o2 == 0 && onSegment(a, b, d)) {
-            return true;
-        }
-        if (o3 == 0 && onSegment(c, d, a)) {
-            return true;
-        }
-        if (o4 == 0 && onSegment(c, d, b)) {
-            return true;
-        }
-        return o1 != 0 && o2 != 0 && o3 != 0 && o4 != 0
-                && (o1 > 0) != (o2 > 0) && (o3 > 0) != (o4 > 0);
-    }
-
-    private static int orient(PointMm a, PointMm b, PointMm c) {
-        long value = ((long) b.xMm() - a.xMm()) * ((long) c.yMm() - a.yMm())
-                - ((long) b.yMm() - a.yMm()) * ((long) c.xMm() - a.xMm());
-        return Long.compare(value, 0L);
-    }
-
-    private static boolean onSegment(PointMm a, PointMm b, PointMm p) {
-        return Math.min(a.xMm(), b.xMm()) <= p.xMm() && p.xMm() <= Math.max(a.xMm(), b.xMm())
-                && Math.min(a.yMm(), b.yMm()) <= p.yMm() && p.yMm() <= Math.max(a.yMm(), b.yMm());
     }
 
     private static void fail(String path, String message) {

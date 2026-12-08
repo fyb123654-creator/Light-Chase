@@ -71,7 +71,7 @@ B 为验证通过的 `FieldMapDraft` 生成 SHA-256 的 64 字符小写十六进
 | `wallThicknessMm` | int | 300（总厚） |
 | `minAreaM2` / `maxAreaM2` | int | 100 / 1200，包含端值 |
 | `maxSpanMm` | int | 50000，任意两边界顶点 |
-| `maxVertices` / `maxWalls` / `maxDoors` | int | 24 / 32 / 12；允许 0 墙 |
+| `maxVertices` / `maxWalls` / `maxDoors` | int | 40 / 32 / 12；允许 0 墙 |
 | `minSegmentMm` / `minDoorWidthMm` | int | 100 / 300，编辑去退化下限，不代表安全通行宽度 |
 
 `FieldRules` 的 record 构造参数按表顺序，组合行左到右展开。静态场地限制、角度和行为初值是实现基线，不是设备精度结论。请求参数不覆盖服务端配置；实地房间的配置不影响经典地图与规则哈希。

@@ -229,11 +229,21 @@ public class FieldGeometryTest {
         assertRejected(withBoundary(draft, List.of(mm(0, 0), mm(10000, 0), mm(5000, 0), mm(5000, 10000))),
                 "boundary[1]");
 
-        assertRejected(withBoundary(draft, List.of(mm(0, 0), mm(10000, 10000), mm(10000, 0), mm(0, 10000))),
-                "boundary[0]");
-
         assertRejected(withBoundary(draft, List.of(mm(100001, 0), mm(10000, 0), mm(10000, 10000))),
                 "boundary[0]");
+    }
+
+    @Test
+    public void selfIntersectingBoundaryIsAcceptedWhenAreaAndPointsAreValid() {
+        List<PointMm> boundary = List.of(
+                mm(0, 0), mm(30000, 0), mm(0, 10000), mm(10000, 10000));
+        FieldMapDraft draft = draft(boundary, List.of(),
+                List.of(start(Role.POLICE, 6000, 5000), start(Role.THIEF, 7000, 5000)),
+                List.of(material("M1", 6000, 6000, 7000, 6000),
+                        material("M2", 7000, 6000, 8000, 6000),
+                        material("M3", 8000, 6000, 9000, 6000)),
+                List.of(exit("E1", 8000, 5000), exit("E2", 9000, 5000)));
+        service.validateAndCompile(draft, rules);
     }
 
     @Test

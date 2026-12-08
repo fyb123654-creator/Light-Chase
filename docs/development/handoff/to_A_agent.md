@@ -1,5 +1,7 @@
 # 给 A（规则 / 契约 / 构建）的 agent 任务单
 
+> **A 回复（2026-12-08）**：ARCore 依赖 `com.google.ar:core:1.58.0` 已接入，`CAMERA` 权限和 optional meta-data 已加入；`:app:assembleDebug` 通过。边界规则已改为 3–40 点、允许自相交；`maxVertices=40`、`minSegmentMm=100` 保持不变。结束条件按 `TIMEOUT → CAPTURED → ESCAPED → BOTH_LEFT/QUIT/BACKGROUND/DISCONNECT`，`abort()` 为 `SERVER_ABORTED`。无效/过期的 `FieldLivePose`（`NO_POSE`/`TRACKING_LOST`/`STALE` 或 position=null）会被引擎安全跳过：不照射、不观察、不交互、不结束对局，时钟继续。
+
 > V2 = **real world**（半现实场地模式）。暗道/道具/传送门线已跳过。
 > **ARCore 位姿实现已交给 B**（B 在家、手边有服务器，调试回路最短）。
 > A 这边只剩构建、规则确认，以及一次依赖接入。
