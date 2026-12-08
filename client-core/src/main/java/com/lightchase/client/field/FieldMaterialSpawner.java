@@ -64,6 +64,101 @@ public final class FieldMaterialSpawner {
         return out;
     }
 
+    /**
+     * Places pairs whose two ends are neither next door nor across the building.
+     *
+     * <p>A pair that is too close makes the round a formality; one that is too far makes it a
+     * different game on every floor size. The band is given in millimetres and the caller scales it
+     * from the room, so a small room and a large one are both sensible.
+     */
+    public static List<Site> generate(List<PointMm> ring, List<List<PointMm>> walls,
+                                      int sites, int clearanceMm,
+                                      int minPairMm, int maxPairMm, long seed) {
+        List<Site> out = new ArrayList<>();
+        if (ring.size() < 3 || sites <= 0 || minPairMm > maxPairMm) {
+            return out;
+        }
+        Random random = new Random(seed);
+        List<PointMm> used = new ArrayList<>();
+
+        for (int i = 0; i < sites; i++) {
+            PointMm pickup = pick(ring, walls, random, clearanceMm, used);
+            if (pickup == null) {
+                break;
+            }
+            PointMm delivery = null;
+            for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+                PointMm candidate = pick(ring, walls, random, clearanceMm, used);
+                if (candidate == null) {
+                    break;
+                }
+                double apart = Math.hypot(candidate.xMm() - pickup.xMm(),
+                        candidate.yMm() - pickup.yMm());
+                if (apart >= minPairMm && apart <= maxPairMm) {
+                    delivery = candidate;
+                    break;
+                }
+            }
+            if (delivery == null) {
+                break;
+            }
+            used.add(pickup);
+            used.add(delivery);
+            out.add(new Site(pickup, delivery));
+        }
+        return out;
+    }
+
+    /**
+     * The exits: inside the room, clear of the walls, and far from each other so the thief always
+     * has two genuinely different directions to run in.
+     */
+    public static List<PointMm> exits(List<PointMm> ring, List<List<PointMm>> walls,
+                                      int count, int clearanceMm, int minSeparationMm, long seed) {
+        List<PointMm> out = new ArrayList<>();
+        if (ring.size() < 3 || count <= 0) {
+            return out;
+        }
+        Random random = new Random(seed);
+        for (int i = 0; i < count; i++) {
+            PointMm found = null;
+            for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+                PointMm candidate = pick(ring, walls, random, clearanceMm, List.of());
+                if (candidate == null) {
+                    break;
+                }
+                boolean farEnough = true;
+                for (PointMm other : out) {
+                    if (Math.hypot(candidate.xMm() - other.xMm(),
+                            candidate.yMm() - other.yMm()) < minSeparationMm) {
+                        farEnough = false;
+                        break;
+                    }
+                }
+                if (farEnough) {
+                    found = candidate;
+                    break;
+                }
+            }
+            if (found == null) {
+                break;
+            }
+            out.add(found);
+        }
+        return out;
+    }
+
+    /** The longest straight line the room allows; callers scale the bands from it. */
+    public static double span(List<PointMm> ring) {
+        double best = 0;
+        for (PointMm a : ring) {
+            for (PointMm b : ring) {
+                best = Math.max(best, Math.hypot(a.xMm() - b.xMm(), a.yMm() - b.yMm()));
+            }
+        }
+        return best;
+    }
+
     private static PointMm pick(List<PointMm> ring, List<List<PointMm>> walls, Random random,
                                 int clearanceMm, List<PointMm> used) {
         Bounds bounds = Bounds.of(ring);

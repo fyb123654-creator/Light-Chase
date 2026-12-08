@@ -289,10 +289,20 @@ final class FieldDemoPage {
             walls.add(java.util.List.of(wall.a(), wall.b()));
         }
         long seed = editor.boundary().size() * 1000L + editor.walls().size();
-        java.util.List<FieldMaterialSpawner.Site> sites =
-                FieldMaterialSpawner.generate(editor.boundary(), walls, 3, 800, seed);
+        double span = FieldMaterialSpawner.span(editor.boundary());
+        // The band scales with the room, so a small floor does not ask for a cross-building walk.
+        int minPair = (int) Math.round(span * 0.30);
+        int maxPair = (int) Math.round(span * 0.70);
+        java.util.List<FieldMaterialSpawner.Site> sites = FieldMaterialSpawner.generate(
+                editor.boundary(), walls, 3, 800, minPair, maxPair, seed);
         for (int i = 0; i < sites.size(); i++) {
             editor.placeMaterial(i, sites.get(i).pickup, sites.get(i).delivery);
+        }
+
+        java.util.List<com.lightchase.contracts.field.PointMm> exits = FieldMaterialSpawner.exits(
+                editor.boundary(), walls, 2, 800, (int) Math.round(span * 0.45), seed + 1);
+        for (int i = 0; i < exits.size(); i++) {
+            editor.placeExit(i, exits.get(i));
         }
     }
 
