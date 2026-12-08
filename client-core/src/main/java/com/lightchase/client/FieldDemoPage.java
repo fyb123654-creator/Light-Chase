@@ -79,7 +79,10 @@ final class FieldDemoPage {
     /** Which pass of the floor the room is in. */
     private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
     /** The hold that starts a drawing pass; every irreversible step is a hold. */
-    private final HoldBar startBar = new HoldBar(900);
+    /** Two on-screen holds: the left one acts, the right one throws the pass away. */
+    private final HoldBar[] holdBars = {new HoldBar(900), new HoldBar(900)};
+    private float uiWidth = 1600f;
+    private float uiHeight = 900f;
     /** The walk being recorded while the boundary pass is open. */
     private final FieldTrailRecorder trail = new FieldTrailRecorder(100);
 
@@ -186,16 +189,91 @@ final class FieldDemoPage {
         return host ? "drawer" : "walker";
     }
 
-    private void holdLogic(float deltaSeconds) {
-        if (Gdx.input.isTouched()) {
-            startBar.press((long) (deltaSeconds * 1000f));
-            if (startBar.consumeFired()) {
-                drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.START);
-                hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
-            }
-        } else {
-            startBar.release();
+    /**
+     * The two actions a pass ever offers, as holds.
+     *
+     * <p>Which action sits under which thumb depends only on the stage, so the page describes the
+     * two labels and one dispatcher instead of a button object per screen.
+     */
+    private String[] holdLabels() {
+        switch (drawStage) {
+            case NONE:
+                return new String[] {"START DRAWING", null};
+            case BOUNDARY_DRAWING:
+            case WALL_DRAWING:
+                return new String[] {"END DRAWING", null};
+            case BOUNDARY_REVIEW:
+                return new String[] {"CONFIRM", "DRAW AGAIN"};
+            case WALL_REVIEW:
+                return new String[] {"KEEP WALL", "CANCEL WALL"};
+            case BOUNDARY_CONFIRMING:
+            case WALL_CONFIRMING:
+                return FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())
+                        ? new String[] {"CONFIRM", null} : new String[] {null, null};
+            default:
+                return new String[] {null, null};
         }
+    }
+
+    private float holdX(int index) {
+        return UiTheme.MARGIN + 70f + index * 150f;
+    }
+
+    private float holdY() {
+        return UiTheme.H * 0.16f;
+    }
+
+    private void holdLogic(float deltaSeconds) {
+        long step = (long) (deltaSeconds * 1000f);
+        String[] labels = holdLabels();
+        for (int i = 0; i < 2; i++) {
+            HoldBar bar = holdBars[i];
+            boolean onButton = labels[i] != null && Gdx.input.isTouched()
+                    && Math.hypot(Gdx.input.getX() / Math.max(1f, uiWidth) * UiTheme.W - holdX(i),
+                    Gdx.input.getY() / Math.max(1f, uiHeight) * UiTheme.H - (UiTheme.H - holdY())) < 60f;
+            if (onButton) {
+                bar.press(step);
+                if (bar.consumeFired()) {
+                    runHold(i);
+                }
+            } else {
+                bar.release();
+            }
+        }
+    }
+
+    /** Runs whatever the hold at {@code index} means right now. */
+    private void runHold(int index) {
+        switch (drawStage) {
+            case NONE:
+                drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.START);
+                break;
+            case BOUNDARY_DRAWING:
+            case WALL_DRAWING:
+                finishPass();
+                break;
+            case BOUNDARY_REVIEW:
+                if (index == 0) {
+                    confirmPass();
+                } else {
+                    restartPass();
+                }
+                break;
+            case WALL_REVIEW:
+                if (index == 0) {
+                    confirmPass();
+                } else {
+                    restartPass();
+                }
+                break;
+            case BOUNDARY_CONFIRMING:
+            case WALL_CONFIRMING:
+                confirmPass();
+                break;
+            default:
+                break;
+        }
+        hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
     }
 
     private void touch(Viewport ui) {
@@ -443,6 +521,8 @@ final class FieldDemoPage {
     void draw(ShapeRenderer shapes, Batch batch, UiFonts fonts, Viewport ui) {
         ui.apply();
         float w = ui.getWorldWidth();
+        uiWidth = ui.getScreenWidth();
+        uiHeight = ui.getScreenHeight();
         PageChrome.Spec spec = spec();
 
         Gdx.gl.glEnable(GL20.GL_BLEND);
@@ -452,6 +532,19 @@ final class FieldDemoPage {
         shapes.setColor(UiTheme.BG);
         shapes.rect(0, 0, w, ui.getWorldHeight());
         drawFloor(shapes, w);
+        String[] shapeLabels = holdLabels();
+        for (int i = 0; i < 2; i++) {
+            if (shapeLabels[i] == null) {
+                continue;
+            }
+            float cy = holdY();
+            shapes.setColor(UiTheme.LINE);
+            shapes.circle(holdX(i), cy, 54f, 40);
+            shapes.setColor(holdBars[i].progress01() > 0f ? UiTheme.TEXT : UiTheme.FAINT);
+            shapes.circle(holdX(i), cy, 46f, 40);
+            shapes.setColor(UiTheme.ACCENT);
+            shapes.circle(holdX(i), cy, 46f * holdBars[i].progress01(), 40);
+        }
         PageChrome.drawSurfaces(shapes, ui, spec);
         shapes.end();
 
@@ -460,6 +553,16 @@ final class FieldDemoPage {
         PageChrome.drawText(batch, fonts, ui, spec);
         if (matchView) {
             drawHoldLabel(batch, fonts, w);
+        } else {
+            String[] labels = holdLabels();
+            for (int i = 0; i < 2; i++) {
+                if (labels[i] == null) {
+                    continue;
+                }
+                float tw = UiDraw.width(fonts.mono, labels[i], 1f);
+                UiDraw.text(batch, fonts.mono, labels[i], holdX(i) - tw / 2f, UiTheme.H - holdY() + 70f,
+                        UiTheme.MUTED, 1f);
+            }
         }
         batch.end();
     }
