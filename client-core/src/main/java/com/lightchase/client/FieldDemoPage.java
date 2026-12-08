@@ -66,6 +66,8 @@ final class FieldDemoPage {
     private boolean floorSubmitted;
     /** The last snapshot the server sent; the page only ever draws what is here. */
     private com.lightchase.contracts.field.FieldSnapshot lastSnapshot;
+    /** The floor the server accepted, or null while we are still drawing it. */
+    private java.util.List<com.lightchase.contracts.field.PointMm> remoteRing;
     /** Set when the host asks to start; drained once by the app, which owns the transport. */
     private boolean submitRequested;
 
@@ -101,9 +103,11 @@ final class FieldDemoPage {
     }
 
     /** Called by the app once per frame with what the room says about this player. */
-    void updateRoom(boolean host, boolean floorSubmitted) {
+    void updateRoom(boolean host, boolean floorSubmitted,
+                    java.util.List<com.lightchase.contracts.field.PointMm> ring) {
         this.host = host;
         this.floorSubmitted = floorSubmitted;
+        this.remoteRing = ring;
     }
 
     void toggle() {
@@ -390,7 +394,9 @@ final class FieldDemoPage {
     }
 
     private void drawFloor(ShapeRenderer shapes, float w) {
-        List<PointMm> ring = editor.boundary();
+        // Once the room carries a floor, that floor is the truth; the draft is only for drawing it.
+        List<PointMm> ring = remoteRing != null && remoteRing.size() >= 3
+                ? remoteRing : editor.boundary();
         if (ring.size() < 2) {
             return;
         }

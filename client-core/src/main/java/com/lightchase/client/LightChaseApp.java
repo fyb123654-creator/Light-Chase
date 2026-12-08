@@ -1131,7 +1131,9 @@ public final class LightChaseApp extends ApplicationAdapter {
             fieldDemo.updateRoom(
                     fieldRoom != null && session != null
                             && session.playerId.equals(fieldRoom.hostPlayerId()),
-                    fieldRoom != null && fieldRoom.fieldMap() != null);
+                    fieldRoom != null && fieldRoom.fieldMap() != null,
+                    fieldRoom != null && fieldRoom.fieldMap() != null
+                            ? fieldRoom.fieldMap().map().boundary() : null);
             fieldDemo.handleInput(ui);
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;

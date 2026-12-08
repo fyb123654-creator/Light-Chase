@@ -131,8 +131,9 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
 ④ ~~对局页读 snapshot~~ ✅（部分）
    chips：marks / deliveredCount / exitsOpen 来自 view()
    角色：self().position() 与 policeBlip().position() 优先，没有快照才退回本地 pose
-   ⏳ 还差：地板边界仍读 editor.boundary()（房间里的 fieldMap 没传给页面）；
-            光束扇形仍用本地 aim；对手小偷 / 地上的物资还没画
+   ✅ 地板边界：房间已接受地板时画 fieldMap().map().boundary()，否则画草稿
+   ⏳ 还差：光束扇形仍用本地 aim（应改用快照的 beam/判定结果）；
+            对手小偷、地上的物资与撤离点还没画
 
    已核实的契约形状（照抄，别再猜）：
      FieldPlayerView(matchId, tick, fieldRevision, mapHash, role, remainingTicks,
