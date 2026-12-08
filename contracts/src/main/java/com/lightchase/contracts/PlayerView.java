@@ -15,13 +15,14 @@ public final class PlayerView {
     public final VisibleOpponent opponent;
     public final java.util.List<OriginStatus> originStatus;
     public final ThiefPrivate thief;
-    public final java.util.List<ItemInstance> inventory;
-    public final java.util.List<EffectView> effects;
-    public final InteractionView interaction;
-    public final java.util.List<GroundItem> groundItems;
-    public final java.util.List<GroundCard> groundCards;
-    public final java.util.List<PortalState> portals;
-    public final java.util.List<TransitView> transits;
+    // New A-facing fields stay transient until B migrates the wire schema in its own stage.
+    public final transient java.util.List<ItemInstance> inventory;
+    public final transient java.util.List<EffectView> effects;
+    public final transient InteractionView interaction;
+    public final transient java.util.List<GroundItem> groundItems;
+    public final transient java.util.List<GroundCard> groundCards;
+    public final transient java.util.List<PortalState> portals;
+    public final transient java.util.List<TransitView> transits;
 
     /** Legacy constructor used by the base game and old tests. */
     public PlayerView(String matchId, long tick, long serverTimeMs, long ackInputSeq, Role role,

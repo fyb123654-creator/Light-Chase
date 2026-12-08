@@ -7,8 +7,9 @@ public final class VisibleOpponent {
     public final double x;
     public final double y;
     public final double headingRad;
-    public final Double aimRad;
-    public final BeamView beam;
+    // New A-facing fields stay transient until B migrates the wire schema.
+    public final transient Double aimRad;
+    public final transient BeamView beam;
     public final boolean carrying;
 
     /** Legacy constructor used by the base game and old tests. */

@@ -295,11 +295,11 @@ public class EngineFieldStoryTest {
         }
         assertEquals("M1 is in hand after 30 held steps", "M1",
                 e.viewFor(THIEF).thief.carriedMaterialId);
-        assertEquals("a completed hold asks for a release", "RELEASE_REQUIRED",
+        assertEquals("a completed hold asks for a release", InteractionBlock.RELEASE_REQUIRED,
                 e.viewFor(THIEF).thief.interaction.blockedReason);
 
         tick = release(e, tick);
-        assertEquals("releasing clears the requirement", "NONE",
+        assertEquals("releasing clears the requirement", InteractionBlock.NONE,
                 e.viewFor(THIEF).thief.interaction.blockedReason);
     }
 }

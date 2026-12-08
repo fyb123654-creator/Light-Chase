@@ -36,7 +36,7 @@ final class BodyValidator {
         if(!e.isJsonObject())bad();
         JsonObject o=e.getAsJsonObject();Set<String> names=new HashSet<>();
         for(Field f:c.getFields()){
-            if(Modifier.isStatic(f.getModifiers()))continue;
+            if(Modifier.isStatic(f.getModifiers())||Modifier.isTransient(f.getModifiers()))continue;
             names.add(f.getName());JsonElement value=o.get(f.getName());
             if(value==null)bad();
             if(value.isJsonNull()){if(!NULLABLE.contains(c.getSimpleName()+"."+f.getName()))bad();}
