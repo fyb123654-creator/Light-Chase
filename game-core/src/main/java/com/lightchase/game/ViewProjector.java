@@ -59,12 +59,13 @@ final class ViewProjector {
             opponent = state.policeSeesThief
                     ? new VisibleOpponent(state.thief.playerId, Role.THIEF,
                             state.thief.x, state.thief.y, state.thief.headingRad,
-                            state.carrying != null)
+                            null, null, state.carrying != null)
                     : null;
         } else {
             opponent = state.thiefSeesPolice
                     ? new VisibleOpponent(state.police.playerId, Role.POLICE,
-                            state.police.x, state.police.y, state.police.headingRad, false)
+                            state.police.x, state.police.y, state.police.headingRad,
+                            state.police.aimRad, beam(), false)
                     : null;
         }
 
@@ -78,9 +79,17 @@ final class ViewProjector {
                 : null;
 
         int remaining = (int) Math.max(0L, (long) rules.durationTicks - state.tick);
-        ActorPose self = new ActorPose(actor.playerId, actor.x, actor.y, actor.headingRad);
-        return new PlayerView(init.matchId, state.tick, 0, 0, actor.role, remaining,
+        ActorPose self = new ActorPose(actor.playerId, actor.x, actor.y, actor.headingRad,
+                actor.role == Role.POLICE ? actor.aimRad : null,
+                actor.role == Role.POLICE ? beam() : null,
+                com.lightchase.contracts.Motion.GROUND);
+        return new PlayerView(init.matchId, state.tick, 0, actor.lastInputSeq, actor.role, remaining,
                 state.marks, state.delivered.size(), state.exitsOpen,
                 self, opponent, origins, thief);
+    }
+
+    private com.lightchase.contracts.BeamView beam() {
+        return new com.lightchase.contracts.BeamView(state.effectiveRange(),
+                RuleMath.halfBeamAngle(rules));
     }
 }

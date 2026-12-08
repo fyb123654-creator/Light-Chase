@@ -1,5 +1,6 @@
 package com.lightchase.game;
 
+import com.lightchase.contracts.InteractionBlock;
 import com.lightchase.contracts.MapDefinition;
 import com.lightchase.contracts.MatchEngine;
 import com.lightchase.contracts.MatchResult;
@@ -129,8 +130,9 @@ public class InteractionTest {
     }
 
     private static long policeMove(MatchEngine engine, long tick, double x, double y) {
+        Double aim = x == 0 && y == 0 ? null : RuleMath.normalizeAngle(Math.atan2(y, x));
         engine.step(new StepInput(tick,
-                Arrays.asList(new PlayerCommand("p", tick, x, y, false, null)),
+                Arrays.asList(new PlayerCommand("p", tick, x, y, aim, false, null)),
                 Collections.emptyList()));
         return tick + 1;
     }
@@ -275,7 +277,7 @@ public class InteractionTest {
         assertEquals("M1", thief(engine).interaction.active.targetId);
         assertEquals(29, thief(engine).interaction.progressTicks);
         assertFalse(thief(engine).interaction.requiresRelease);
-        assertEquals("NONE", thief(engine).interaction.blockedReason);
+        assertEquals(InteractionBlock.NONE, thief(engine).interaction.blockedReason);
 
         hold(engine, tick, 1);
         assertEquals("M1", thief(engine).carriedMaterialId);
@@ -283,7 +285,7 @@ public class InteractionTest {
         assertNull(thief(engine).interaction.active);
         assertNull(thief(engine).interaction.candidate);
         assertEquals(0, thief(engine).interaction.progressTicks);
-        assertEquals("RELEASE_REQUIRED", thief(engine).interaction.blockedReason);
+        assertEquals(InteractionBlock.RELEASE_REQUIRED, thief(engine).interaction.blockedReason);
         assertTrue(thief(engine).groundMaterials.isEmpty());
         assertTrue(origin(engine.viewFor("t"), "M1").everPicked);
     }
@@ -305,7 +307,7 @@ public class InteractionTest {
                 Collections.emptyList()), TestMaps.rules(5400));
         hold(outOfRange, 1, 30);
         assertNull(thief(outOfRange).carriedMaterialId);
-        assertEquals("NO_TARGET", thief(outOfRange).interaction.blockedReason);
+        assertEquals(InteractionBlock.NO_TARGET, thief(outOfRange).interaction.blockedReason);
 
         MatchEngine walled = engine(TestMaps.taskMap(12, 10, 1.5, 1.5, 5.5, 5.5,
                 Arrays.asList(new WallCell(6, 5)),
@@ -314,7 +316,7 @@ public class InteractionTest {
                 Collections.emptyList()), TestMaps.rules(5400));
         hold(walled, 1, 30);
         assertNull(thief(walled).carriedMaterialId);
-        assertEquals("NO_TARGET", thief(walled).interaction.blockedReason);
+        assertEquals(InteractionBlock.NO_TARGET, thief(walled).interaction.blockedReason);
     }
 
     @Test
@@ -326,7 +328,7 @@ public class InteractionTest {
         assertNull(thief(engine).carriedMaterialId);
         assertTrue(thief(engine).interaction.requiresRelease);
         assertEquals(0, thief(engine).interaction.progressTicks);
-        assertEquals("RELEASE_REQUIRED", thief(engine).interaction.blockedReason);
+        assertEquals(InteractionBlock.RELEASE_REQUIRED, thief(engine).interaction.blockedReason);
 
         hold(engine, 3, 30);
         assertNull(thief(engine).carriedMaterialId);
@@ -358,7 +360,7 @@ public class InteractionTest {
 
         assertEquals("M1", thief(engine).carriedMaterialId);
         assertEquals(0, engine.viewFor("t").deliveredCount);
-        assertEquals("NO_TARGET", thief(engine).interaction.blockedReason);
+        assertEquals(InteractionBlock.NO_TARGET, thief(engine).interaction.blockedReason);
     }
 
     @Test
@@ -391,7 +393,7 @@ public class InteractionTest {
         tick = drop(engine, tick, 1, true); // drop while holding
         assertNull(thief(engine).carriedMaterialId);
         assertTrue(thief(engine).interaction.requiresRelease);
-        assertEquals("RELEASE_REQUIRED", thief(engine).interaction.blockedReason);
+        assertEquals(InteractionBlock.RELEASE_REQUIRED, thief(engine).interaction.blockedReason);
 
         hold(engine, tick, 30);
         assertNull(thief(engine).carriedMaterialId);
@@ -407,7 +409,7 @@ public class InteractionTest {
         hold(invisible, 1, 30);
         assertNull(thief(invisible).carriedMaterialId);
         assertEquals(Protection.INVISIBLE, thief(invisible).protection);
-        assertEquals("INVISIBLE", thief(invisible).interaction.blockedReason);
+        assertEquals(InteractionBlock.INVISIBLE, thief(invisible).interaction.blockedReason);
 
         MatchEngine immune = engine(visibleTaskMap(), TestMaps.rules(5400, 1, 0, 100));
         long tick = hold(immune, 1, 1); // mark: interaction cancels this step

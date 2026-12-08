@@ -72,8 +72,9 @@ final class TestScripts {
     }
 
     static StepInput policeMove(long tick, double x, double y) {
+        Double aim = x == 0 && y == 0 ? null : RuleMath.normalizeAngle(Math.atan2(y, x));
         return new StepInput(tick,
-                Arrays.asList(new PlayerCommand("p", tick, x, y, false, null)),
+                Arrays.asList(new PlayerCommand("p", tick, x, y, aim, false, null)),
                 Collections.emptyList());
     }
 

@@ -121,7 +121,7 @@ public class OutcomeTest {
 
         StepInput finalStep = new StepInput(tick, Arrays.asList(
                 new PlayerCommand("t", tick, 0, 0, true, null),
-                new PlayerCommand("p", tick, 1, 0, false, null)),
+                new PlayerCommand("p", tick, 1, 0, 0.0, false, null)),
                 Collections.emptyList());
         StepResult step = engine.step(finalStep);
 

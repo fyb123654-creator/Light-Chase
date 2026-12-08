@@ -46,8 +46,10 @@ public class VisibilityMarkingTest {
     }
 
     private static StepInput one(long tick, String player, double x, double y) {
+        Double aim = player.equals("p") && (x != 0 || y != 0)
+                ? RuleMath.normalizeAngle(Math.atan2(y, x)) : null;
         return new StepInput(tick,
-                Arrays.asList(new PlayerCommand(player, tick, x, y, false, null)),
+                Arrays.asList(new PlayerCommand(player, tick, x, y, aim, false, null)),
                 Collections.emptyList());
     }
 

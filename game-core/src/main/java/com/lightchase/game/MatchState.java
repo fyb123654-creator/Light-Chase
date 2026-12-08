@@ -175,10 +175,14 @@ final class MatchState {
     void move(InputMerger.Plan plan) {
         for (ActorState actor : actors.values()) {
             InputMerger.PlayerStep step = plan.forPlayer(actor.playerId);
+            if (step.aimRad != null) {
+                actor.aimRad = RuleMath.normalizeAngle(step.aimRad);
+            }
             applyMovement(actor, step);
             actor.moveX = step.moveX;
             actor.moveY = step.moveY;
             actor.held = step.finalHeld;
+            actor.lastInputSeq = Math.max(actor.lastInputSeq, step.inputSeq);
         }
     }
 
@@ -202,7 +206,7 @@ final class MatchState {
         actor.x = x;
         actor.y = y;
         if (step.moveX != 0 || step.moveY != 0) {
-            actor.headingRad = RuleMath.normalizeHeading(Math.atan2(step.moveY, step.moveX));
+            actor.headingRad = RuleMath.normalizeAngle(Math.atan2(step.moveY, step.moveX));
         }
     }
 
@@ -280,8 +284,13 @@ final class MatchState {
     }
 
     private boolean computePoliceBeam() {
-        return WorldGeometry.inBeam(map, police.x, police.y, police.headingRad,
-                thief.x, thief.y, rules.beamRange, RuleMath.halfBeamAngle(rules));
+        return WorldGeometry.inBeam(map, police.x, police.y, police.aimRad,
+                thief.x, thief.y, effectiveRange(), RuleMath.halfBeamAngle(rules));
+    }
+
+    /** A7 has no light-boost effect yet; A8 replaces this with the effect-aware range. */
+    double effectiveRange() {
+        return rules.beamRange;
     }
 
     private boolean computeThiefSeesPolice() {
