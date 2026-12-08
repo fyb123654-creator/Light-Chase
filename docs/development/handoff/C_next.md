@@ -134,9 +134,12 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
    ✅ 地板边界：房间已接受地板时画 fieldMap().map().boundary()，否则画草稿
    ✅ 物资（灰环）/ 投放（红环）/ 撤离（浅红方块）已画，形状区分不靠颜色
    ✅ 光束：aim 取自 view().self().aimRad()，cone 亮度按 view().beam().progressTicks/requiredTicks 加深
-   ⏳ 还差：对手小偷还没画（FieldPlayerView.thief() 是 FieldThief，没有位置字段，
-            说明对手位置只能通过 policeBlip（警察视角）或 origins/ground 表示；
-            画之前先确认设计，别自己发明一个位置字段）
+   ✅ 可见性按契约分流（docs/01）：
+        警察 → 光锥 + 读条 + 静态任务点；永远没有小偷位置（policeBlip/thief 都是 null）
+        小偷 → 自己 + 偶尔的 policeBlip + 地上物资；永远没有 beam
+   ✅ origins（MaterialOrigin(materialId, everPicked)）→ 取过的点变淡变小
+   ✅ 小偷视角 FieldGround(materialId, position) → 地上物资白点
+   ⏳ 还差：outcome/保护状态（carried / protection）还没显示；⑥ ARCore
 
    已核实的契约形状（照抄，别再猜）：
      FieldPlayerView(matchId, tick, fieldRevision, mapHash, role, remainingTicks,

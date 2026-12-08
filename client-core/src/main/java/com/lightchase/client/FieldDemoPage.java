@@ -442,6 +442,11 @@ final class FieldDemoPage {
      * kinds stay apart for a colour-blind player.
      */
     private void drawProps(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+        com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+        if (view != null) {
+            drawContractProps(shapes, fit, lift, view);
+            return;
+        }
         for (MaterialSite site : editor.materials()) {
             if (site.pickup() != null) {
                 shapes.setColor(UiTheme.MUTED);
@@ -460,6 +465,41 @@ final class FieldDemoPage {
             float y = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(exit.point().yMm())) + lift;
             shapes.setColor(ACCENT_SOFT);
             shapes.rect(x - 9f, y - 9f, 18f, 18f);
+        }
+    }
+
+    /**
+     * The task points as the server describes them.
+     *
+     * <p>Both roles see the static points; only the thief is told where a dropped item actually is,
+     * because a police player who could see that would simply walk to it.
+     */
+    private void drawContractProps(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift,
+                                   com.lightchase.contracts.field.FieldPlayerView view) {
+        java.util.Set<String> picked = new java.util.HashSet<>();
+        for (com.lightchase.contracts.field.MaterialOrigin origin : view.origins()) {
+            if (origin.everPicked()) {
+                picked.add(origin.materialId());
+            }
+        }
+        for (MaterialSite site : editor.materials()) {
+            boolean taken = picked.contains(site.id());
+            if (site.pickup() != null) {
+                shapes.setColor(taken ? UiTheme.FAINT : UiTheme.MUTED);
+                dot(shapes, fit, site.pickup(), taken ? 4f : 7f, lift);
+            }
+            if (site.delivery() != null) {
+                shapes.setColor(SELF_RED);
+                dot(shapes, fit, site.delivery(), 7f, lift);
+            }
+        }
+        if (view.role() == Role.THIEF && view.thief() != null) {
+            for (com.lightchase.contracts.field.FieldGround ground : view.thief().groundMaterials()) {
+                if (ground.position() != null) {
+                    shapes.setColor(UiTheme.TEXT);
+                    dot(shapes, fit, millimetres(ground.position()), 6f, lift);
+                }
+            }
         }
     }
 
