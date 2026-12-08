@@ -57,8 +57,16 @@ FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生�
       主按钮 enabled = canSubmit(...) 或 stage == READY
       进屋（F5）时把 floorSubmitted 置真，模拟"提交并接受"
    ⚠ host / floorSubmitted 目前是页面的本地布尔，**还没从房间读**
-      正解：host = room.hostPlayerId().equals(自己的 playerId)；floorSubmitted = room.map() != null
-      需要 LightChaseApp 把这两个值传进来（页面现在没有 room 引用）
+
+   ★ 核实的硬事实（别猜）：app 现在用的房间是 contracts.RoomState（经典），它**没有**
+     hostPlayerId、也没有地图对象，只有 roomId/phase/mapId/mapHash/configHash/matchId/
+     countdownRemainingMs/players。所以 host 与"地板已提交"根本拿不到。
+     hostPlayerId、fieldRevision、FieldMap 只存在于 contracts.field.ModeRoomState。
+
+   ⇒ 因此第 ⑥ 步（从房间读 host）做不了，必须先做第 ⑦ 步：
+     把 ModeWebSocketClientGateway（B 已写）注入 app，让 FIELD 房间走 ModeRoomState，
+     再由 LightChaseApp 把 host/submitted 传给场地页。
+     顺序：⑦ → ⑥ → ⑧(ARCore)
 
 ④ 提交成功 → 场地对局（真实位姿）→ 结束 → 复用 RESULT 页
 
