@@ -81,6 +81,7 @@ public final class ModeWireCodec {
             "ModeRoomState.fieldMap",
             "ModeRoomState.fieldRules",
             "ModeRoomState.matchId",
+            "ModeRoomState.setupDrawerId",
             "ModeRoomPlayer.role",
             "ModeRoomPlayer.fieldReady",
             "FieldSelf.position",

@@ -20,6 +20,10 @@ public interface ModeGatewayListener {
 
     void onFieldView(FieldSnapshot snapshot);
 
+    /** Transient preview from the other player while a boundary or wall is being walked. */
+    default void onFieldDrawPreview(FieldDrawPreview preview) {
+    }
+
     void onResult(MatchResult result);
 
     void onError(GatewayError error);

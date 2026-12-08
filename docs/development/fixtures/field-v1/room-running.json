@@ -200,6 +200,8 @@
         "returned": false,
         "fieldReady": null
       }
-    ]
+    ],
+    "setupStage": "NONE",
+    "setupDrawerId": null
   }
 }

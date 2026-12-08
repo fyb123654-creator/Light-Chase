@@ -73,3 +73,5 @@ x 不把 ARCore 类型泄漏进 client-core（那边必须保持纯 JVM 可测�
 x 不改 FieldViewProjector：警察永远拿不到小偷位置，这是设计
 x 不写 AndroidFieldPoseSource —— 那是 B 的活
 ```
+
+> **A 追加（2026-12-08）**：场地确认契约已补齐：`FieldSetupStage`、`FieldPreviewStage`、`FieldDrawPreview`、`ConfirmFieldSetup`、`RestartFieldDraw`，`ModeRoomState` 增加 `setupStage`/`setupDrawerId`（旧构造器保留默认值），并加了契约测试。`:contracts:test`、`:client-network:test`、`:app:assembleDebug` 通过。
