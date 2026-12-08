@@ -396,7 +396,7 @@ public final class V2WebSocketClientGateway implements ClientGateway {
                     break;
                 case "PUBLIC_EVENT":
                     if (Objects.equals(matchId, m.matchId)) {
-                        codec.body(m, PublicEvent.class);
+                        notifyEvent(codec.body(m, PublicEvent.class));
                     }
                     break;
                 case "GAME_OVER":
@@ -707,6 +707,14 @@ public final class V2WebSocketClientGateway implements ClientGateway {
         if (listener != null) {
             try {
                 listener.onAction(s);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyEvent(PublicEvent e) {
+        if (listener != null) {
+            try {
+                listener.onEvent(e);
             } catch (Throwable ignored) {}
         }
     }
