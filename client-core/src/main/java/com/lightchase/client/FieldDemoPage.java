@@ -63,9 +63,32 @@ final class FieldDemoPage {
     private boolean host = true;
     /** True once the floor has been handed over and accepted. */
     private boolean floorSubmitted;
+    /** The last snapshot the server sent; the page only ever draws what is here. */
+    private com.lightchase.contracts.field.FieldSnapshot lastSnapshot;
 
     boolean active() {
         return active;
+    }
+
+    /** Called by the app when the server reports a field frame. */
+    void acceptSnapshot(com.lightchase.contracts.field.FieldSnapshot snapshot) {
+        if (snapshot == null) {
+            return;
+        }
+        if (lastSnapshot != null
+                && snapshot.serverTimeMs() < lastSnapshot.serverTimeMs()
+                && snapshot.view() != null && lastSnapshot.view() != null
+                && java.util.Objects.equals(snapshot.view().matchId(),
+                        lastSnapshot.view().matchId())) {
+            return;                                  // a late frame never rewinds the floor
+        }
+        lastSnapshot = snapshot;
+    }
+
+    /** Called by the app once per frame with what the room says about this player. */
+    void updateRoom(boolean host, boolean floorSubmitted) {
+        this.host = host;
+        this.floorSubmitted = floorSubmitted;
     }
 
     void toggle() {

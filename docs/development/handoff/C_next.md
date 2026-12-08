@@ -58,8 +58,17 @@ client-network/.../ModeWebSocketClientGateway.java  implements ModeGateway, 公�
   ✅ LightChaseApp 已有 4 参构造，第 4 参是 Supplier<contracts.field.ModeGateway>
      字段 modeGatewayFactory 已存（尚未使用，行为未变）
   ✅ AndroidLauncher 已注入 ModeWebSocketClientGateway::new
-  ⏭ 剩下：连接时分岔（fieldMode 时用 modeGateway.connect + setMode）、
-     ModeGatewayListener 实现、fieldRoom 字段、把 host/submitted 喂给场地页
+  ✅ ModeGatewayListener 已实现（只做四件事：onRoom 存 fieldRoom、onFieldView 转给场地页、
+     onResult 存 fieldResult、onError 写 errorText；其余空实现）
+  ✅ 场地页已有 acceptSnapshot(snapshot) 与 updateRoom(host, submitted)
+  ⏭ 剩下两件：
+     1) L524-545 连接处按 fieldMode 分岔：modeGateway.connect(options, modeListener) + setMode(FIELD)
+     2) render 里每帧 fieldDemo.updateRoom(fieldRoom.hostPlayerId() == 我的id, fieldRoom.map() != null)
+  契约细节（踩过）：
+     FieldSnapshot 是 record(serverTimeMs, ackIntentSeq, view)，没有 tick()/matchId()
+        → 用 serverTimeMs() 判新旧，matchId 在 view().matchId()
+     ConnectionStatus 的字段是 state/reason（都是 String），没有 enum、没有 detail
+
 
 接线草图（下一步照着写）：
 

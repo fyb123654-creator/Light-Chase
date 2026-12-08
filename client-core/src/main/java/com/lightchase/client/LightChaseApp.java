@@ -119,6 +119,14 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** Builds the field transport per connection; null when this build has none. */
     private final java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
             modeGatewayFactory;
+    /** The live field transport, or null while the session is classic. */
+    private com.lightchase.contracts.field.ModeGateway modeGateway;
+    /** The last field room the server reported; the field page reads its host and floor from it. */
+    private com.lightchase.contracts.field.ModeRoomState fieldRoom;
+    /** Snapshot counter, so a late frame from a previous match can be recognised and dropped. */
+    private String fieldMatchSeen;
+    /** The field result, handed to the same result page the classic game uses. */
+    private com.lightchase.contracts.MatchResult fieldResult;
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
     private final OrthographicCamera worldCamera = new OrthographicCamera();
     private final OrthographicCamera uiCamera = new OrthographicCamera();
@@ -389,6 +397,43 @@ public final class LightChaseApp extends ApplicationAdapter {
         this.permission = permission;
         this.modeGatewayFactory = modeGatewayFactory;
     }
+
+    /**
+     * Everything the field transport reports. The classic session keeps its own gateway, so this
+     * listener only has to remember the room and hand snapshots to the field page.
+     */
+    private final com.lightchase.contracts.field.ModeGatewayListener modeListener =
+            new com.lightchase.contracts.field.ModeGatewayListener() {
+                @Override public void onSession(com.lightchase.contracts.SessionInfo session) { }
+
+                @Override public void onControl(com.lightchase.contracts.ControlStatus status) { }
+
+                @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
+                    // The classic session keeps its own connection state; the field transport only
+                    // needs to say something when it fails, and onError already does that.
+                    if (status != null && "FAILED".equals(status.state)) {
+                        errorText = status.reason == null ? "CONNECTION FAILED" : status.reason;
+                    }
+                }
+
+                @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
+                    fieldRoom = room;
+                }
+
+                @Override public void onClassicView(com.lightchase.contracts.PlayerView view) { }
+
+                @Override public void onFieldView(com.lightchase.contracts.field.FieldSnapshot snapshot) {
+                    fieldDemo.acceptSnapshot(snapshot);
+                }
+
+                @Override public void onResult(com.lightchase.contracts.MatchResult result) {
+                    fieldResult = result;
+                }
+
+                @Override public void onError(com.lightchase.contracts.GatewayError error) {
+                    errorText = error.code;
+                }
+            };
 
     // ---------------------------------------------------------------- lifecycle
 
