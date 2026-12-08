@@ -128,7 +128,7 @@ public class ClassicNetworkIntegrationTest {
         assertEquals("I-T-SHIELD1", shield.itemId);
         assertEquals(ItemType.SHIELD, shield.type);
         // Ground item disappeared on both police and thief snapshots.
-        assertTrue(police.latestView.groundItems.stream().noneMatch(g -> "I-T-SHIELD1".equals(g.itemId)));
+        await(() -> police.latestView.groundItems.stream().noneMatch(g -> "I-T-SHIELD1".equals(g.itemId)));
 
         // Wrong expectedItemId fails with ITEM_INSTANCE_MISMATCH without consuming slot 0.
         thiefGw.useItem(0, "stale-item-id");

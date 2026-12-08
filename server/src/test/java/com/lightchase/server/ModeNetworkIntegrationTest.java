@@ -18,6 +18,7 @@ import com.lightchase.contracts.SessionInfo;
 import com.lightchase.contracts.field.AimStatus;
 import com.lightchase.contracts.field.FieldBeam;
 import com.lightchase.contracts.field.FieldBlock;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldIntentFrame;
 import com.lightchase.contracts.field.FieldInteraction;
 import com.lightchase.contracts.field.FieldMap;
@@ -28,6 +29,7 @@ import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldPoseFrame;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSelf;
+import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.FieldStepInput;
 import com.lightchase.contracts.field.FieldStepResult;
@@ -66,6 +68,7 @@ public class ModeNetworkIntegrationTest {
         volatile SessionInfo session;
         final BlockingQueue<ControlStatus> controls = new LinkedBlockingQueue<>();
         final BlockingQueue<ModeRoomState> rooms = new LinkedBlockingQueue<>();
+        final BlockingQueue<FieldDrawPreview> previews = new LinkedBlockingQueue<>();
         final BlockingQueue<PlayerView> classicViews = new LinkedBlockingQueue<>();
         final BlockingQueue<FieldSnapshot> fieldViews = new LinkedBlockingQueue<>();
         final BlockingQueue<MatchResult> results = new LinkedBlockingQueue<>();
@@ -75,6 +78,7 @@ public class ModeNetworkIntegrationTest {
         @Override public void onControl(ControlStatus status) { controls.add(status); }
         @Override public void onConnection(ConnectionStatus status) {}
         @Override public void onRoom(ModeRoomState room) { rooms.add(room); }
+        @Override public void onDrawPreview(FieldDrawPreview preview) { previews.add(preview); }
         @Override public void onClassicView(PlayerView view) { classicViews.add(view); }
         @Override public void onFieldView(FieldSnapshot snapshot) { fieldViews.add(snapshot); }
         @Override public void onResult(MatchResult result) { results.add(result); }
@@ -314,6 +318,97 @@ public class ModeNetworkIntegrationTest {
         }
     }
 
+    @Test
+    public void twoClientsCompleteBoundaryAndWallSetupConfirmationsToReady() throws Exception {
+        ModeWebSocketClientGateway c1 = new ModeWebSocketClientGateway();
+        ModeWebSocketClientGateway c2 = new ModeWebSocketClientGateway();
+        TestListener l1 = new TestListener();
+        TestListener l2 = new TestListener();
+        try {
+            ConnectionOptions opts = new ConnectionOptions(
+                    "127.0.0.1", server.getPort(), "F3", "test-3.0",
+                    classicData.mapHash, classicData.configHash);
+            c1.connect(opts, l1);
+            awaitRoom(l1, r -> r.players().size() == 1);
+            c2.connect(opts, l2);
+            awaitRoom(l1, r -> r.players().size() == 2);
+            awaitRoom(l2, r -> r.players().size() == 2);
+
+            c1.setMode(GameMode.FIELD);
+            awaitControl(l1, "SET_MODE");
+            ModeRoomState start = awaitRoom(l1,
+                    r -> r.mode() == GameMode.FIELD && r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
+            awaitRoom(l2, r -> r.mode() == GameMode.FIELD && r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
+            assertNotNull(start.setupDrawerId());
+
+            boolean c1DrawsBoundary = start.setupDrawerId().equals(l1.session.playerId);
+            ModeWebSocketClientGateway drawer = c1DrawsBoundary ? c1 : c2;
+            ModeWebSocketClientGateway other = c1DrawsBoundary ? c2 : c1;
+            TestListener drawerL = c1DrawsBoundary ? l1 : l2;
+            TestListener otherL = c1DrawsBoundary ? l2 : l1;
+
+            // Illegal early confirm by non-drawer fails cleanly without disconnecting.
+            other.confirmFieldSetup("BOUNDARY");
+            ControlStatus failedEarly = awaitControlStatus(otherL, "CONFIRM_FIELD_SETUP", ControlStatus.State.FAILED);
+            assertNotNull(failedEarly);
+
+            // Live boundary preview relayed to peer only.
+            List<PointM> boundaryTrail = List.of(new PointM(0, 0), new PointM(4, 0), new PointM(4, 4));
+            drawer.sendDrawPreview(new FieldDrawPreview(start.fieldRevision(), "BOUNDARY", boundaryTrail));
+            FieldDrawPreview receivedBoundary = otherL.previews.poll(3, TimeUnit.SECONDS);
+            assertNotNull(receivedBoundary);
+            assertEquals("BOUNDARY", receivedBoundary.stage());
+            assertEquals(boundaryTrail, receivedBoundary.trail());
+            assertNull(drawerL.previews.poll(80, TimeUnit.MILLISECONDS));
+
+            // Boundary handshake: drawer -> BOUNDARY_CONFIRMING -> other -> WALL_DRAWING.
+            drawer.confirmFieldSetup("BOUNDARY");
+            awaitControl(drawerL, "CONFIRM_FIELD_SETUP");
+            awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.BOUNDARY_CONFIRMING);
+
+            other.confirmFieldSetup("BOUNDARY");
+            awaitControl(otherL, "CONFIRM_FIELD_SETUP");
+            ModeRoomState wallDrawing = awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+            assertTrue(wallDrawing.fieldRevision() > start.fieldRevision());
+            awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+
+            // Other player draws walls and sends live preview to boundary drawer.
+            List<PointM> wallTrail = List.of(new PointM(1, 1), new PointM(1, 3));
+            other.sendDrawPreview(new FieldDrawPreview(wallDrawing.fieldRevision(), "WALL", wallTrail));
+            FieldDrawPreview receivedWall = drawerL.previews.poll(3, TimeUnit.SECONDS);
+            assertNotNull(receivedWall);
+            assertEquals("WALL", receivedWall.stage());
+            assertEquals(wallTrail, receivedWall.trail());
+
+            // Wall drawer confirms -> WALL_CONFIRMING -> drawer restarts -> WALL_DRAWING + empty preview.
+            other.confirmFieldSetup("WALL");
+            awaitControl(otherL, "CONFIRM_FIELD_SETUP");
+            awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
+
+            drawer.restartFieldDraw();
+            awaitControl(drawerL, "RESTART_FIELD_DRAW");
+            awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+            FieldDrawPreview clearedWall = otherL.previews.poll(3, TimeUnit.SECONDS);
+            assertNotNull(clearedWall);
+            assertEquals("WALL", clearedWall.stage());
+            assertTrue(clearedWall.trail().isEmpty());
+
+            // Complete wall handshake -> READY with incremented fieldRevision.
+            other.confirmFieldSetup("WALL");
+            awaitControl(otherL, "CONFIRM_FIELD_SETUP");
+            awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
+
+            drawer.confirmFieldSetup("WALL");
+            awaitControl(drawerL, "CONFIRM_FIELD_SETUP");
+            ModeRoomState ready = awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.READY);
+            awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.READY);
+            assertTrue(ready.fieldRevision() > wallDrawing.fieldRevision());
+        } finally {
+            c1.close();
+            c2.close();
+        }
+    }
+
     private static ModeRoomState awaitRoom(TestListener l, Predicate<ModeRoomState> predicate) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < until) {
@@ -335,13 +430,19 @@ public class ModeNetworkIntegrationTest {
     }
 
     private static void awaitControl(TestListener l, String action) throws Exception {
+        awaitControlStatus(l, action, ControlStatus.State.SUCCEEDED);
+    }
+
+    private static ControlStatus awaitControlStatus(TestListener l, String action, ControlStatus.State expected)
+            throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
         while (System.nanoTime() < until) {
             ControlStatus status = l.controls.poll(100, TimeUnit.MILLISECONDS);
-            if (status != null && action.equals(status.action) && status.state == ControlStatus.State.SUCCEEDED) {
-                return;
+            if (status != null && action.equals(status.action) && status.state == expected) {
+                return status;
             }
         }
-        fail("Expected SUCCEEDED ACK for " + action + "; errors=" + l.errors);
+        fail("Expected " + expected + " ACK for " + action + "; errors=" + l.errors);
+        return null;
     }
 }

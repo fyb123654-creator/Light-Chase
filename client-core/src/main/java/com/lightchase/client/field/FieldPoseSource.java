@@ -10,7 +10,7 @@ import com.lightchase.contracts.field.FieldPoseFrame;
  * <p>Nothing else in the client knows how a pose is produced. That is what lets the whole field UI
  * be developed and asserted before any sensor exists.
  */
-interface FieldPoseSource {
+public interface FieldPoseSource {
 
     /** Begins tracking against a named physical reference (the printed image). */
     void start(String referenceId);
@@ -26,4 +26,15 @@ interface FieldPoseSource {
 
     /** The most recent sample. Never null, but its {@code tracking} flag may be false. */
     FieldPoseFrame latest();
+
+    /** True when the platform fell back to manual control (e.g. ARCore unavailable or unpermitted). */
+    default boolean isManualFallback() {
+        return false;
+    }
+
+    /** Optional 2D step nudge (in metres) supported when {@link #isManualFallback()} is true. */
+    default void nudgeManual(double dxMetres, double dyMetres) {}
+
+    /** Optional yaw nudge (in radians) supported when {@link #isManualFallback()} is true. */
+    default void turnManual(double deltaRad) {}
 }

@@ -1,0 +1,229 @@
+package com.lightchase.android;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.opengl.GLES11Ext;
+import android.opengl.GLES20;
+import com.google.ar.core.Anchor;
+import com.google.ar.core.ArCoreApk;
+import com.google.ar.core.Camera;
+import com.google.ar.core.Config;
+import com.google.ar.core.Frame;
+import com.google.ar.core.Pose;
+import com.google.ar.core.Session;
+import com.google.ar.core.TrackingState;
+import com.google.ar.core.exceptions.CameraNotAvailableException;
+import com.google.ar.core.exceptions.NotTrackingException;
+import com.google.ar.core.exceptions.UnavailableException;
+import com.lightchase.client.field.FieldPoseSampler;
+import com.lightchase.client.field.FieldPoseSource;
+import com.lightchase.client.field.FieldPoseTransform;
+import com.lightchase.client.field.FloorPoseMath;
+import com.lightchase.client.field.ManualPoseSource;
+import com.lightchase.contracts.Role;
+import com.lightchase.contracts.field.FieldPoseFrame;
+import java.util.Objects;
+
+/**
+ * Android ARCore {@link FieldPoseSource} using a start-point floor {@link Anchor}, with
+ * automatic fallback to {@link ManualPoseSource} when ARCore or camera permission is unavailable.
+ */
+public final class AndroidFieldPoseSource implements FieldPoseSource {
+    private static final long NO_TRACKING_FALLBACK_NS = 10_000_000_000L;
+
+    private final Activity activity;
+    private final FieldPoseSampler sampler = new FieldPoseSampler(FieldPoseTransform.identity(), 500);
+    private final ManualPoseSource manualFallback = new ManualPoseSource();
+
+    private Session session;
+    private Anchor originAnchor;
+    private boolean installPrompted;
+    private boolean started;
+    private boolean alignmentRequested;
+    private boolean fallbackActive;
+    private boolean cameraTextureAttached;
+    private int cameraTextureId;
+    private long waitingTrackingSinceNs;
+    private Role role;
+
+    public AndroidFieldPoseSource(Activity activity) {
+        this.activity = Objects.requireNonNull(activity, "activity");
+    }
+
+    /** Resumes or initializes ARCore on Android activity resume; falls back cleanly on error. */
+    public synchronized void onResume() {
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            fallbackActive = true;
+            return;
+        }
+        try {
+            ArCoreApk.InstallStatus install = ArCoreApk.getInstance().requestInstall(activity, !installPrompted);
+            installPrompted = true;
+            if (install == ArCoreApk.InstallStatus.INSTALL_REQUESTED) {
+                return;
+            }
+            ArCoreApk.Availability availability = ArCoreApk.getInstance().checkAvailability(activity);
+            if (availability.isUnsupported()) {
+                fallbackActive = true;
+                return;
+            }
+            if (session == null) {
+                Session created = new Session(activity);
+                Config config = new Config(created);
+                config.setPlaneFindingMode(Config.PlaneFindingMode.HORIZONTAL);
+                config.setDepthMode(Config.DepthMode.DISABLED);
+                config.setCloudAnchorMode(Config.CloudAnchorMode.DISABLED);
+                config.setLightEstimationMode(Config.LightEstimationMode.DISABLED);
+                created.configure(config);
+                session = created;
+                cameraTextureAttached = false;
+            }
+            session.resume();
+            fallbackActive = false;
+            waitingTrackingSinceNs = System.nanoTime();
+        } catch (UnavailableException | CameraNotAvailableException | RuntimeException ex) {
+            closeSessionLocked();
+            fallbackActive = true;
+        }
+    }
+
+    /** Pauses ARCore session during activity pause. */
+    public synchronized void onPause() {
+        if (session != null) {
+            try {
+                session.pause();
+            } catch (RuntimeException ignored) {}
+        }
+    }
+
+    /** Releases ARCore anchor and session resources on destroy. */
+    public synchronized void onDestroy() {
+        closeSessionLocked();
+    }
+
+    @Override
+    public synchronized void start(String referenceId) {
+        started = true;
+        waitingTrackingSinceNs = System.nanoTime();
+        manualFallback.start(referenceId);
+    }
+
+    @Override
+    public synchronized void setRole(Role role) {
+        this.role = role;
+        manualFallback.setRole(role);
+    }
+
+    @Override
+    public synchronized void requestAlignment() {
+        alignmentRequested = true;
+        waitingTrackingSinceNs = System.nanoTime();
+        manualFallback.requestAlignment();
+    }
+
+    @Override
+    public synchronized void stop() {
+        started = false;
+        alignmentRequested = false;
+        detachOriginAnchorLocked();
+        manualFallback.stop();
+    }
+
+    @Override
+    public synchronized boolean isManualFallback() {
+        return fallbackActive;
+    }
+
+    @Override
+    public synchronized void nudgeManual(double dxMetres, double dyMetres) {
+        manualFallback.nudgeManual(dxMetres, dyMetres);
+    }
+
+    @Override
+    public synchronized void turnManual(double deltaRad) {
+        manualFallback.turnManual(deltaRad);
+    }
+
+    @Override
+    public synchronized FieldPoseFrame latest() {
+        if (!started) {
+            return new FieldPoseFrame(false, null, null, null, null);
+        }
+        if (fallbackActive || session == null) {
+            return manualFallback.latest();
+        }
+        try {
+            attachCameraTextureIfNeededLocked();
+            Frame frame = session.update();
+            Camera camera = frame.getCamera();
+            long sampleMs = frame.getTimestamp() / 1_000_000L;
+            long nowMs = System.nanoTime() / 1_000_000L;
+
+            if (camera.getTrackingState() != TrackingState.TRACKING) {
+                return checkTimeoutOrNonTrackingLocked(sampleMs, nowMs);
+            }
+            if (alignmentRequested) {
+                try {
+                    detachOriginAnchorLocked();
+                    originAnchor = session.createAnchor(camera.getPose());
+                    alignmentRequested = false;
+                } catch (NotTrackingException retryNextFrame) {
+                    return checkTimeoutOrNonTrackingLocked(sampleMs, nowMs);
+                }
+            }
+            if (originAnchor == null || originAnchor.getTrackingState() != TrackingState.TRACKING) {
+                return checkTimeoutOrNonTrackingLocked(sampleMs, nowMs);
+            }
+            waitingTrackingSinceNs = System.nanoTime();
+            Pose rel = originAnchor.getPose().inverse().compose(camera.getPose());
+            float[] fwd = rel.rotateVector(new float[]{0f, 0f, -1f});
+            FloorPoseMath.FloorPose floor = FloorPoseMath.project(rel.tx(), rel.tz(), fwd[0], fwd[2]);
+            Double heading = role == Role.POLICE ? floor.headingRad() : null;
+            return sampler.sample(true, floor.x(), floor.y(), sampleMs, heading, sampleMs, nowMs);
+        } catch (CameraNotAvailableException | RuntimeException ex) {
+            closeSessionLocked();
+            fallbackActive = true;
+            return manualFallback.latest();
+        }
+    }
+
+    private FieldPoseFrame checkTimeoutOrNonTrackingLocked(long sampleMs, long nowMs) {
+        if (System.nanoTime() - waitingTrackingSinceNs >= NO_TRACKING_FALLBACK_NS) {
+            fallbackActive = true;
+            return manualFallback.latest();
+        }
+        return sampler.sample(false, 0.0, 0.0, sampleMs, null, sampleMs, nowMs);
+    }
+
+    private void attachCameraTextureIfNeededLocked() {
+        if (cameraTextureAttached || session == null) return;
+        int[] tex = new int[1];
+        GLES20.glGenTextures(1, tex, 0);
+        cameraTextureId = tex[0];
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cameraTextureId);
+        session.setCameraTextureName(cameraTextureId);
+        cameraTextureAttached = true;
+    }
+
+    private void detachOriginAnchorLocked() {
+        if (originAnchor != null) {
+            try {
+                originAnchor.detach();
+            } catch (RuntimeException ignored) {}
+            originAnchor = null;
+        }
+    }
+
+    private void closeSessionLocked() {
+        detachOriginAnchorLocked();
+        if (session != null) {
+            try {
+                session.close();
+            } catch (RuntimeException ignored) {}
+            session = null;
+        }
+        cameraTextureAttached = false;
+        cameraTextureId = 0;
+    }
+}

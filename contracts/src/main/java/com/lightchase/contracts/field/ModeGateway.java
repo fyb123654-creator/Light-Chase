@@ -11,6 +11,12 @@ public interface ModeGateway {
 
     void submitMap(long baseFieldRevision, FieldMapDraft draft);
 
+    default void sendDrawPreview(FieldDrawPreview preview) {}
+
+    default void confirmFieldSetup(String stage) {}
+
+    default void restartFieldDraw() {}
+
     void selectRole(Role role);
 
     void setReady(boolean ready);

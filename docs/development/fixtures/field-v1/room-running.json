@@ -183,6 +183,8 @@
     },
     "matchId": "field-demo-01",
     "countdownRemainingMs": 0,
+    "setupStage": "READY",
+    "setupDrawerId": "p-police",
     "players": [
       {
         "playerId": "p-police",

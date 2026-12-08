@@ -18,6 +18,7 @@ import com.lightchase.contracts.field.DoorGap;
 import com.lightchase.contracts.field.ExitSite;
 import com.lightchase.contracts.field.FieldBeam;
 import com.lightchase.contracts.field.FieldBlock;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldGeometry;
 import com.lightchase.contracts.field.FieldGround;
 import com.lightchase.contracts.field.FieldIntentBody;
@@ -29,6 +30,7 @@ import com.lightchase.contracts.field.FieldPoseBody;
 import com.lightchase.contracts.field.FieldReady;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSelf;
+import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.FieldTarget;
 import com.lightchase.contracts.field.FieldThief;
@@ -62,16 +64,19 @@ import java.util.Set;
 public final class ModeWireCodec {
     private static final Set<String> CLIENT_TYPES = names(
             "HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY", "SET_MODE",
-            "SUBMIT_FIELD_MAP", "FIELD_POSE", "FIELD_INTENT", "INPUT",
+            "SUBMIT_FIELD_MAP", "FIELD_DRAW_PREVIEW", "CONFIRM_FIELD_SETUP", "RESTART_FIELD_DRAW",
+            "FIELD_POSE", "FIELD_INTENT", "INPUT",
             "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK");
 
     private static final Set<String> SERVER_TYPES = names(
             "WELCOME", "ACK", "ERROR", "ROOM_STATE",
+            "FIELD_DRAW_PREVIEW",
             "SNAPSHOT", "FIELD_SNAPSHOT", "GAME_OVER", "PONG");
 
     private static final Set<String> CONTROL_ACTIONS = names(
             "HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY",
-            "SET_MODE", "SUBMIT_FIELD_MAP", "LEAVE_ROOM", "RETURN_LOBBY");
+            "SET_MODE", "SUBMIT_FIELD_MAP", "CONFIRM_FIELD_SETUP", "RESTART_FIELD_DRAW",
+            "LEAVE_ROOM", "RETURN_LOBBY");
 
     private static final Set<String> MATCH_ACTIONS = names(
             "FIELD_INTENT", "INPUT", "RETURN_LOBBY", "RESULT_ACK");
@@ -81,6 +86,7 @@ public final class ModeWireCodec {
             "ModeRoomState.fieldMap",
             "ModeRoomState.fieldRules",
             "ModeRoomState.matchId",
+            "ModeRoomState.setupDrawerId",
             "ModeRoomPlayer.role",
             "ModeRoomPlayer.fieldReady",
             "FieldSelf.position",
@@ -160,6 +166,15 @@ public final class ModeWireCodec {
                 SubmitFieldMapBody body = body(m, SubmitFieldMapBody.class);
                 if (body.baseFieldRevision() < 0) bad();
             }
+            case "FIELD_DRAW_PREVIEW" -> {
+                FieldDrawPreview preview = body(m, FieldDrawPreview.class);
+                validateDrawPreview(preview);
+            }
+            case "CONFIRM_FIELD_SETUP" -> {
+                WireCodec.exactFields(b, "stage");
+                oneOf(b, "stage", "BOUNDARY", "WALL");
+            }
+            case "RESTART_FIELD_DRAW" -> WireCodec.exactFields(b);
             case "FIELD_POSE" -> {
                 FieldPoseBody pose = body(m, FieldPoseBody.class);
                 validatePoseBody(pose);
@@ -229,6 +244,11 @@ public final class ModeWireCodec {
                 correlation(m, false, false);
                 ModeRoomState room = body(m, ModeRoomState.class);
                 validateRoomState(room);
+            }
+            case "FIELD_DRAW_PREVIEW" -> {
+                correlation(m, false, false);
+                FieldDrawPreview preview = body(m, FieldDrawPreview.class);
+                validateDrawPreview(preview);
             }
             case "SNAPSHOT" -> {
                 correlation(m, false, true);
@@ -301,6 +321,12 @@ public final class ModeWireCodec {
         }
     }
 
+    private static void validateDrawPreview(FieldDrawPreview preview) {
+        if (preview.fieldRevision() < 0) bad();
+        if (!"BOUNDARY".equals(preview.stage()) && !"WALL".equals(preview.stage())) bad();
+        if (preview.trail().size() > 2000) bad();
+    }
+
     private static void validateRoomState(ModeRoomState room) {
         if (room.roomId().trim().isEmpty() || room.revision() < 0
                 || room.modeRevision() < 0 || room.fieldRevision() < 0) {
@@ -311,6 +337,8 @@ public final class ModeWireCodec {
                 || room.classicConfigHash().trim().isEmpty()) {
             bad();
         }
+        if (room.setupStage() == null) bad();
+        if (room.setupDrawerId() != null && room.setupDrawerId().trim().isEmpty()) bad();
         boolean inMatch = room.phase() == RoomPhase.RUNNING || room.phase() == RoomPhase.FINISHED;
         if (inMatch != (room.matchId() != null)) bad();
         if (room.matchId() != null && room.matchId().trim().isEmpty()) bad();
@@ -319,6 +347,7 @@ public final class ModeWireCodec {
         }
         if (room.mode() == GameMode.CLASSIC) {
             if (room.fieldMap() != null || room.fieldRules() != null) bad();
+            if (room.setupStage() != FieldSetupStage.NONE || room.setupDrawerId() != null) bad();
             for (ModeRoomPlayer p : room.players()) {
                 if (p.fieldReady() != null) bad();
             }

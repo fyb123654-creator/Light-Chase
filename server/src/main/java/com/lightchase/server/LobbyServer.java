@@ -2,6 +2,7 @@ package com.lightchase.server;
 
 import com.google.gson.JsonObject;
 import com.lightchase.contracts.*;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldGeometry;
 import com.lightchase.contracts.field.FieldGeometryService;
 import com.lightchase.contracts.field.FieldLivePose;
@@ -13,6 +14,7 @@ import com.lightchase.contracts.field.FieldMatchEngineFactory;
 import com.lightchase.contracts.field.FieldPoseBody;
 import com.lightchase.contracts.field.FieldReady;
 import com.lightchase.contracts.field.FieldRules;
+import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.field.ModeProtocol;
 import com.lightchase.contracts.field.ModeRoomPlayer;
@@ -50,6 +52,7 @@ public final class LobbyServer extends WebSocketServer {
     private static final int MAX_CONTROL_RESULTS = 128;
     private static final int MAX_OUTBOUND_CONTROL = 64;
     private static final int MAX_INBOUND_MESSAGES = 128;
+    private static final int MAX_PREVIEW_PER_SEC = 30;
 
     /** Only transport admission uses atomics; session/game state stays on the logic thread. */
     private static final class InboundAdmission {
@@ -80,6 +83,7 @@ public final class LobbyServer extends WebSocketServer {
     private final LongSupplier clock;
     private final MatchEngineFactory engineFactory;
     private final boolean automaticTimeouts;
+    private final Random random = new Random();
     // All session/room mutation and timeout checks execute on this one thread.
     private final ScheduledExecutorService logic = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "lightchase-lobby-logic");
@@ -106,8 +110,8 @@ public final class LobbyServer extends WebSocketServer {
         boolean welcomed, ready, departing, suspect, healthBroadcastPending;
         boolean returned, resultAcked;
         long lastGameOverSentAt;
-        long inputWindowStart, controlWindowStart;
-        int inputCount, controlCount;
+        long inputWindowStart, controlWindowStart, previewWindowStart;
+        int inputCount, controlCount, previewCount;
         Long inputViolationStart, controlViolationStart;
         final Deque<OutboundMessage> controlQueue = new ArrayDeque<>();
         OutboundMessage pendingSnapshot;
@@ -121,7 +125,7 @@ public final class LobbyServer extends WebSocketServer {
         Long lastStaleMatchReport;
         Session(long now) {
             openedAt = lastPacket = now;
-            inputWindowStart = controlWindowStart = now;
+            inputWindowStart = controlWindowStart = previewWindowStart = now;
         }
     }
 
@@ -151,6 +155,8 @@ public final class LobbyServer extends WebSocketServer {
         long modeRevision;
         long fieldRevision;
         FieldMap fieldMap;
+        FieldSetupStage setupStage = FieldSetupStage.NONE;
+        String setupDrawerId;
         long countdownStartedAt, countdownBroadcastAt;
         int countdownRemainingMs;
         String matchId;
@@ -379,6 +385,10 @@ public final class LobbyServer extends WebSocketServer {
                 fieldIntent(connection, session, message);
                 return;
             }
+            if (dualMode && "FIELD_DRAW_PREVIEW".equals(message.type)) {
+                fieldDrawPreview(connection, session, message);
+                return;
+            }
             if ("RESULT_ACK".equals(message.type)) {
                 resultAck(connection, session, message);
                 return;
@@ -435,6 +445,14 @@ public final class LobbyServer extends WebSocketServer {
                 if (dualMode) submitFieldMap(connection, session, message);
                 else reject(connection, session, message, "INVALID_PHASE", "Action is unavailable in this phase", false);
                 break;
+            case "CONFIRM_FIELD_SETUP":
+                if (dualMode) confirmFieldSetup(connection, session, message);
+                else reject(connection, session, message, "INVALID_PHASE", "Action is unavailable in this phase", false);
+                break;
+            case "RESTART_FIELD_DRAW":
+                if (dualMode) restartFieldDraw(connection, session, message);
+                else reject(connection, session, message, "INVALID_PHASE", "Action is unavailable in this phase", false);
+                break;
             case "HEARTBEAT":
                 validPacket(connection, session);
                 flushHealth(session);
@@ -486,6 +504,201 @@ public final class LobbyServer extends WebSocketServer {
             session.lastStaleInputReport = now;
         }
         reject(connection, session, message, error, "Input was not accepted", false);
+    }
+
+    private void fieldDrawPreview(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) return;
+        Room room = rooms.get(session.roomId);
+        if (room == null || room.mode != GameMode.FIELD || room.phase != RoomPhase.LOBBY) return;
+        long now = clock.getAsLong();
+        if (now - session.previewWindowStart >= 1000) {
+            session.previewWindowStart = now;
+            session.previewCount = 0;
+        }
+        session.previewCount++;
+        if (session.previewCount > MAX_PREVIEW_PER_SEC) {
+            return; // Silently drop excess preview packets; never close or return ERROR.
+        }
+        FieldDrawPreview preview = modeCodec.body(message, FieldDrawPreview.class);
+        if (preview.fieldRevision() != room.fieldRevision) {
+            return;
+        }
+        validPacket(connection, session);
+        for (WebSocket peer : new ArrayList<>(room.members)) {
+            if (peer == connection) continue;
+            Session peerSession = sessions.get(peer);
+            if (peerSession != null) {
+                send(peer, peerSession, "FIELD_DRAW_PREVIEW", null, null, preview);
+            }
+        }
+    }
+
+    private void confirmFieldSetup(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        Room room = rooms.get(session.roomId);
+        if (room.mode != GameMode.FIELD) {
+            reject(connection, session, message, "WRONG_MODE", "Field setup requires FIELD mode", false);
+            return;
+        }
+        if (room.phase != RoomPhase.LOBBY) {
+            reject(connection, session, message, "INVALID_PHASE", "Field setup can only be confirmed in LOBBY", false);
+            return;
+        }
+        if (room.members.size() != 2 || room.setupDrawerId == null) {
+            reject(connection, session, message, "INVALID_STAGE", "Two players are required for field setup", false);
+            return;
+        }
+        String stage = WireCodec.string(message.body, "stage");
+        boolean isBoundaryDrawer = Objects.equals(session.playerId, room.setupDrawerId);
+        switch (stage) {
+            case "BOUNDARY" -> {
+                if (room.setupStage == FieldSetupStage.BOUNDARY_DRAWING
+                        || room.setupStage == FieldSetupStage.BOUNDARY_REVIEW) {
+                    if (!isBoundaryDrawer) {
+                        reject(connection, session, message, "INVALID_STAGE",
+                                "Waiting for boundary drawer confirmation", false);
+                        return;
+                    }
+                    room.setupStage = FieldSetupStage.BOUNDARY_CONFIRMING;
+                } else if (room.setupStage == FieldSetupStage.BOUNDARY_CONFIRMING) {
+                    if (isBoundaryDrawer) {
+                        reject(connection, session, message, "INVALID_STAGE",
+                                "Waiting for peer boundary confirmation", false);
+                        return;
+                    }
+                    room.setupStage = FieldSetupStage.WALL_DRAWING;
+                    room.fieldRevision++;
+                } else {
+                    reject(connection, session, message, "INVALID_STAGE",
+                            "Cannot confirm BOUNDARY in stage " + room.setupStage, false);
+                    return;
+                }
+            }
+            case "WALL" -> {
+                if (room.setupStage == FieldSetupStage.WALL_DRAWING
+                        || room.setupStage == FieldSetupStage.WALL_REVIEW) {
+                    if (isBoundaryDrawer) {
+                        reject(connection, session, message, "INVALID_STAGE",
+                                "Waiting for wall drawer confirmation", false);
+                        return;
+                    }
+                    room.setupStage = FieldSetupStage.WALL_CONFIRMING;
+                } else if (room.setupStage == FieldSetupStage.WALL_CONFIRMING) {
+                    if (!isBoundaryDrawer) {
+                        reject(connection, session, message, "INVALID_STAGE",
+                                "Waiting for peer wall confirmation", false);
+                        return;
+                    }
+                    room.setupStage = FieldSetupStage.READY;
+                    room.fieldRevision++;
+                    if (room.fieldMap != null) {
+                        FieldMapDraft canonical = FieldMapCanonicalizer.canonicalize(room.fieldMap.map());
+                        String mapHash = FieldMapCanonicalizer.sha256Hex(canonical);
+                        room.fieldMap = new FieldMap(canonical, mapHash, room.fieldMap.geometry());
+                    }
+                } else {
+                    reject(connection, session, message, "INVALID_STAGE",
+                            "Cannot confirm WALL in stage " + room.setupStage, false);
+                    return;
+                }
+            }
+            default -> {
+                reject(connection, session, message, "INVALID_STAGE", "Unknown setup stage", false);
+                return;
+            }
+        }
+        room.revision++;
+        ack(connection, session, message);
+        broadcastRoom(session.roomId);
+    }
+
+    private void restartFieldDraw(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        Room room = rooms.get(session.roomId);
+        if (room.mode != GameMode.FIELD) {
+            reject(connection, session, message, "WRONG_MODE", "Field setup requires FIELD mode", false);
+            return;
+        }
+        if (room.phase != RoomPhase.LOBBY) {
+            reject(connection, session, message, "INVALID_PHASE", "Field setup can only be restarted in LOBBY", false);
+            return;
+        }
+        switch (room.setupStage) {
+            case BOUNDARY_DRAWING, BOUNDARY_REVIEW, BOUNDARY_CONFIRMING -> {
+                room.setupStage = FieldSetupStage.BOUNDARY_DRAWING;
+                clearDrawPreview(room, "BOUNDARY");
+            }
+            case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> {
+                room.setupStage = FieldSetupStage.WALL_DRAWING;
+                clearDrawPreview(room, "WALL");
+            }
+            default -> {
+                reject(connection, session, message, "INVALID_STAGE",
+                        "Cannot restart drawing in stage " + room.setupStage, false);
+                return;
+            }
+        }
+        room.revision++;
+        ack(connection, session, message);
+        broadcastRoom(session.roomId);
+    }
+
+    private void seedFieldSetupIfReady(Room room, boolean forceReseed) {
+        if (!dualMode || room.mode != GameMode.FIELD || room.phase != RoomPhase.LOBBY) {
+            if (room.mode != GameMode.FIELD) {
+                room.setupStage = FieldSetupStage.NONE;
+                room.setupDrawerId = null;
+            }
+            return;
+        }
+        if (room.members.size() < 2) {
+            room.setupStage = FieldSetupStage.NONE;
+            room.setupDrawerId = null;
+            return;
+        }
+        if (forceReseed || room.setupStage == FieldSetupStage.NONE
+                || room.setupDrawerId == null || !hasMemberPlayer(room, room.setupDrawerId)) {
+            Session picked = sessions.get(room.members.get(random.nextInt(room.members.size())));
+            room.setupDrawerId = picked != null ? picked.playerId : null;
+            room.setupStage = room.setupDrawerId != null
+                    ? FieldSetupStage.BOUNDARY_DRAWING
+                    : FieldSetupStage.NONE;
+        }
+    }
+
+    private boolean hasMemberPlayer(Room room, String playerId) {
+        if (playerId == null) return false;
+        for (WebSocket peer : room.members) {
+            Session s = sessions.get(peer);
+            if (s != null && playerId.equals(s.playerId)) return true;
+        }
+        return false;
+    }
+
+    private void clearDrawPreview(Room room, String stage) {
+        if (stage == null || room.members.isEmpty()) return;
+        FieldDrawPreview clear = new FieldDrawPreview(room.fieldRevision, stage, List.of());
+        for (WebSocket peer : new ArrayList<>(room.members)) {
+            Session s = sessions.get(peer);
+            if (s != null) {
+                send(peer, s, "FIELD_DRAW_PREVIEW", null, null, clear);
+            }
+        }
+    }
+
+    private static String previewStageName(FieldSetupStage stage) {
+        if (stage == null) return null;
+        return switch (stage) {
+            case BOUNDARY_DRAWING, BOUNDARY_REVIEW, BOUNDARY_CONFIRMING -> "BOUNDARY";
+            case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> "WALL";
+            default -> null;
+        };
     }
 
     private void useItem(WebSocket connection, Session session, WireCodec.Message message) {
@@ -807,6 +1020,7 @@ public final class LobbyServer extends WebSocketServer {
             if (dualMode && room.mode == GameMode.FIELD) {
                 room.fieldMap = null;
                 room.fieldRevision++;
+                seedFieldSetupIfReady(room, true);
             }
             for (WebSocket peer : room.members) {
                 Session s = sessions.get(peer);
@@ -862,6 +1076,7 @@ public final class LobbyServer extends WebSocketServer {
                 room.hostPlayerId = session.playerId;
             }
             room.members.add(connection);
+            seedFieldSetupIfReady(room, false);
             room.revision++;
             session.roomId = id;
             session.poseTracker.clearSample();
@@ -898,6 +1113,7 @@ public final class LobbyServer extends WebSocketServer {
         room.fieldRevision++;
         room.fieldMap = null;
         clearPreparation(room);
+        seedFieldSetupIfReady(room, true);
         for (WebSocket peer : room.members) {
             Session s = sessions.get(peer);
             if (s != null) {
@@ -951,6 +1167,7 @@ public final class LobbyServer extends WebSocketServer {
         }
         room.fieldMap = new FieldMap(canonical, mapHash, geometry);
         room.fieldRevision++;
+        room.setupStage = FieldSetupStage.READY;
         clearPreparation(room);
         for (WebSocket peer : room.members) {
             Session s = sessions.get(peer);
@@ -1454,6 +1671,12 @@ public final class LobbyServer extends WebSocketServer {
             } else {
                 session.pendingSnapshot = new OutboundMessage(type, requestId, matchId, body);
             }
+        } else if ("FIELD_DRAW_PREVIEW".equals(type)
+                && body instanceof FieldDrawPreview preview
+                && !preview.trail().isEmpty()
+                && isBuffered(connection)) {
+            // Coalesce/skip buffered non-empty live preview frames rather than overflowing control queue.
+            return;
         } else {
             if (outboundQueueSize(connection) >= MAX_OUTBOUND_CONTROL) {
                 log.warn("[BACKPRESSURE] Outbound control queue overflow (>= {}) for playerId={}, closing connection",
@@ -1512,7 +1735,9 @@ public final class LobbyServer extends WebSocketServer {
                 room.mode == GameMode.FIELD ? fieldRules : null,
                 room.matchId,
                 room.countdownRemainingMs,
-                players);
+                players,
+                room.mode == GameMode.FIELD ? room.setupStage : FieldSetupStage.NONE,
+                room.mode == GameMode.FIELD ? room.setupDrawerId : null);
     }
 
     private void sendRoom(WebSocket connection, Session session) {
@@ -1585,15 +1810,26 @@ public final class LobbyServer extends WebSocketServer {
         }
         if (room.phase == RoomPhase.LOBBY || room.phase == RoomPhase.COUNTDOWN) {
             clearPreparation(room);
-            if (dualMode && room.mode == GameMode.FIELD && hostTransferred) {
-                room.fieldMap = null;
-                room.fieldRevision++;
-                for (WebSocket peer : room.members) {
-                    Session s = sessions.get(peer);
-                    if (s != null) {
-                        s.poseTracker.clearSample();
-                        s.lastFieldReady = null;
+            FieldSetupStage previousSetup = room.setupStage;
+            if (dualMode && room.mode == GameMode.FIELD) {
+                clearDrawPreview(room, previewStageName(previousSetup));
+                if (hostTransferred) {
+                    room.fieldMap = null;
+                    room.fieldRevision++;
+                    room.setupStage = FieldSetupStage.NONE;
+                    room.setupDrawerId = null;
+                    for (WebSocket peer : room.members) {
+                        Session s = sessions.get(peer);
+                        if (s != null) {
+                            s.poseTracker.clearSample();
+                            s.lastFieldReady = null;
+                        }
                     }
+                } else if (room.members.size() < 2 && room.setupStage != FieldSetupStage.READY) {
+                    room.setupStage = FieldSetupStage.NONE;
+                    room.setupDrawerId = null;
+                } else if (Objects.equals(room.setupDrawerId, session.playerId)) {
+                    room.setupDrawerId = room.hostPlayerId;
                 }
             }
             room.revision++;
@@ -1619,6 +1855,18 @@ public final class LobbyServer extends WebSocketServer {
         }
         if (session.welcomed && !session.departing && !session.suspect && now - session.lastPacket >= SUSPECT_MS) {
             session.suspect = true;
+            if (dualMode && session.roomId != null) {
+                Room room = rooms.get(session.roomId);
+                if (room != null && room.mode == GameMode.FIELD && room.phase == RoomPhase.LOBBY) {
+                    if (room.setupStage == FieldSetupStage.BOUNDARY_CONFIRMING) {
+                        room.setupStage = FieldSetupStage.BOUNDARY_DRAWING;
+                        clearDrawPreview(room, "BOUNDARY");
+                    } else if (room.setupStage == FieldSetupStage.WALL_CONFIRMING) {
+                        room.setupStage = FieldSetupStage.WALL_DRAWING;
+                        clearDrawPreview(room, "WALL");
+                    }
+                }
+            }
             broadcastHealth(session);
         }
         return false;

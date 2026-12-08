@@ -12,6 +12,7 @@ import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.RoomPlayer;
 import com.lightchase.contracts.RoomState;
 import com.lightchase.contracts.SessionInfo;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldIntentBody;
 import com.lightchase.contracts.field.FieldIntentFrame;
 import com.lightchase.contracts.field.FieldMapDraft;
@@ -334,6 +335,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
             switch (m.type) {
                 case "WELCOME" -> handleWelcome(m);
                 case "ROOM_STATE" -> handleRoomState(m);
+                case "FIELD_DRAW_PREVIEW" -> handleDrawPreview(m);
                 case "SNAPSHOT" -> handleClassicSnapshot(m);
                 case "FIELD_SNAPSHOT" -> handleFieldSnapshot(m);
                 case "GAME_OVER" -> handleGameOver(m);
@@ -435,6 +437,19 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
         notifyRoom(room);
     }
 
+    private void handleDrawPreview(WireCodec.Message m) {
+        if (snapshotRoom == null
+                || snapshotRoom.mode() != GameMode.FIELD
+                || snapshotRoom.phase() != RoomPhase.LOBBY) {
+            return;
+        }
+        FieldDrawPreview preview = codec.body(m, FieldDrawPreview.class);
+        if (preview.fieldRevision() != snapshotRoom.fieldRevision()) {
+            return;
+        }
+        notifyDrawPreview(preview);
+    }
+
     private void handleClassicSnapshot(WireCodec.Message m) {
         if (resultId == null && snapshotRoom != null
                 && snapshotRoom.mode() == GameMode.CLASSIC
@@ -520,6 +535,31 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
     public synchronized void submitMap(long baseFieldRevision, FieldMapDraft draft) {
         if (draft == null) return;
         sendControl("SUBMIT_FIELD_MAP", new ModeWireCodec.SubmitFieldMapBody(baseFieldRevision, draft), null);
+    }
+
+    @Override
+    public synchronized void sendDrawPreview(FieldDrawPreview preview) {
+        if (preview == null || suspect || closed || socket == null || !socket.isOpen()) return;
+        if (snapshotRoom == null
+                || snapshotRoom.mode() != GameMode.FIELD
+                || snapshotRoom.phase() != RoomPhase.LOBBY) {
+            return;
+        }
+        if (preview.fieldRevision() != snapshotRoom.fieldRevision()) {
+            return;
+        }
+        send("FIELD_DRAW_PREVIEW", null, null, preview);
+    }
+
+    @Override
+    public synchronized void confirmFieldSetup(String stage) {
+        if (!"BOUNDARY".equals(stage) && !"WALL".equals(stage)) return;
+        sendControl("CONFIRM_FIELD_SETUP", map("stage", stage), null);
+    }
+
+    @Override
+    public synchronized void restartFieldDraw() {
+        sendControl("RESTART_FIELD_DRAW", map(), null);
     }
 
     @Override
@@ -835,6 +875,12 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
     private void notifyRoom(ModeRoomState s) {
         if (listener != null) {
             try { listener.onRoom(s); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyDrawPreview(FieldDrawPreview p) {
+        if (listener != null) {
+            try { listener.onDrawPreview(p); } catch (Throwable ignored) {}
         }
     }
 

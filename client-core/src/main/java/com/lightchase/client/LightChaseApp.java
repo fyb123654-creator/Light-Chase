@@ -119,8 +119,11 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** Builds the field transport per connection; null when this build has none. */
     private final java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
             modeGatewayFactory;
+    /** Optional platform pose source (e.g. Android ARCore + manual fallback). */
+    private final com.lightchase.client.field.FieldPoseSource poseSource;
     /** The live field transport, or null while the session is classic. */
     private com.lightchase.contracts.field.ModeGateway modeGateway;
+    private long lastFieldPoseSentAtMs;
     /** The last field room the server reported; the field page reads its host and floor from it. */
     private com.lightchase.contracts.field.ModeRoomState fieldRoom;
     /** Snapshot counter, so a late frame from a previous match can be recognised and dropped. */
@@ -393,11 +396,21 @@ public final class LightChaseApp extends ApplicationAdapter {
                          LanPermission permission,
                          java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
                                  modeGatewayFactory) {
+        this(offlineGateway, lanGatewayFactory, permission, modeGatewayFactory, null);
+    }
+
+    public LightChaseApp(ClientGateway offlineGateway,
+                         java.util.function.Supplier<ClientGateway> lanGatewayFactory,
+                         LanPermission permission,
+                         java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
+                                 modeGatewayFactory,
+                         com.lightchase.client.field.FieldPoseSource poseSource) {
         this.offlineGateway = offlineGateway;
         this.gateway = offlineGateway;
         this.lanGatewayFactory = lanGatewayFactory;
         this.permission = permission;
         this.modeGatewayFactory = modeGatewayFactory;
+        this.poseSource = poseSource;
     }
 
     /**
@@ -410,7 +423,12 @@ public final class LightChaseApp extends ApplicationAdapter {
                     LightChaseApp.this.session = session;   // identity is the same concept in both modes
                 }
 
-                @Override public void onControl(com.lightchase.contracts.ControlStatus status) { }
+                @Override public void onControl(com.lightchase.contracts.ControlStatus status) {
+                    if (status != null && status.state == com.lightchase.contracts.ControlStatus.State.FAILED) {
+                        String msg = status.errorCode == null ? status.action + " FAILED" : status.errorCode;
+                        callbacks.add(() -> errorText = msg);
+                    }
+                }
 
                 @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
                     // The classic session keeps its own connection state; the field transport only
@@ -422,6 +440,19 @@ public final class LightChaseApp extends ApplicationAdapter {
 
                 @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
                     fieldRoom = room;
+                }
+
+                @Override public void onDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
+                    if (preview == null || preview.trail().isEmpty()) {
+                        callbacks.add(() -> fieldDemo.acceptPreview(java.util.List.of()));
+                        return;
+                    }
+                    java.util.List<com.lightchase.contracts.field.PointMm> pts =
+                            new java.util.ArrayList<>(preview.trail().size());
+                    for (com.lightchase.contracts.field.PointM p : preview.trail()) {
+                        pts.add(com.lightchase.client.field.FieldCoordinates.quantize(p.x(), p.y()));
+                    }
+                    callbacks.add(() -> fieldDemo.acceptPreview(pts));
                 }
 
                 @Override public void onClassicView(com.lightchase.contracts.PlayerView view) { }
@@ -466,6 +497,9 @@ public final class LightChaseApp extends ApplicationAdapter {
         uiRound.create();
         touch.setWorldWidth(ui.getWorldWidth());
         worldRenderer = new WorldRenderer(shapes, worldCamera, uiCamera, world, ui, data);
+        if (poseSource != null) {
+            fieldDemo.usePoseSource(poseSource);
+        }
 
         Gdx.input.setInputProcessor(new InputAdapter() {
 
@@ -1122,10 +1156,49 @@ public final class LightChaseApp extends ApplicationAdapter {
             fieldDemo.toggle();
         }
         if (fieldDemo.active() || shownPage == Page.FIELD) {
+            String selfId = session != null ? session.playerId : null;
+            Role selfRole = null;
+            if (fieldRoom != null && selfId != null) {
+                for (com.lightchase.contracts.field.ModeRoomPlayer p : fieldRoom.players()) {
+                    if (selfId.equals(p.playerId())) {
+                        selfRole = p.role();
+                        break;
+                    }
+                }
+            }
+            fieldDemo.updateNetworkSetup(
+                    fieldRoom != null ? fieldRoom.setupStage() : null,
+                    fieldRoom != null ? fieldRoom.setupDrawerId() : null,
+                    selfId,
+                    selfRole);
             if (fieldMode && modeGateway != null && fieldRoom != null) {
                 com.lightchase.contracts.field.FieldMapDraft draft = fieldDemo.takeSubmitRequest();
                 if (draft != null) {
                     modeGateway.submitMap(fieldRoom.fieldRevision(), draft);
+                }
+                String confirmStage = fieldDemo.takeConfirmStage();
+                if (confirmStage != null) {
+                    modeGateway.confirmFieldSetup(confirmStage);
+                }
+                if (fieldDemo.takeRestartRequest()) {
+                    modeGateway.restartFieldDraw();
+                }
+                long now = nowMs();
+                com.lightchase.contracts.field.FieldDrawPreview previewToSend =
+                        fieldDemo.takePreviewToSend(now, fieldRoom.fieldRevision());
+                if (previewToSend != null) {
+                    modeGateway.sendDrawPreview(previewToSend);
+                }
+                if (poseSource != null
+                        && fieldRoom.mode() == com.lightchase.contracts.field.GameMode.FIELD
+                        && fieldRoom.fieldMap() != null
+                        && fieldRoom.phase() != com.lightchase.contracts.RoomPhase.FINISHED
+                        && now - lastFieldPoseSentAtMs >= 50L) {
+                    lastFieldPoseSentAtMs = now;
+                    com.lightchase.contracts.field.FieldPoseFrame frame = poseSource.latest();
+                    if (frame != null) {
+                        modeGateway.submitFieldPose(frame);
+                    }
                 }
             }
             fieldDemo.updateRoom(

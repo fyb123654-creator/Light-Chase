@@ -7,6 +7,7 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.field.AimStatus;
 import com.lightchase.contracts.field.FieldBeam;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldMap;
 import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldMatchEngine;
@@ -15,6 +16,7 @@ import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldPoseBody;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSelf;
+import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.FieldStepInput;
 import com.lightchase.contracts.field.FieldStepResult;
 import com.lightchase.contracts.field.GameMode;
@@ -307,6 +309,116 @@ public class ModeRoomServerTest {
             assertEquals(afterHostLeft.players().get(0).playerId(), afterHostLeft.hostPlayerId());
             assertNull(afterHostLeft.fieldMap());
             assertEquals(3L, afterHostLeft.fieldRevision());
+        } finally {
+            host.close();
+            guest.close();
+        }
+    }
+
+    @Test
+    public void relaysPreviewWithRateAndRevisionFilteringAndFallsBackFromConfirmingOnDisconnect() throws Exception {
+        RawModeClient host = new RawModeClient(server.getPort());
+        RawModeClient guest = new RawModeClient(server.getPort());
+        try {
+            ModeRoomState hostJoined = helloAndJoin(host, "F2");
+            ModeRoomState guestJoined = helloAndJoin(guest, "F2");
+            host.awaitType("ROOM_STATE");
+            String hostId = hostJoined.hostPlayerId();
+            String guestId = guestJoined.players().stream()
+                    .map(ModeRoomPlayer::playerId)
+                    .filter(id -> !id.equals(hostId))
+                    .findFirst().orElseThrow();
+
+            host.sendControl("SET_MODE", null, Map.of("mode", "FIELD"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            ModeRoomState fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            guest.awaitType("ROOM_STATE");
+
+            assertEquals(FieldSetupStage.BOUNDARY_DRAWING, fieldLobby.setupStage());
+            assertNotNull(fieldLobby.setupDrawerId());
+            RawModeClient drawer = fieldLobby.setupDrawerId().equals(hostId) ? host : guest;
+            RawModeClient other = drawer == host ? guest : host;
+            assertTrue(List.of(hostId, guestId).contains(fieldLobby.setupDrawerId()));
+
+            // Stale fieldRevision preview is silently dropped.
+            drawer.sendStream("FIELD_DRAW_PREVIEW", null,
+                    new FieldDrawPreview(fieldLobby.fieldRevision() + 1, "BOUNDARY", List.of(new PointM(1, 1))));
+            // Fresh preview reaches peer only; burst beyond 30/s silently dropped without ERROR or disconnect.
+            for (int i = 0; i < 40; i++) {
+                drawer.sendStream("FIELD_DRAW_PREVIEW", null,
+                        new FieldDrawPreview(fieldLobby.fieldRevision(), "BOUNDARY",
+                                List.of(new PointM(i, i + 1.0))));
+            }
+            int receivedPreviews = 0;
+            FieldDrawPreview lastPreview = null;
+            while (true) {
+                WireCodec.Message msg = other.inbound.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (msg == null) break;
+                if ("FIELD_DRAW_PREVIEW".equals(msg.type)) {
+                    receivedPreviews++;
+                    lastPreview = other.codec.body(msg, FieldDrawPreview.class);
+                }
+            }
+            assertTrue("Expected rate-limited previews in 1..30, got " + receivedPreviews,
+                    receivedPreviews >= 1 && receivedPreviews <= 30);
+            assertNotNull(lastPreview);
+            assertTrue(lastPreview.trail().get(0).x() <= 29.0);
+            assertNull(drawer.inbound.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS));
+
+            // Wrong player cannot confirm BOUNDARY first.
+            other.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "BOUNDARY"));
+            assertEquals("INVALID_STAGE", other.awaitType("ERROR").body.get("code").getAsString());
+
+            // Drawer confirms -> BOUNDARY_CONFIRMING; wrong stage "WALL" rejected.
+            drawer.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "WALL"));
+            assertEquals("INVALID_STAGE", drawer.awaitType("ERROR").body.get("code").getAsString());
+
+            drawer.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "BOUNDARY"));
+            assertEquals("ACK", drawer.awaitType("ACK").type);
+            ModeRoomState confirming = drawer.codec.body(drawer.awaitType("ROOM_STATE"), ModeRoomState.class);
+            assertEquals(FieldSetupStage.BOUNDARY_CONFIRMING, confirming.setupStage());
+            other.awaitType("ROOM_STATE");
+
+            // Peer suspects (stops heartbeating for 3s) -> falls back from BOUNDARY_CONFIRMING and clears preview.
+            clock.addAndGet(3100L);
+            server.checkTimeouts().get(3, TimeUnit.SECONDS);
+
+            // Both receive updated health/fallback state (suspect falls back to BOUNDARY_DRAWING and clears preview).
+            ModeRoomState fallbackRoom = null;
+            boolean sawClearPreview = false;
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (System.nanoTime() < until && (fallbackRoom == null || !sawClearPreview)) {
+                WireCodec.Message m = other.inbound.poll(200, TimeUnit.MILLISECONDS);
+                if (m == null) break;
+                if ("FIELD_DRAW_PREVIEW".equals(m.type)) {
+                    FieldDrawPreview p = other.codec.body(m, FieldDrawPreview.class);
+                    if (p.trail().isEmpty()) sawClearPreview = true;
+                } else if ("ROOM_STATE".equals(m.type)) {
+                    ModeRoomState candidate = other.codec.body(m, ModeRoomState.class);
+                    if (candidate.setupStage() == FieldSetupStage.BOUNDARY_DRAWING) {
+                        fallbackRoom = candidate;
+                    }
+                }
+            }
+            assertNotNull(fallbackRoom);
+            assertTrue(sawClearPreview);
+            assertEquals(FieldSetupStage.BOUNDARY_DRAWING, fallbackRoom.setupStage());
+
+            // And if drawer leaves while peer stays, room drops cleanly to NONE with empty preview.
+            drawer.close();
+            clock.addAndGet(20L);
+            server.checkTimeouts().get(3, TimeUnit.SECONDS);
+            ModeRoomState afterLeave = null;
+            for (int i = 0; i < 6; i++) {
+                ModeRoomState s = other.codec.body(other.awaitType("ROOM_STATE"), ModeRoomState.class);
+                if (s.players().size() == 1) {
+                    afterLeave = s;
+                    break;
+                }
+            }
+            assertNotNull(afterLeave);
+            assertEquals(FieldSetupStage.NONE, afterLeave.setupStage());
+            assertNull(afterLeave.setupDrawerId());
         } finally {
             host.close();
             guest.close();

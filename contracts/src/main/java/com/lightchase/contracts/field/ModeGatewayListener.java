@@ -16,6 +16,8 @@ public interface ModeGatewayListener {
 
     void onRoom(ModeRoomState room);
 
+    default void onDrawPreview(FieldDrawPreview preview) {}
+
     void onClassicView(PlayerView view);
 
     void onFieldView(FieldSnapshot snapshot);

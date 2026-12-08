@@ -48,6 +48,18 @@ final class FieldDemoPage {
     private static final float BAND_TOP = UiTheme.RULE_TOP + 64f;
     private static final float BAND_BOTTOM = UiTheme.RULE2_TOP - 40f;
     private static final float MINIMAP_MAX = 200f;
+
+    private com.lightchase.client.field.FieldPoseSource externalPose;
+    private boolean networkSetup;
+    private String roomSetupDrawerId;
+    private String selfPlayerId;
+    private com.lightchase.contracts.field.FieldSetupStage lastServerSetupStage =
+            com.lightchase.contracts.field.FieldSetupStage.NONE;
+    private String pendingConfirmStage;
+    private boolean pendingRestart;
+    private boolean previewDirty;
+    private String previewClearStage;
+    private long lastPreviewSentAtMs;
     private static final Color SELF_RED = new Color(0.68f, 0.23f, 0.23f, 1f);
     private static final Color POLICE_BLUE = new Color(0.20f, 0.42f, 0.62f, 1f);
     private static final Color ACCENT_SOFT =
@@ -192,15 +204,30 @@ final class FieldDemoPage {
             hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
                     ? "CORNER REMOVED" : "THREE CORNERS ARE THE MINIMUM";
         }
+        if (activePose().isManualFallback()) {
+            if (Gdx.input.isKeyJustPressed(Input.Keys.UP) || Gdx.input.isKeyJustPressed(Input.Keys.W)) {
+                activePose().nudgeManual(0.0, 1.0);
+            } else if (Gdx.input.isKeyJustPressed(Input.Keys.DOWN) || Gdx.input.isKeyJustPressed(Input.Keys.S)) {
+                activePose().nudgeManual(0.0, -1.0);
+            } else if (Gdx.input.isKeyJustPressed(Input.Keys.LEFT) || Gdx.input.isKeyJustPressed(Input.Keys.A)) {
+                activePose().nudgeManual(-1.0, 0.0);
+            } else if (Gdx.input.isKeyJustPressed(Input.Keys.RIGHT) || Gdx.input.isKeyJustPressed(Input.Keys.D)) {
+                activePose().nudgeManual(1.0, 0.0);
+            } else if (Gdx.input.isKeyJustPressed(Input.Keys.Q)) {
+                activePose().turnManual(Math.PI / 4.0);
+            } else if (Gdx.input.isKeyJustPressed(Input.Keys.E)) {
+                activePose().turnManual(-Math.PI / 4.0);
+            }
+        }
     }
 
     /** The drawer is whoever the server picked; for now the host is the one who walks first. */
     private String drawerId() {
-        return "drawer";
+        return roomSetupDrawerId != null ? roomSetupDrawerId : "drawer";
     }
 
     private String meId() {
-        return host ? "drawer" : "walker";
+        return selfPlayerId != null ? selfPlayerId : (host ? "drawer" : "walker");
     }
 
     /**
@@ -261,6 +288,10 @@ final class FieldDemoPage {
         switch (drawStage) {
             case NONE:
                 drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.START);
+                activePose().start("LC_FIELD_REF_1");
+                activePose().requestAlignment();
+                trail.clear();
+                previewDirty = false;
                 break;
             case BOUNDARY_DRAWING:
             case WALL_DRAWING:
@@ -392,6 +423,13 @@ final class FieldDemoPage {
             hint = "THERE IS NOTHING FOR YOU TO CONFIRM";
             return;
         }
+        if (networkSetup) {
+            pendingConfirmStage = (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW
+                    || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING)
+                    ? "BOUNDARY" : "WALL";
+            hint = "CONFIRMING " + pendingConfirmStage + "...";
+            return;
+        }
         drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.DRAWER_CONFIRMED);
         if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING) {
             drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.OTHER_CONFIRMED);
@@ -401,14 +439,29 @@ final class FieldDemoPage {
 
     /** Throwing the last pass away and walking it again. */
     private void restartPass() {
+        boolean canRestartConfirming = networkSetup
+                && (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
+                || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING);
         if (drawStage != FieldDrawFlow.Stage.BOUNDARY_REVIEW
-                && drawStage != FieldDrawFlow.Stage.WALL_REVIEW) {
+                && drawStage != FieldDrawFlow.Stage.WALL_REVIEW
+                && !canRestartConfirming) {
             hint = "THERE IS NOTHING TO REDRAW";
             return;
         }
-        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW) {
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW
+                || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING) {
             trail.clear();
             editor.undo();
+            previewClearStage = "BOUNDARY";
+        } else {
+            trail.clear();
+            previewClearStage = "WALL";
+        }
+        previewDirty = false;
+        if (networkSetup) {
+            pendingRestart = true;
+            hint = "RESTARTING DRAW...";
+            return;
         }
         drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.RESTART);
         hint = "DRAW IT AGAIN";
@@ -439,7 +492,7 @@ final class FieldDemoPage {
         FieldSetupFlow.Stage stage = FieldSetupFlow.stage(host, floorSubmitted);
         if (matchView) {
             matchView = false;
-            pose.stop();
+            activePose().stop();
             blip = null;
             hint = "BACK TO EDITING";
             return;
@@ -451,10 +504,12 @@ final class FieldDemoPage {
         floorSubmitted = true;          // the floor is handed over on the way in
         submitRequested = true;         // the app sends it on the next frame
         matchView = true;
-        pose.start("LC_FIELD_REF_1");
-        pose.setRole(Role.THIEF);
-        pose.requestAlignment();
-        pose.placeAt(2.0, 2.0);
+        activePose().start("LC_FIELD_REF_1");
+        activePose().setRole(Role.THIEF);
+        activePose().requestAlignment();
+        if (externalPose == null) {
+            pose.placeAt(2.0, 2.0);
+        }
         blip = null;
         hint = "TAP TO WALK";
         return;
@@ -469,16 +524,131 @@ final class FieldDemoPage {
         }
         matchView = !matchView;
         if (matchView) {
-            pose.start("LC_FIELD_REF_1");
-            pose.setRole(Role.THIEF);
-            pose.requestAlignment();
-            pose.placeAt(2.0, 2.0);
+            activePose().start("LC_FIELD_REF_1");
+            activePose().setRole(Role.THIEF);
+            activePose().requestAlignment();
+            if (externalPose == null) {
+                pose.placeAt(2.0, 2.0);
+            }
             blip = null;
             hint = "TAP TO WALK";
         } else {
-            pose.stop();
+            activePose().stop();
             blip = null;
             hint = "BACK TO EDITING";
+        }
+    }
+
+    private com.lightchase.client.field.FieldPoseSource activePose() {
+        return externalPose != null ? externalPose : pose;
+    }
+
+    void usePoseSource(com.lightchase.client.field.FieldPoseSource source) {
+        this.externalPose = source;
+    }
+
+    com.lightchase.contracts.field.FieldPoseFrame latestPoseFrame() {
+        return activePose().latest();
+    }
+
+    void updateNetworkSetup(
+            com.lightchase.contracts.field.FieldSetupStage serverStage,
+            String setupDrawerId,
+            String selfId,
+            Role selfRole) {
+        this.networkSetup = serverStage != null
+                && (serverStage != com.lightchase.contracts.field.FieldSetupStage.NONE || setupDrawerId != null);
+        this.roomSetupDrawerId = setupDrawerId;
+        this.selfPlayerId = selfId;
+        if (selfRole != null) {
+            activePose().setRole(selfRole);
+        }
+        if (serverStage != null && serverStage != lastServerSetupStage) {
+            lastServerSetupStage = serverStage;
+            drawStage = mapServerSetupStage(serverStage);
+            trail.clear();
+            previewTrail = null;
+            previewDirty = false;
+            hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
+            if (FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
+                activePose().start("LC_FIELD_REF_1");
+                activePose().requestAlignment();
+            }
+        }
+        pollActivePose();
+    }
+
+    String takeConfirmStage() {
+        String s = pendingConfirmStage;
+        pendingConfirmStage = null;
+        return s;
+    }
+
+    boolean takeRestartRequest() {
+        boolean r = pendingRestart;
+        pendingRestart = false;
+        return r;
+    }
+
+    com.lightchase.contracts.field.FieldDrawPreview takePreviewToSend(long nowMs, long fieldRevision) {
+        if (previewClearStage != null) {
+            String s = previewClearStage;
+            previewClearStage = null;
+            return new com.lightchase.contracts.field.FieldDrawPreview(fieldRevision, s, List.of());
+        }
+        if (!previewDirty || nowMs - lastPreviewSentAtMs < 80L) {
+            return null;
+        }
+        String stageName;
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
+            stageName = "BOUNDARY";
+        } else if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
+            stageName = "WALL";
+        } else {
+            return null;
+        }
+        List<PointMm> raw = trail.trail();
+        int cap = Math.min(raw.size(), 2000);
+        List<PointM> pts = new ArrayList<>(cap);
+        for (int i = 0; i < cap; i++) {
+            PointMm p = raw.get(i);
+            pts.add(new PointM(p.xMm() / 1000.0, p.yMm() / 1000.0));
+        }
+        previewDirty = false;
+        lastPreviewSentAtMs = nowMs;
+        return new com.lightchase.contracts.field.FieldDrawPreview(fieldRevision, stageName, pts);
+    }
+
+    private void pollActivePose() {
+        if (externalPose == null) return;
+        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                && drawStage != FieldDrawFlow.Stage.WALL_DRAWING) {
+            return;
+        }
+        if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
+            return;
+        }
+        com.lightchase.contracts.field.FieldPoseFrame frame = externalPose.latest();
+        if (frame != null && frame.tracking() && frame.position() != null) {
+            PointMm pt = FieldCoordinates.quantize(frame.position().x(), frame.position().y());
+            if (trail.add(pt)) {
+                previewDirty = true;
+                hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
+                        ? "BACK AT START - HOLD TO FINISH" : "WALK THE LINE");
+            }
+        }
+    }
+
+    private static FieldDrawFlow.Stage mapServerSetupStage(com.lightchase.contracts.field.FieldSetupStage stage) {
+        switch (stage) {
+            case BOUNDARY_DRAWING: return FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+            case BOUNDARY_REVIEW: return FieldDrawFlow.Stage.BOUNDARY_REVIEW;
+            case BOUNDARY_CONFIRMING: return FieldDrawFlow.Stage.BOUNDARY_CONFIRMING;
+            case WALL_DRAWING: return FieldDrawFlow.Stage.WALL_DRAWING;
+            case WALL_REVIEW: return FieldDrawFlow.Stage.WALL_REVIEW;
+            case WALL_CONFIRMING: return FieldDrawFlow.Stage.WALL_CONFIRMING;
+            case READY: return FieldDrawFlow.Stage.READY;
+            default: return FieldDrawFlow.Stage.NONE;
         }
     }
 
@@ -622,6 +792,9 @@ final class FieldDemoPage {
             footer = FieldSetupFlow.status(stage);
         } else {
             footer = hint;
+        }
+        if (activePose().isManualFallback()) {
+            footer = footer.isEmpty() ? "POSE: MANUAL" : footer + "   POSE: MANUAL";
         }
 
         return new PageChrome.Spec(
@@ -783,9 +956,9 @@ final class FieldDemoPage {
             return;                      // the thief is never sent a beam; drawing one would be a lie
         }
         PointM self = view != null && view.self() != null && view.self().position() != null
-                ? view.self().position() : pose.latest().position();
+                ? view.self().position() : activePose().latest().position();
         Double aim = view != null && view.self() != null && view.self().aimRad() != null
-                ? view.self().aimRad() : pose.latest().aimRad();
+                ? view.self().aimRad() : activePose().latest().aimRad();
         if (self == null || aim == null) {
             return;
         }
@@ -816,7 +989,7 @@ final class FieldDemoPage {
             seenPolice = blip;
         }
         PointM self = view != null && view.self() != null && view.self().position() != null
-                ? view.self().position() : pose.latest().position();
+                ? view.self().position() : activePose().latest().position();
 
         if (seenPolice != null) {
             shapes.setColor(POLICE_BLUE);
@@ -873,7 +1046,7 @@ final class FieldDemoPage {
                 miniLine(shapes, mini, piece.a, piece.b, 2.4f, left, bottom);
             }
         }
-        PointM self = pose.latest().position();
+        PointM self = activePose().latest().position();
         if (self != null) {
             shapes.setColor(SELF_RED);
             miniDot(shapes, mini, millimetres(self), 4f, left, bottom);
@@ -886,7 +1059,7 @@ final class FieldDemoPage {
 
     /** What the server would say this player can do where they stand. */
     private FieldInteraction interaction() {
-        PointM self = pose.latest().position();
+        PointM self = activePose().latest().position();
         if (!matchView || self == null) {
             return null;
         }

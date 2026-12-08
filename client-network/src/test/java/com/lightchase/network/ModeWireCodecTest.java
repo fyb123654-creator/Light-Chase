@@ -8,12 +8,15 @@ import com.google.gson.JsonParser;
 import com.lightchase.contracts.MatchResult;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldRules;
+import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.field.ModeRoomPlayer;
 import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.field.PointM;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -210,6 +213,65 @@ public class ModeWireCodecTest {
         // Rules JSON binds cleanly to FieldRules record.
         JsonObject rulesObj = JsonParser.parseString(fixture("rules.json")).getAsJsonObject();
         assertNotNull(new com.google.gson.Gson().fromJson(rulesObj, FieldRules.class));
+    }
+
+    @Test
+    public void validatesFieldDrawPreviewAndSetupControlMessages() {
+        FieldDrawPreview preview = new FieldDrawPreview(
+                3L, "BOUNDARY", List.of(new PointM(0.0, 0.0), new PointM(1.5, 2.0)));
+        String clientPreview = codec.encodeClient("FIELD_DRAW_PREVIEW", 4, null, null, preview);
+        FieldDrawPreview decodedClientPreview = codec.body(
+                codec.decodeClient(clientPreview), FieldDrawPreview.class);
+        assertEquals(preview, decodedClientPreview);
+
+        FieldDrawPreview clearPreview = new FieldDrawPreview(3L, "WALL", List.of());
+        String serverPreview = codec.encodeServer("FIELD_DRAW_PREVIEW", 5, null, null, clearPreview);
+        assertEquals(clearPreview, codec.body(codec.decodeServer(serverPreview), FieldDrawPreview.class));
+
+        // Reject >2000 trail points or unknown stage or requestId on preview.
+        List<PointM> tooLong = new ArrayList<>();
+        for (int i = 0; i < 2001; i++) tooLong.add(new PointM(i, 0));
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("FIELD_DRAW_PREVIEW", 6, null, null,
+                        new FieldDrawPreview(3L, "BOUNDARY", tooLong))));
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("FIELD_DRAW_PREVIEW", 7, null, null,
+                        new FieldDrawPreview(3L, "OTHER", List.of()))));
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("FIELD_DRAW_PREVIEW", 8, "req-1", null, preview)));
+
+        // Confirm and restart setup control messages + ACKs.
+        String confirm = codec.encodeClient("CONFIRM_FIELD_SETUP", 9, "r-1", null,
+                java.util.Map.of("stage", "WALL"));
+        assertEquals("CONFIRM_FIELD_SETUP", codec.decodeClient(confirm).type);
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("CONFIRM_FIELD_SETUP", 10, null, null,
+                        java.util.Map.of("stage", "WALL"))));
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("CONFIRM_FIELD_SETUP", 11, "r-2", null,
+                        java.util.Map.of("stage", "INVALID"))));
+
+        String restart = codec.encodeClient("RESTART_FIELD_DRAW", 12, "r-3", null, java.util.Map.of());
+        assertEquals("RESTART_FIELD_DRAW", codec.decodeClient(restart).type);
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("RESTART_FIELD_DRAW", 13, "r-4", null,
+                        java.util.Map.of("extra", 1))));
+
+        String ackConfirm = codec.encodeServer("ACK", 14, "r-1", null,
+                java.util.Map.of("action", "CONFIRM_FIELD_SETUP"));
+        assertEquals("ACK", codec.decodeServer(ackConfirm).type);
+        String ackRestart = codec.encodeServer("ACK", 15, "r-3", null,
+                java.util.Map.of("action", "RESTART_FIELD_DRAW"));
+        assertEquals("ACK", codec.decodeServer(ackRestart).type);
+
+        // CLASSIC room with non-NONE setupStage or non-null setupDrawerId is rejected.
+        ModeRoomState badClassic = new ModeRoomState(
+                "R1", 1, RoomPhase.LOBBY, GameMode.CLASSIC, "p1", 1, 0,
+                "classic", "mh", "ch", null, null, null, 0,
+                List.of(new ModeRoomPlayer("p1", null, false, "CONNECTED", false, null)),
+                FieldSetupStage.BOUNDARY_DRAWING, "p1");
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(
+                codec.encodeServer("ROOM_STATE", 16, null, null, badClassic)));
     }
 
     private static <T> List<T> reversedCopy(List<T> list) {
