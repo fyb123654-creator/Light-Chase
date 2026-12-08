@@ -20,7 +20,13 @@
 .\gradlew.bat :contracts:test :game-data:test :game-core:test --console=plain
 ```
 
-结果：contracts 8 项、game-data 55 项、game-core 272 项，均 0 失败/错误。
+结果：contracts 8 项、game-data 49 项、game-core 188 项，均 0 失败/错误。
+
+```powershell
+.\gradlew.bat checkJvm --console=plain
+```
+
+结果：全量 769 项通过，0 失败/错误（contracts 8、game-data 49、game-core 188、client-core 234、client-network 146、server 144）。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug --console=plain
@@ -28,12 +34,9 @@
 
 结果：`BUILD SUCCESSFUL`，生成 `app/build/outputs/apk/debug/app-debug.apk`。
 
-全量 `checkJvm` 的 A 模块、client-core 和 client-network 均通过；server 模块在连续全量运行时仍偶发既有网络时序失败：
+## V2 原型收敛
 
-- `NaturalMatchNetworkTest.bundledV1CompletesBothNaturalWinsAndResetsAcrossThreeRounds`
-- `V2NetworkIntegrationTest.thiefPicksUpCardUnlocksAndTransitsPortalEndToEnd`
-
-前者单独运行时通过；后者属于已从主线删除的独立 v2 原型路径，本记录不把它算作 A 规则失败。
+本次同时删除了独立 V2 原型：`contracts.v2`、`game-core` 的 V2 引擎/校验/视图、`V2DataFiles`、V2 服务器运行时/入口、V2 网关/Codec 以及对应测试，共 84 个文件。可复用的 `DualStick` 和 `ItemSlots` 已改接基础 `contracts` 后保留；其余 V2 页面/HUD 壳不再位于主线。Git 历史仍可回溯原实现和验证记录。
 
 ## 交接要点
 
@@ -48,4 +51,4 @@
 
 - 未做 Android 双端/真机 AIM 验收（C 阶段）。
 - 未切换默认地图、协议版本或正式服务端入口（B/C 联合阶段）。
-- 未删除 `V2*` 原型；清理在 B/C 统一路径后单独进行。
+- 未把新增 A 字段接上正式 v2 wire；B/C 迁移时去掉 `transient` 兼容桥并切换协议版本。
