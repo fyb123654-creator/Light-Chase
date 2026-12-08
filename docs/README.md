@@ -7,8 +7,9 @@
 | 路径 | 内容 | 维护人 |
 |---|---|---|
 | [requirements/](requirements/README.md) | 当前范围、V1 玩法需求（F01–F13、A01–A22）、跨版本扩展约定、原始需求快照 | A（用户） |
-| [development/](development/README.md) | 分工与开发设计、接口契约、联调验收、决策表、任务书、开源方案与登记表、骨架现状 | 全员，B 维护共享文件 |
-| [verification/](verification/) | 各阶段构建/测试/设备验证记录 | 当次验证人 |
+| [development/](development/README.md) | 当前分工、增量实现设计、统一接口和联调验收 | 全员，B 维护共享文件 |
+| [delivery/](delivery/01_启动说明.md) | 当前构建和启动说明，附基础版测试与问题记录 | 各模块负责人 |
+| [verification/](verification/) | 按日期归档的构建、测试及设备证据 | 当次验证人 |
 | [outline/](outline/) | 课程 Outline 产物：英文 4 页 Summary、14 页 PPT、中文调研报告 | A |
 
 ## 阅读顺序
@@ -17,7 +18,7 @@
 2. 按[开发文档总目录](development/README.md)查分工、实现落点、接口和验收。
 3. 环境和运行方式见[仓库首页](../README.md)与[启动说明](delivery/01_启动说明.md)。
 
-开发实地追光查看[实地追光开发交接](development/field-chase/README.md)。历史任务书和验证记录用于回查基础行为及过往实现。
+开发实地追光查看[实地追光开发交接](development/field-chase/README.md)。S0–S5、A/B 旧交接、V2/V3 需求草案和独立 v2 原型报告分别记录当时的阶段。当前经典开发按 J0–J6、单一经典入口及 AIM 触控执行。
 
 ## 约定
 
