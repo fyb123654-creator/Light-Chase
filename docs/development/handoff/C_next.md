@@ -40,6 +40,38 @@ Page 枚举新增 FIELD；render() 里：fieldDemo.active() || shownPage == FIEL
 FieldDemoPage 同时承担"地图编辑"和"对局预览"两个视图（F4 生成演示房间、F5 切换）
 ```
 
+## 二之补：第 ⑦ 步要用的网关 API（已核实，直接照抄）
+
+```
+contracts/ClientGateway.java       经典网关接口（app 目前在用）
+contracts/field/ModeGateway.java   场地网关接口
+client-network/.../ModeWebSocketClientGateway.java  implements ModeGateway, 公开方法：
+  connect(ConnectionOptions, ModeGatewayListener)
+  setMode(GameMode)
+  submitMap(long baseFieldRevision, FieldMapDraft draft)
+  selectRole(Role)  setReady(boolean)  returnToLobby()  leaveRoom()  close()
+  submitFieldPose(FieldPoseFrame)  submitFieldIntent(FieldIntentFrame)
+  submitClassicInput(InputFrame)
+```
+
+接线草图（下一步照着写）：
+
+```
+LightChaseApp 增加：
+  private final ModeGateway modeGateway;          // 构造参数，app 模块注入工厂
+  private ModeRoomState fieldRoom;                // 只存 FIELD 房间
+  private final ModeGatewayListener modeListener = ...;   // onRoom → fieldRoom；onFieldView → 场地页
+
+连接时：
+  if (fieldMode) modeGateway.connect(options, modeListener) else gateway.connect(...)
+  if (fieldMode) modeGateway.setMode(GameMode.FIELD)
+
+页面需要的两个值（这一步之后才拿得到）：
+  host           = fieldRoom.hostPlayerId().equals(myPlayerId)
+  floorSubmitted = fieldRoom.map() != null
+  → FieldDemoPage 加一个 update(boolean host, boolean submitted) 入口，render 里每帧喂
+```
+
 ## 三、下一步（按顺序，别跳）
 
 ```
