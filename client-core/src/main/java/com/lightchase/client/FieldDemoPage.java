@@ -265,6 +265,11 @@ final class FieldDemoPage {
         }
     }
 
+    /** The server's view of this match, or null while nothing has arrived. */
+    private com.lightchase.contracts.field.FieldPlayerView fieldView() {
+        return lastSnapshot == null ? null : lastSnapshot.view();
+    }
+
     private void demoRoom() {
         FieldEditorState fresh = new FieldEditorState();
         fresh.addRectangleBoundary(new PointMm(0, 0), new PointMm(12000, 10000));
@@ -304,10 +309,14 @@ final class FieldDemoPage {
     }
 
     private PageChrome.Spec spec() {
+        com.lightchase.contracts.field.FieldPlayerView view = fieldView();
         List<PageChrome.Chip> chips = matchView
-                ? List.of(new PageChrome.Chip("MARKS", "0 / 3"),
-                          new PageChrome.Chip("DELIVERED", "0 / 3"),
-                          new PageChrome.Chip("EXITS", "CLOSED"))
+                ? List.of(new PageChrome.Chip("MARKS",
+                            (view == null ? 0 : view.marks()) + " / 3"),
+                          new PageChrome.Chip("DELIVERED",
+                            (view == null ? 0 : view.deliveredCount()) + " / 3"),
+                          new PageChrome.Chip("EXITS",
+                            view != null && view.exitsOpen() ? "OPEN" : "CLOSED"))
                 : List.of(new PageChrome.Chip("CORNERS", Integer.toString(editor.boundary().size())),
                           new PageChrome.Chip("WALLS", Integer.toString(editor.walls().size())),
                           new PageChrome.Chip("RING", ringWord()));
@@ -398,11 +407,16 @@ final class FieldDemoPage {
     }
 
     private void drawActors(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
-        if (blip != null) {
+        com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+        PointM seenPolice = view != null && view.policeBlip() != null
+                ? view.policeBlip().position() : blip;
+        PointM self = view != null && view.self() != null && view.self().position() != null
+                ? view.self().position() : pose.latest().position();
+
+        if (seenPolice != null) {
             shapes.setColor(POLICE_BLUE);
-            dot(shapes, fit, millimetres(blip), 11f, lift);
+            dot(shapes, fit, millimetres(seenPolice), 11f, lift);
         }
-        PointM self = pose.latest().position();
         if (self != null) {
             shapes.setColor(SELF_RED);
             dot(shapes, fit, millimetres(self), 11f, lift);

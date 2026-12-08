@@ -128,11 +128,20 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
 ③ ~~场地页提交地板~~ ✅
    页面：takeSubmitRequest() 交出草稿（页面不懂传输）
    app ：每帧 drain → modeGateway.submitMap(fieldRoom.fieldRevision(), draft)
-④ 对局页读 snapshot（下一步，最大的一块）
-   现状：acceptSnapshot 存了快照，但 draw 仍读 editor.boundary() 与本地 pose
-   目标：有快照时以快照为准（自己位置来自 view().self()，对手来自 view().thief()/policeBlip()），
-        没有快照才退回编辑器视图
-   注意：FieldPlayerView 的字段名要先核实，别照猜
+④ ~~对局页读 snapshot~~ ✅（部分）
+   chips：marks / deliveredCount / exitsOpen 来自 view()
+   角色：self().position() 与 policeBlip().position() 优先，没有快照才退回本地 pose
+   ⏳ 还差：地板边界仍读 editor.boundary()（房间里的 fieldMap 没传给页面）；
+            光束扇形仍用本地 aim；对手小偷 / 地上的物资还没画
+
+   已核实的契约形状（照抄，别再猜）：
+     FieldPlayerView(matchId, tick, fieldRevision, mapHash, role, remainingTicks,
+                     marks, deliveredCount, exitsOpen, self, policeBlip, ...)
+     FieldSelf(playerId, position, poseStatus, aimRad, aimStatus)
+     PoliceBlip(position)
+     FieldThief(carriedMaterialId, protection, protectionRemainingTicks,
+                groundMaterials, deliveredMaterialIds, interaction)
+     FieldBeam(progressTicks, requiredTicks)
 ```
 
 ## 三、下一步（按顺序，别跳）
