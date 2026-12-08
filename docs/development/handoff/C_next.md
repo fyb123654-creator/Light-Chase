@@ -197,7 +197,10 @@ FieldMaterialSpawner.generate(ring, walls, sites, clearanceMm, seed)
          editor.setBoundary 有 undo、拒绝少于 3 点（3 项测试）
       ✅ 墙体那一趟：走出来的轨迹取首尾 → 短于 minSegmentMm 拒绝 → editor.addWall(a,b)
       ✅ 复核动作：F10 确认（只允许 mayConfirm 的人）、F11 重画（边界会 undo 掉刚写入的那一版）
-      ⏳ 这些还挂在键盘上，下一步换成屏幕上的长按按钮（HoldBar 已就位，可直接复用）
+      ✅ 屏幕上两个长按圆钮（左=动作，右=丢弃/重画），按 stage 自动换标签：
+         NONE→START DRAWING / DRAWING→END DRAWING / REVIEW→CONFIRM+DRAW AGAIN /
+         WALL_REVIEW→KEEP WALL+CANCEL WALL / CONFIRMING→CONFIRM / READY→无
+         命中半径 60，进度用 ACCENT 圆环填充；键盘 F9/F10/F11 仅作调试保留
    2. BOUNDARY_REVIEW 的「确认 / 重画」两个长按按钮
    3. 墙体那一趟：添加新墙壁 / 确认 / 取消 / 结束绘制
    4. 收到对手预览（等 B 的协议）画半透明线
