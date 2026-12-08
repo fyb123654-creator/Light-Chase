@@ -41,7 +41,7 @@ public class FieldRulesTest {
         assertEquals(100, rules.minAreaM2());
         assertEquals(1200, rules.maxAreaM2());
         assertEquals(50000, rules.maxSpanMm());
-        assertEquals(24, rules.maxVertices());
+        assertEquals(40, rules.maxVertices());
         assertEquals(32, rules.maxWalls());
         assertEquals(12, rules.maxDoors());
         assertEquals(100, rules.minSegmentMm());

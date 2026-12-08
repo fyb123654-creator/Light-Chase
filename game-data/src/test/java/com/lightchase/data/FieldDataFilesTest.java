@@ -45,7 +45,7 @@ public class FieldDataFilesTest {
         assertEquals(100, rules.minAreaM2());
         assertEquals(1200, rules.maxAreaM2());
         assertEquals(50000, rules.maxSpanMm());
-        assertEquals(24, rules.maxVertices());
+        assertEquals(40, rules.maxVertices());
         assertEquals(32, rules.maxWalls());
         assertEquals(12, rules.maxDoors());
         assertEquals(100, rules.minSegmentMm());
@@ -88,7 +88,7 @@ public class FieldDataFilesTest {
         assertRejected(json.replace("\"wallThicknessMm\": 300,", "\"wallThicknessMm\": 0,"));
         assertRejected(json.replace("\"minAreaM2\": 100,", "\"minAreaM2\": 0,"));
         assertRejected(json.replace("\"maxAreaM2\": 1200,", "\"maxAreaM2\": 99,"));
-        assertRejected(json.replace("\"maxVertices\": 24,", "\"maxVertices\": 2,"));
+        assertRejected(json.replace("\"maxVertices\": 40,", "\"maxVertices\": 2,"));
         assertRejected(json.replace("\"maxWalls\": 32,", "\"maxWalls\": -1,"));
         assertRejected(json.replace("\"minDoorWidthMm\": 300", "\"minDoorWidthMm\": 0"));
     }

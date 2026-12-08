@@ -175,7 +175,7 @@
       "minAreaM2": 100,
       "maxAreaM2": 1200,
       "maxSpanMm": 50000,
-      "maxVertices": 24,
+      "maxVertices": 40,
       "maxWalls": 32,
       "maxDoors": 12,
       "minSegmentMm": 100,

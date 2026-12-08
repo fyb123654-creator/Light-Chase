@@ -108,7 +108,19 @@ C 端 `FieldTrailRecorder` 已完成：去重（100 mm）→ Douglas-Peucker（3
 · minSegmentMm = 100：简化后相邻点最小间隔是否会被这条规则拒？
 ```
 
-**这一条必须在 C 端接页面之前答复**，否则画完提交会被服务端拒绝，演示当场卡住。
+**A 侧的答复已经下来了（2026-12-08），请照此执行，不要再改回去**：
+
+```
+· maxVertices：24 → 40
+  已改：game-data/src/main/resources/rules/field-v1.json
+        docs/development/fixtures/field-v1/rules.json
+        docs/.../fixtures/field-v1/room-running.json
+        game-core 的 FieldRulesTest、game-data 的 FieldDataFilesTest 同步改为 40
+· 自相交：绕柱子走一圈再回来 **不算非法**，FieldMapValidator 不要因为自相交拒绝
+· minSegmentMm = 100 保留不动
+· "结束绘制"按钮只在起点附近出现（边界与墙体都是），这一条实现放在 ARCore 那一侧的
+  trail 记录里（C 的 FieldTrailRecorder.backAtStart 已经实现判断，直接用）
+```
 
 ---
 
