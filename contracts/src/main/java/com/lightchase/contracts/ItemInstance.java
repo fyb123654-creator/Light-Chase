@@ -15,4 +15,7 @@ public final class ItemInstance {
         this.itemId = itemId;
         this.type = type;
     }
+
+    public String itemId() { return itemId; }
+    public ItemType type() { return type; }
 }

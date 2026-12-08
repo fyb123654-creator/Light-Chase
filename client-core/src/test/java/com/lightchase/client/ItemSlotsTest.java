@@ -5,8 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import com.lightchase.contracts.v2.ItemInstance;
-import com.lightchase.contracts.v2.ItemType;
+import com.lightchase.contracts.ItemInstance;
+import com.lightchase.contracts.ItemType;
 
 import org.junit.Test;
 

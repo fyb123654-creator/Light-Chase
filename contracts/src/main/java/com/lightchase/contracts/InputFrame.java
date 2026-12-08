@@ -26,4 +26,11 @@ public final class InputFrame {
         interactHeld = held;
         dropPressed = drop;
     }
+
+    // Accessors keep the ported touch components source-compatible with the v2 prototype.
+    public double moveX() { return moveX; }
+    public double moveY() { return moveY; }
+    public Double aimRad() { return aimRad; }
+    public boolean interactHeld() { return interactHeld; }
+    public boolean dropPressed() { return dropPressed; }
 }

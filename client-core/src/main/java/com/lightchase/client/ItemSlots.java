@@ -1,7 +1,7 @@
 package com.lightchase.client;
 
-import com.lightchase.contracts.v2.ItemInstance;
-import com.lightchase.contracts.v2.ItemType;
+import com.lightchase.contracts.ItemInstance;
+import com.lightchase.contracts.ItemType;
 
 import java.util.List;
 

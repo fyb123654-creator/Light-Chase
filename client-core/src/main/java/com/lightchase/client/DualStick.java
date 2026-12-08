@@ -1,6 +1,6 @@
 package com.lightchase.client;
 
-import com.lightchase.contracts.v2.InputFrame;
+import com.lightchase.contracts.InputFrame;
 
 /**
  * Two independent thumb sticks: the left one moves, the right one aims.
