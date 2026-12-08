@@ -116,6 +116,9 @@ public final class LightChaseApp extends ApplicationAdapter {
     private Mode mode = Mode.OFFLINE;
     /** Which game the room is for: the classic phone game, or the field one. */
     private boolean fieldMode;
+    /** Builds the field transport per connection; null when this build has none. */
+    private final java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
+            modeGatewayFactory;
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
     private final OrthographicCamera worldCamera = new OrthographicCamera();
     private final OrthographicCamera uiCamera = new OrthographicCamera();
@@ -368,10 +371,23 @@ public final class LightChaseApp extends ApplicationAdapter {
     public LightChaseApp(ClientGateway offlineGateway,
                          java.util.function.Supplier<ClientGateway> lanGatewayFactory,
                          LanPermission permission) {
+        this(offlineGateway, lanGatewayFactory, permission, null);
+    }
+
+    /**
+     * @param modeGatewayFactory builds the field-mode transport; {@code null} means this build can
+     *                           never play a field room, which is honest for a desktop test run.
+     */
+    public LightChaseApp(ClientGateway offlineGateway,
+                         java.util.function.Supplier<ClientGateway> lanGatewayFactory,
+                         LanPermission permission,
+                         java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
+                                 modeGatewayFactory) {
         this.offlineGateway = offlineGateway;
         this.gateway = offlineGateway;
         this.lanGatewayFactory = lanGatewayFactory;
         this.permission = permission;
+        this.modeGatewayFactory = modeGatewayFactory;
     }
 
     // ---------------------------------------------------------------- lifecycle

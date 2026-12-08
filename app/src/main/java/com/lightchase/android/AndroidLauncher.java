@@ -13,6 +13,7 @@ import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
 import com.lightchase.client.FakeGateway;
 import com.lightchase.client.LanPermission;
 import com.lightchase.client.LightChaseApp;
+import com.lightchase.network.ModeWebSocketClientGateway;
 import com.lightchase.network.WebSocketClientGateway;
 
 /**
@@ -92,7 +93,8 @@ public final class AndroidLauncher extends AndroidApplication {
         AndroidApplicationConfiguration config = new AndroidApplicationConfiguration();
         config.useAccelerometer = false;
         config.useCompass = false;
-        initialize(new LightChaseApp(new FakeGateway(), WebSocketClientGateway::new, new LanPermissionImpl()),
+        initialize(new LightChaseApp(new FakeGateway(), WebSocketClientGateway::new, new LanPermissionImpl(),
+                        ModeWebSocketClientGateway::new),
                 config);
     }
 }

@@ -54,6 +54,13 @@ client-network/.../ModeWebSocketClientGateway.java  implements ModeGateway, 公�
   submitClassicInput(InputFrame)
 ```
 
+接线进度：
+  ✅ LightChaseApp 已有 4 参构造，第 4 参是 Supplier<contracts.field.ModeGateway>
+     字段 modeGatewayFactory 已存（尚未使用，行为未变）
+  ✅ AndroidLauncher 已注入 ModeWebSocketClientGateway::new
+  ⏭ 剩下：连接时分岔（fieldMode 时用 modeGateway.connect + setMode）、
+     ModeGatewayListener 实现、fieldRoom 字段、把 host/submitted 喂给场地页
+
 接线草图（下一步照着写）：
 
 ```
