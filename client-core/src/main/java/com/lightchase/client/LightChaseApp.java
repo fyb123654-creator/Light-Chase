@@ -1120,6 +1120,12 @@ public final class LightChaseApp extends ApplicationAdapter {
             fieldDemo.toggle();
         }
         if (fieldDemo.active() || shownPage == Page.FIELD) {
+            if (fieldMode && modeGateway != null && fieldRoom != null) {
+                com.lightchase.contracts.field.FieldMapDraft draft = fieldDemo.takeSubmitRequest();
+                if (draft != null) {
+                    modeGateway.submitMap(fieldRoom.fieldRevision(), draft);
+                }
+            }
             fieldDemo.updateRoom(
                     fieldRoom != null && session != null
                             && session.playerId.equals(fieldRoom.hostPlayerId()),

@@ -125,9 +125,14 @@ page() 开头新增 fieldMode 分支：fieldRoom 决定页面
 
 ```
 ② ~~大厅选角色 / READY 走对应传输~~ ✅（selectRole / setReady / returnToLobby 三个分发器）
-③ 场地页提交地板（下一步）：modeGateway.submitMap(fieldRoom.fieldRevision(), editor.draft())
-   现在仍是本地把 floorSubmitted 置真；需要在 toggleMatch 里由 app 代发
-④ 对局页改成读 snapshot 而不是本地 editor/假位姿
+③ ~~场地页提交地板~~ ✅
+   页面：takeSubmitRequest() 交出草稿（页面不懂传输）
+   app ：每帧 drain → modeGateway.submitMap(fieldRoom.fieldRevision(), draft)
+④ 对局页读 snapshot（下一步，最大的一块）
+   现状：acceptSnapshot 存了快照，但 draw 仍读 editor.boundary() 与本地 pose
+   目标：有快照时以快照为准（自己位置来自 view().self()，对手来自 view().thief()/policeBlip()），
+        没有快照才退回编辑器视图
+   注意：FieldPlayerView 的字段名要先核实，别照猜
 ```
 
 ## 三、下一步（按顺序，别跳）

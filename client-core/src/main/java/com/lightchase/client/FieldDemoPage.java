@@ -65,6 +65,8 @@ final class FieldDemoPage {
     private boolean floorSubmitted;
     /** The last snapshot the server sent; the page only ever draws what is here. */
     private com.lightchase.contracts.field.FieldSnapshot lastSnapshot;
+    /** Set when the host asks to start; drained once by the app, which owns the transport. */
+    private boolean submitRequested;
 
     boolean active() {
         return active;
@@ -83,6 +85,18 @@ final class FieldDemoPage {
             return;                                  // a late frame never rewinds the floor
         }
         lastSnapshot = snapshot;
+    }
+
+    /**
+     * The draft the host wants to publish, or null. Draining it here keeps the page free of any
+     * knowledge about transports: it asks, the app sends.
+     */
+    com.lightchase.contracts.field.FieldMapDraft takeSubmitRequest() {
+        if (!submitRequested) {
+            return null;
+        }
+        submitRequested = false;
+        return editor.draft();
     }
 
     /** Called by the app once per frame with what the room says about this player. */
@@ -218,6 +232,7 @@ final class FieldDemoPage {
             return;
         }
         floorSubmitted = true;          // the floor is handed over on the way in
+        submitRequested = true;         // the app sends it on the next frame
         matchView = true;
         pose.start("LC_FIELD_REF_1");
         pose.setRole(Role.THIEF);
