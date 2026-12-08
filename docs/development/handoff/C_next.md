@@ -191,7 +191,11 @@ FieldMaterialSpawner.generate(ring, walls, sites, clearanceMm, seed)
                         chips 显示 STAGE/WALLS/RING
 
 ⏳ 页面还缺（下一步）：
-   1. 走完之后用 FieldTrailRecorder.boundary() 生成边界灌进 editor（现在还是点着画）
+   1. ✅ 走完生成边界：drawStage 在 BOUNDARY_DRAWING/WALL_DRAWING 时，每次位置都进
+         FieldTrailRecorder；F9（将来的长按）在 trail.backAtStart(1200) 时调
+         editor.setBoundary(trail.boundary(300, 2))，然后推进 DRAWING_FINISHED
+         editor.setBoundary 有 undo、拒绝少于 3 点（3 项测试）
+      ⏳ 墙体那一趟还没写进 draft（现在只提示 WALL RECORDED - NOT WIRED YET）
    2. BOUNDARY_REVIEW 的「确认 / 重画」两个长按按钮
    3. 墙体那一趟：添加新墙壁 / 确认 / 取消 / 结束绘制
    4. 收到对手预览（等 B 的协议）画半透明线
