@@ -177,6 +177,26 @@ FieldMaterialSpawner.generate(ring, walls, sites, clearanceMm, seed)
 测试：8 项（内含空房、太小房间、两种子不同、同种子相同）
 ```
 
+## 二之补 5：绘制流程（已完成的逻辑与页面接线）
+
+```
+✅ FieldTrailRecorder   走动轨迹 → 去重(100mm) → Douglas-Peucker(300mm) → 三次平滑 → 首尾闭合
+                        8 项测试；backAtStart(radius) 就是"回到起点才出现结束绘制"的判据
+✅ HoldBar              长按读条：松手清零、满则只触发一次、按 dt 累加（帧率无关）
+✅ FieldDrawFlow        两趟绘制 + 双向确认：NONE→BOUNDARY_DRAWING→REVIEW→CONFIRMING→
+                        WALL_DRAWING→REVIEW→CONFIRMING→READY
+                        drawsBoundary/drawsWalls/mayConfirm/isDrawing/status 全部就位
+✅ 规则                 maxVertices 24→40；自相交不非法（已写进 to_A_agent.md）
+✅ 页面                 FieldDemoPage 已有 drawStage + startBar，长按推进 NONE→BOUNDARY_DRAWING，
+                        chips 显示 STAGE/WALLS/RING
+
+⏳ 页面还缺（下一步）：
+   1. 走完之后用 FieldTrailRecorder.boundary() 生成边界灌进 editor（现在还是点着画）
+   2. BOUNDARY_REVIEW 的「确认 / 重画」两个长按按钮
+   3. 墙体那一趟：添加新墙壁 / 确认 / 取消 / 结束绘制
+   4. 收到对手预览（等 B 的协议）画半透明线
+```
+
 ## 三、下一步（按顺序，别跳）
 
 ```
