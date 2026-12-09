@@ -14,7 +14,9 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RuleConfig;
 import com.lightchase.contracts.SpawnPose;
 import com.lightchase.contracts.geometry.WorldGeometry;
+import com.lightchase.game.core.ClassicMatchWorld;
 import com.lightchase.game.core.MatchOutcomeResolver;
+import com.lightchase.game.core.MatchWorld;
 import com.lightchase.game.core.ProtectionTracker;
 
 import java.util.ArrayList;
@@ -27,6 +29,7 @@ final class MatchState {
     final MapDefinition map;
     final RuleConfig rules;
     final MatchInit init;
+    final MatchWorld world;
     final Map<String, ActorState> actors = new LinkedHashMap<>();
     final Map<String, MaterialState> materials = new LinkedHashMap<>();
     final Map<String, MapPoint> deliveryPoints = new LinkedHashMap<>();
@@ -49,6 +52,10 @@ final class MatchState {
     boolean thiefSeesPolice;
 
     MatchState(MapDefinition map, RuleConfig rules, MatchInit init) {
+        this(map, rules, init, new ClassicMatchWorld(map));
+    }
+
+    MatchState(MapDefinition map, RuleConfig rules, MatchInit init, MatchWorld world) {
         if (map == null) {
             throw new IllegalArgumentException("map must not be null");
         }
@@ -73,6 +80,7 @@ final class MatchState {
         this.map = map;
         this.rules = rules;
         this.init = init;
+        this.world = world == null ? new ClassicMatchWorld(map) : world;
         add(init.policePlayerId, Role.POLICE);
         add(init.thiefPlayerId, Role.THIEF);
         loadTaskPoints();
@@ -141,7 +149,7 @@ final class MatchState {
         if (spawn == null
                 || !Double.isFinite(spawn.x) || !Double.isFinite(spawn.y)
                 || !Double.isFinite(spawn.headingRad)
-                || !WorldGeometry.canStand(map, spawn.x, spawn.y, rules.radius)) {
+                || !world.canStand(spawn.x, spawn.y, rules.radius)) {
             throw new IllegalArgumentException("Invalid spawn for " + role);
         }
         ActorState actor = new ActorState(playerId, role, spawn);
@@ -191,10 +199,10 @@ final class MatchState {
         double x = actor.x;
         double y = actor.y;
         for (int i = 0; i < parts; i++) {
-            if (WorldGeometry.canStand(map, x + dx / parts, y, rules.radius)) {
+            if (world.canStand(x + dx / parts, y, rules.radius)) {
                 x += dx / parts;
             }
-            if (WorldGeometry.canStand(map, x, y + dy / parts, rules.radius)) {
+            if (world.canStand(x, y + dy / parts, rules.radius)) {
                 y += dy / parts;
             }
         }
@@ -251,12 +259,12 @@ final class MatchState {
     }
 
     private boolean computePoliceBeam() {
-        return WorldGeometry.inBeam(map, police.x, police.y, police.headingRad,
+        return world.inBeam(police.x, police.y, police.headingRad,
                 thief.x, thief.y, rules.beamRange, RuleMath.halfBeamAngle(rules));
     }
 
     private boolean computeThiefSeesPolice() {
-        return WorldGeometry.inViewRect(thief.x, thief.y, police.x, police.y,
+        return world.inViewRect(thief.x, thief.y, police.x, police.y,
                 RuleMath.viewHalfWidth(rules), RuleMath.viewHalfHeight(rules));
     }
 
@@ -456,7 +464,7 @@ final class MatchState {
 
     private boolean inRange(double x, double y) {
         return WorldGeometry.distance(thief.x, thief.y, x, y) <= rules.interactRange + WorldGeometry.EPS
-                && !WorldGeometry.segmentBlocked(map, thief.x, thief.y, x, y);
+                && !world.segmentBlocked(thief.x, thief.y, x, y);
     }
 
     private void completeInteraction(InteractionTarget target) {
