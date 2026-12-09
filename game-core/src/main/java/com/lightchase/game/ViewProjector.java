@@ -71,7 +71,8 @@ final class ViewProjector {
 
         String carriedId = state.carrying == null ? null : state.carrying.id;
         ThiefPrivate thief = actor.role == Role.THIEF
-                ? new ThiefPrivate(carriedId, state.protection, state.protectionRemainingTicks(),
+                ? new ThiefPrivate(carriedId, state.protectionTracker.protection(),
+                        state.protectionRemainingTicks(),
                         ground, deliveredIds,
                         new InteractionView(state.interaction.candidate, state.interaction.active,
                                 state.interaction.progressTicks,
