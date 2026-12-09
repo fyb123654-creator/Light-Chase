@@ -24,6 +24,9 @@ final class ConnectView {
         long editedAtMs;
         float scenarioFade;
         String scenarioLabel = "";
+        /** V3: the game mode a new room would be created with (shown while the transport is LAN). */
+        String gameModeLabel = "";
+        boolean lanSelected;
         String modeLabel = "";
         boolean lanAvailable;
         /** Null until the platform has reported a permission state. */
@@ -31,7 +34,7 @@ final class ConnectView {
         TextFade status;
         TextFade detail;
         TextFade permissionLine;
-        /** 0..1 wash per control: CONNECT, SCENARIO, MODE, then the three chips. */
+        /** 0..1 wash per control: CONNECT, SCENARIO, MODE, the three chips, CREATE + GAME MODE. */
         java.util.function.IntFunction<Float> wash;
 
         // layout, resolved by the app so the page never guesses
@@ -43,6 +46,8 @@ final class ConnectView {
         float actionTop;
         float ctaW;
         float ctaH;
+        float createX;
+        float createW;
         float scenarioW;
         float scenarioX;
         float modeW;
@@ -68,14 +73,25 @@ final class ConnectView {
         };
         ctx.widgets.chip(m, f.chipTop, f.chipW, f.chipH, "SERVER HOST", f.host, chips[0]);
         ctx.widgets.chip(m + f.chipW + f.gap, f.chipTop, f.chipW, f.chipH, "PORT", f.port, chips[1]);
-        ctx.widgets.chip(m + 2f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "ROOM",
+        ctx.widgets.chip(m + 2f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "ROOM / JOIN",
                 f.room, chips[2]);
 
         ctx.widgets.primaryButton(m, f.actionTop, f.ctaW, f.ctaH, "CONNECT", f.lanAvailable,
                 f.wash.apply(0));
+        // V3 room creation: the server generates the six-digit room number, so this is the only
+        // way to host a REAL_WORLD room. It needs the LAN transport; offline stays classic-only.
+        ctx.widgets.framedAction(f.createX, f.actionTop, f.createW, f.ctaH, "CREATE ROOM",
+                f.lanSelected, f.wash.apply(10), f.lanSelected ? 1f : 0.35f);
         if (f.scenarioFade > 0.01f) {
             ctx.widgets.framedAction(f.scenarioX, f.actionTop, f.scenarioW, f.ctaH,
                     f.scenarioLabel, true, f.wash.apply(2), f.scenarioFade);
+        }
+        // GAME MODE occupies the same slot as SCENARIO: the fixture only exists offline, the mode
+        // only matters on the wire. They cross-fade with the transport instead of overlapping.
+        float gameModeFade = 1f - f.scenarioFade;
+        if (gameModeFade > 0.01f) {
+            ctx.widgets.framedAction(f.scenarioX, f.actionTop, f.scenarioW, f.ctaH,
+                    f.gameModeLabel, true, f.wash.apply(11), gameModeFade);
         }
         ctx.widgets.framedAction(f.modeX, f.actionTop, f.modeW, f.ctaH, f.modeLabel, true,
                 f.wash.apply(3), 1f);

@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  */
 public final class LightChaseApp extends ApplicationAdapter {
 
-    private enum Page { CONNECT, LOBBY, COUNTDOWN, MATCH, RESULT }
+    private enum Page { CONNECT, LOBBY, COUNTDOWN, MATCH, FIELD_MATCH, RESULT }
     private enum Mode { OFFLINE, LAN }
 
     private static final long INTERP_WINDOW_MS = 100;
@@ -156,11 +156,12 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** Set when the lobby must show "nothing chosen" until the player taps a role. */
     /** 0..1: how far the READY button has faded in (it only exists once a role is picked). */
     /** Button wash states: 0 = CONNECT, 1 = BACK TO LOBBY. */
-    /** 0 CONNECT, 1 BACK TO LOBBY, 2 SCENARIO, 3 MODE, 4..6 fields, 7 OK, 8 CANCEL, 9 QUIT. */
-    private final float[] wash = new float[10];
-    private final boolean[] washing = new boolean[10];
+    /** 0 CONNECT, 1 BACK TO LOBBY, 2 SCENARIO, 3 MODE, 4..6 fields, 7 OK, 8 CANCEL, 9 QUIT,
+     *  10 CREATE ROOM, 11 GAME MODE. */
+    private final float[] wash = new float[12];
+    private final boolean[] washing = new boolean[12];
     /** Second half of a press: the slab is falling back from white to navy. */
-    private final boolean[] returning = new boolean[10];
+    private final boolean[] returning = new boolean[12];
     /** The label the READY button was showing when it was pressed; it keeps it until the
      *  wash reaches its peak, so the text never changes mid-animation. */
     /** The label that replaces it once the slab is white - hidden by the wash. */
@@ -246,6 +247,10 @@ public final class LightChaseApp extends ApplicationAdapter {
     private final LobbyView lobbyView = new LobbyView();
     /** Everything the lobby remembers lives here. */
     private final LobbyState lobby = new LobbyState();
+    /** V3 room entry: selected game mode, create/join intent, authoritative mode and host. */
+    private final RoomFlow roomFlow = new RoomFlow();
+    /** REAL_WORLD simulated pose source and uplink; only ticks while the field page is shown. */
+    private final FieldMatchInput fieldInput = new FieldMatchInput();
     /** 0..1 the inline editor's own fade, so it never pops in or out. */
     private float editorFade;
     private final LobbyView.Frame lobbyFrame = new LobbyView.Frame();
@@ -277,7 +282,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.ctaMuted = "WAITING...".equals(f.cta);
         f.leaveHot = lobby.leaveHot;
         f.lobbyStatus = lobbyStatusFade;
-        f.modeLabel = "MODE  " + mode.name();
+        f.modeLabel = roomFlow.lobbyModeLabel(session == null ? null : session.playerId)
+                + "  \u00b7  " + mode.name();
         f.bottomShift = bottomShift();
         f.margin = UiTheme.MARGIN;
         f.worldWidth = w;
@@ -316,6 +322,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.editedAtMs = editedAtMs;
         f.scenarioFade = scenarioFade;
         f.scenarioLabel = scenarioLabel();
+        f.gameModeLabel = roomFlow.gameModeLabel();
+        f.lanSelected = mode == Mode.LAN;
         f.modeLabel = modeLabel();
         f.lanAvailable = lanGatewayFactory != null;
         f.permission = permission;
@@ -331,6 +339,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.actionTop = CONNECT_ACTION_TOP;
         f.ctaW = CTA_W;
         f.ctaH = CTA_H;
+        f.createX = UiTheme.MARGIN + CTA_W + 24f;
+        f.createW = 260f;
         f.scenarioW = SCENARIO_W;
         f.scenarioX = scenarioX(w);
         f.modeW = MODE_W;
@@ -405,6 +415,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         font = fonts.mono;
         uiRound.create();
         touch.setWorldWidth(ui.getWorldWidth());
+        fieldInput.setWorldWidth(ui.getWorldWidth());
         worldRenderer = new WorldRenderer(shapes, worldCamera, uiCamera, world, ui, data);
 
         Gdx.input.setInputProcessor(new InputAdapter() {
@@ -412,7 +423,14 @@ public final class LightChaseApp extends ApplicationAdapter {
             @Override public boolean touchDown(int sx, int sy, int pointer, int button) {
                 Vector2 p = unproject(sx, sy);
                 if (p.x < 0 || p.x > ui.getWorldWidth() || p.y < 0 || p.y > TouchController.UI_HEIGHT) return false;
-                if (page() != Page.MATCH) return tap(p, pointer);
+                Page current = page();
+                if (current == Page.FIELD_MATCH) {
+                    // Only the page-level buttons (QUIT) belong to the HUD; every other touch feeds
+                    // the field controls, which share TouchController's UI-space convention.
+                    if (tap(p, pointer)) return true;
+                    return fieldInput.touchDown(pointer, p.x, p.y);
+                }
+                if (current != Page.MATCH) return tap(p, pointer);
                 actionDownMs = System.nanoTime() / 1_000_000L;
                 // A page-level button on the match screen (QUIT) must win over the touch controls,
                 // but every other touch still belongs to the stick/hold/drop.
@@ -420,11 +438,19 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return touch.down(pointer, p.x, p.y, lobby.selectedRole == Role.THIEF, carrying());
             }
             @Override public boolean touchDragged(int sx, int sy, int pointer) {
+                if (page() == Page.FIELD_MATCH) {
+                    Vector2 p = unproject(sx, sy);
+                    return fieldInput.touchDragged(pointer, p.x, p.y);
+                }
                 if (page() != Page.MATCH) return false;
                 Vector2 p = unproject(sx, sy);
                 return touch.drag(pointer, p.x, p.y);
             }
             @Override public boolean touchUp(int sx, int sy, int pointer, int button) {
+                if (page() == Page.FIELD_MATCH) {
+                    fieldInput.touchUp(pointer);
+                    return true;
+                }
                 boolean wasAction = touch.holdPointer() == pointer;
                 long heldMs = System.nanoTime() / 1_000_000L - actionDownMs;
                 touch.up(pointer);
@@ -435,6 +461,10 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return true;
             }
             @Override public boolean touchCancelled(int sx, int sy, int pointer, int button) {
+                if (page() == Page.FIELD_MATCH) {
+                    fieldInput.touchUp(pointer);
+                    return true;
+                }
                 touch.cancel(pointer);
                 return true;
             }
@@ -450,6 +480,11 @@ public final class LightChaseApp extends ApplicationAdapter {
                     return true;
                 }
                 if (key == Input.Keys.ESCAPE) { touch.clear(); gateway.returnToLobby(); return true; }
+                if (page() == Page.FIELD_MATCH) return fieldInput.keyDown(key);
+                return false;
+            }
+            @Override public boolean keyUp(int key) {
+                if (page() == Page.FIELD_MATCH) return fieldInput.keyUp(key);
                 return false;
             }
             @Override public boolean keyTyped(char c) {
@@ -464,6 +499,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         world.update(width, height);
         ui.update(width, height, true);
         touch.setWorldWidth(ui.getWorldWidth());
+        fieldInput.setWorldWidth(ui.getWorldWidth());
     }
 
     @Override public void pause() {
@@ -522,10 +558,23 @@ public final class LightChaseApp extends ApplicationAdapter {
             notice = "";
             return;
         }
-        if (roomId.trim().isEmpty()) {
-            errorText = "INVALID_ADDRESS - room id must not be empty";
+        // V3: the same CONNECT entry either joins a typed room number or creates a mode room. The
+        // create request must be armed before connect() so the gateway can send it at WELCOME,
+        // before the automatic JOIN_ROOM would claim a room.
+        boolean create = roomFlow.creating();
+        if (create && mode != Mode.LAN) {
+            errorText = "CREATE ROOM IS LAN-ONLY - switch MODE to LAN first";
             notice = "";
             return;
+        }
+        String joinRoom = null;
+        if (!create) {
+            joinRoom = roomFlow.joinRoomIdOrNull();
+            if (joinRoom == null) {
+                errorText = "INVALID_ADDRESS - room id must be 1-8 letters/digits";
+                notice = "";
+                return;
+            }
         }
         // Pick the gateway for this connection. A LAN attempt always gets a fresh instance so a
         // previous socket, listener and request table cannot leak into the new session.
@@ -569,9 +618,14 @@ public final class LightChaseApp extends ApplicationAdapter {
         connectionState = ConnectionStates.CONNECTING;
         connectionDetail = "";
         resetSession();
+        // resetSession() drops the previous session's room truth (and the entry intent), so re-arm
+        // a create request before the transport starts.
+        if (create) roomFlow.armCreate();
 
-        gateway.connect(new ConnectionOptions(host.trim(), portNumber, roomId.trim(), "s0",
-                data.mapHash, data.configHash), new GatewayListener() {
+        gateway.connect(new ConnectionOptions(host.trim(), portNumber,
+                create ? "" : joinRoom, "s0", data.mapHash, data.configHash),
+                new GatewayListener() {
+            public void onRoomInfo(RoomInfo info) { callbacks.add(() -> roomFlow.onRoomInfo(info)); }
             public void onSession(SessionInfo s) { callbacks.add(() -> {
                 session = s;
                 // 02_接口契约.md §12.1: a null session must clear identity, the old room and every
@@ -618,6 +672,12 @@ public final class LightChaseApp extends ApplicationAdapter {
                 lastViewTick = s.tick;
                 interpolator.accept(s, System.nanoTime() / 1_000_000L);
                 view = s;
+                // REAL_WORLD: the first snapshot of a match places the player on the field, so the
+                // simulator starts there instead of at its arbitrary centre. Only the first one
+                // counts; after that the simulated pose is the input.
+                if (roomFlow.fieldMatch()) {
+                    fieldInput.adoptInitialPose(s.self.x, s.self.y, s.self.headingRad);
+                }
             }); }
             public void onResult(MatchResult s) { callbacks.add(() -> {
                 // A quit ends the session in the same frame: the server sends GAME_OVER and then
@@ -650,6 +710,9 @@ public final class LightChaseApp extends ApplicationAdapter {
                 }
             }); }
         });
+        // connect() has started the transport but WELCOME cannot have been processed yet: the
+        // gateway stages this call and sends CREATE_ROOM in place of the automatic JOIN_ROOM.
+        if (create) roomFlow.requestCreateAfterConnect(gateway);
     }
 
     private void onControlStatus(ControlStatus s) {
@@ -730,6 +793,10 @@ public final class LightChaseApp extends ApplicationAdapter {
         quit.reset();
         lastViewMatchId = null;
         lastViewTick = Long.MIN_VALUE;
+        // A new session has no authoritative room: routing must fall back to the local selection
+        // until the server announces the room's real mode.
+        roomFlow.clearSession();
+        fieldInput.reset();
         resetActionButton();
     }
 
@@ -754,7 +821,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         switch (room.phase) {
             case LOBBY: return Page.LOBBY;
             case COUNTDOWN: return Page.COUNTDOWN;
-            case RUNNING: return Page.MATCH;
+            // V3: the room's mode picks the in-match presentation; CLASSIC keeps the grid page.
+            case RUNNING: return roomFlow.fieldMatch() ? Page.FIELD_MATCH : Page.MATCH;
             case FINISHED: return Page.RESULT;
             default: return Page.CONNECT;
         }
@@ -794,10 +862,31 @@ public final class LightChaseApp extends ApplicationAdapter {
                 startWash(6); return true;
             }
             float actY = UiTheme.yFromTop(CONNECT_ACTION_TOP, CTA_H);
-            if (inside(p, UiTheme.MARGIN, actY, CTA_W, CTA_H)) { startWash(0); return true; }
+            if (inside(p, UiTheme.MARGIN, actY, CTA_W, CTA_H)) {
+                roomFlow.armJoin(roomId);
+                startWash(0);
+                return true;
+            }
+            // V3: create the mode room the server will number. Offline keeps the classic fixture.
+            if (inside(p, UiTheme.MARGIN + CTA_W + 24f, actY, 260f, CTA_H)) {
+                if (mode == Mode.LAN) {
+                    roomFlow.armCreate();
+                    startWash(10);
+                } else {
+                    errorText = "";
+                    notice = "CREATE ROOM NEEDS LAN - switch MODE to LAN first";
+                }
+                return true;
+            }
             if (scenarioFade > 0.5f
                     && inside(p, scenarioX(ui.getWorldWidth()), actY, SCENARIO_W, CTA_H)) {
                 startWash(2);
+                return true;
+            }
+            // The same slot hosts GAME MODE while the LAN transport is selected.
+            if (scenarioFade <= 0.5f
+                    && inside(p, scenarioX(ui.getWorldWidth()), actY, SCENARIO_W, CTA_H)) {
+                startWash(11);
                 return true;
             }
             if (inside(p, modeX(ui.getWorldWidth()), actY, MODE_W, CTA_H)) {
@@ -876,7 +965,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             return true;
         }
 
-        if (page == Page.MATCH) {
+        if (page == Page.MATCH || page == Page.FIELD_MATCH) {
             if (inside(p, quitX(ui.getWorldWidth()), quitY(), QUIT_W, QUIT_H)) {
                 startWash(9);
                 return true;
@@ -973,7 +1062,16 @@ public final class LightChaseApp extends ApplicationAdapter {
             coverNow();
         }
         boolean inMatch = shownPage == Page.MATCH;
-        gateway.submitInput(inMatch ? touch.frame() : InputFrame.ZERO);
+        boolean inField = shownPage == Page.FIELD_MATCH;
+        // A field round is driven by poses, not by the classic input frame: sending INPUT there
+        // would be rejected by the server (mode-specific message bodies). The field page owns its
+        // 30 Hz pose uplink instead.
+        if (inField) {
+            fieldInput.setWorldWidth(ui.getWorldWidth());
+            fieldInput.update(Gdx.graphics.getDeltaTime(), gateway);
+        } else {
+            gateway.submitInput(inMatch ? touch.frame() : InputFrame.ZERO);
+        }
         if (gateway instanceof FakeGateway) ((FakeGateway) gateway).advance(Gdx.graphics.getDeltaTime());
 
         Gdx.gl.glClearColor(UiTheme.BG.r, UiTheme.BG.g, UiTheme.BG.b, 1f);
@@ -1067,6 +1165,17 @@ public final class LightChaseApp extends ApplicationAdapter {
                 lobbyCapsule(shapes, quitX(w), QUIT_TOP, QUIT_W, QUIT_H, scratchColor);
                 break;
             }
+            case FIELD_MATCH: {
+                float w = ui.getWorldWidth();
+                // REAL_WORLD: the placeholder metric field replaces the classic grid, minimap and
+                // joystick. The shared QUIT slab stays so leaving a field match is identical.
+                FieldMatchView.drawWorld(shapes, view, interpolator, fieldInput,
+                        w, ui.getWorldHeight());
+                scratchColor.set(READY_BLUE);
+                scratchColor.lerp(Color.WHITE, washOf(9));
+                lobbyCapsule(shapes, quitX(w), QUIT_TOP, QUIT_W, QUIT_H, scratchColor);
+                break;
+            }
             case RESULT: {
                 float w = ui.getWorldWidth();
                 pageRule(shapes, w, CONNECT_RULE1);
@@ -1112,6 +1221,11 @@ public final class LightChaseApp extends ApplicationAdapter {
             case MATCH:
                 MatchViews.drawHud(pageContext(), view, lobby.selectedRole, actionButton, touch,
                         marksFade, deliveredFade, exitsFade, quit, (float) ticksPerSecond(),
+                        quitX(ui.getWorldWidth()), QUIT_TOP, QUIT_W, QUIT_H);
+                break;
+            case FIELD_MATCH:
+                FieldMatchView.drawHud(pageContext(), view, roomFlow, session, quit, fieldInput,
+                        (float) ticksPerSecond(),
                         quitX(ui.getWorldWidth()), QUIT_TOP, QUIT_W, QUIT_H);
                 break;
             case RESULT: ResultView.draw(pageContext(), resultFrame()); break;
@@ -1458,6 +1572,8 @@ public final class LightChaseApp extends ApplicationAdapter {
             lobby.selectedRole = null;
             lobby.suppressRoomRole = true;
         }
+        // A field page starts every match from a clean simulated pose and no held button.
+        if (target == Page.FIELD_MATCH) fieldInput.reset();
         String summary = quit.takeSummary();
         notice = summary == null ? "" : summary;
         touch.clear();
@@ -1574,6 +1690,12 @@ public final class LightChaseApp extends ApplicationAdapter {
                         case 7: applyEditor(); break;
                         case 8: closeEditor(); break;
                         case 9: requestQuit(); break;
+                        case 10: connect(); break;          // CREATE ROOM: same connect, armed create
+                        case 11:
+                            roomFlow.toggleMode();
+                            errorText = "";
+                            notice = "";
+                            break;
                         default: pendingEditor = i - 4; break;
                     }
                 }

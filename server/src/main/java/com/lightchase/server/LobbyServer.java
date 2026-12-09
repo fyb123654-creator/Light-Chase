@@ -294,6 +294,14 @@ public final class LobbyServer extends WebSocketServer {
                 input(connection, session, message);
                 return;
             }
+            if ("FIELD_POSE".equals(message.type)) {
+                fieldPose(connection, session, message);
+                return;
+            }
+            if ("FIELD_INTENT".equals(message.type)) {
+                fieldIntent(connection, session, message);
+                return;
+            }
             if ("RESULT_ACK".equals(message.type)) {
                 resultAck(connection, session, message);
                 return;
