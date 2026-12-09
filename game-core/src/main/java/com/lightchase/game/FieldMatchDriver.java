@@ -190,7 +190,10 @@ public final class FieldMatchDriver {
                     state.thief.x, state.thief.y, state.police.x, state.police.y,
                     RuleMath.viewHalfWidth(rules), RuleMath.viewHalfHeight(rules));
             state.policeSeesThief = false;
-            state.beamProgress = Math.max(0, state.beamProgress - 1);
+            // The legacy field engine clears the partial mark progress on any ineligible beam
+            // tick (stale/invalid pose, no aim, blocked, protected); classic MatchState keeps
+            // its -1 decay. An interrupted field beam restarts from zero.
+            state.beamProgress = 0;
         }
 
         if (!state.captured) {

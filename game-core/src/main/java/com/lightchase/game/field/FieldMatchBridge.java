@@ -112,9 +112,9 @@ public final class FieldMatchBridge {
      *       never moves actors, it injects authoritative poses</td></tr>
      *   <tr><td>viewHeight / viewAspect</td><td>observationRangeM</td>
      *       <td>square of side {@code 2 * observationRangeM} ({@code viewHeight = 2R},
-     *       {@code viewAspect = 1}); the legacy circular range is inscribed, so the square
-     *       corners see up to {@code R * sqrt(2)} away. The shared view rectangle cannot
-     *       express a circle.</td></tr>
+     *       {@code viewAspect = 1}); {@link FieldMatchWorld#inViewRect} inscribes the legacy
+     *       circular range of radius {@code R} in that square, so the square corners stay
+     *       unobservable</td></tr>
      *   <tr><td>beamRange</td><td>beamRangeM</td><td>metres, unchanged</td></tr>
      *   <tr><td>beamAngleDeg</td><td>beamHalfAngleRad</td><td>{@code 2 * toDegrees(halfAngle)};
      *       a full 180 degree beam is not representable in the shared rules</td></tr>
@@ -124,9 +124,11 @@ public final class FieldMatchBridge {
      *   <tr><td>interactRange / interactTicks</td><td>interactionRangeM / interactionTicks</td>
      *       <td>metres/ticks, unchanged</td></tr>
      *   <tr><td>maxMarks</td><td>maxMarks</td><td>unchanged</td></tr>
-     *   <tr><td>durationTicks</td><td>durationTicks</td><td>unchanged; note the shared classic
-     *       validation currently caps durationTicks at 5400 while the v1 field rules use
-     *       7200, so a field match cannot be started until that cap is revisited</td></tr>
+     *   <tr><td>durationTicks</td><td>durationTicks</td><td>ticks, unchanged; a field match
+     *       keeps its full 7200 ticks (240 s at 30 Hz). The shared engine accepts any duration
+     *       up to a documented sanity cap ({@code MatchState.MAX_DURATION_TICKS} = 21600
+     *       ticks); the classic data layer still ships its frozen 5400-tick rule set, which
+     *       the field length does not alter.</td></tr>
      *   <tr><td>tickRate</td><td>tickRate</td><td>unchanged; the shared core currently
      *       requires exactly 30</td></tr>
      *   <tr><td>countdownTicks</td><td>countdownMs</td>

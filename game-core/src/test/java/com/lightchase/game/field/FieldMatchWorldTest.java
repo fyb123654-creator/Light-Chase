@@ -36,9 +36,22 @@ public class FieldMatchWorldTest {
     }
 
     @Test
-    public void viewRectangleIsIndependentOfWalls() {
-        assertTrue(world.inViewRect(2, 5, 5.5, 5, 4, 4));
+    public void observationUsesTheLegacyCircleAndIgnoresWalls() {
+        // The legacy field engine compares only the distance with observationRangeM, so the
+        // observable area is the circle inscribed in the shared view rectangle.
+        assertTrue(world.inViewRect(0, 0, 2.8, 2.8, 4, 4));   // distance ~3.96 <= 4
+        assertFalse(world.inViewRect(0, 0, 2.8, 2.9, 4, 4));  // distance ~4.03 > 4
+        // Inside the old view rectangle (|dx|, |dy| <= 4) but outside the circle.
+        assertFalse(world.inViewRect(0, 0, 3.9, 3.9, 4, 4));
+        // On the axes the circle reaches the full half-extent.
+        assertTrue(world.inViewRect(0, 0, 4, 0, 4, 4));
+        assertTrue(world.inViewRect(0, 0, 0, 4, 4, 4));
         assertFalse(world.inViewRect(2, 5, 15, 5, 4, 4));
+        // Range only, walls ignored: this pair is across the wall and still observable.
+        assertTrue(world.inViewRect(2, 5, 5.5, 5, 4, 4));
+        // The radius is the smaller half-extent.
+        assertTrue(world.inViewRect(0, 0, 2.9, 0, 3, 10));
+        assertFalse(world.inViewRect(0, 0, 0, 3.1, 3, 10));
     }
 
     @Test

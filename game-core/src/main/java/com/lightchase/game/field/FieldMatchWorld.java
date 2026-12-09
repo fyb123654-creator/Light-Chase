@@ -121,13 +121,24 @@ public final class FieldMatchWorld implements MatchWorld {
         return !segmentBlocked(policeX, policeY, thiefX, thiefY);
     }
 
+    /**
+     * Thief observation of the police. The legacy field engine only compares the Euclidean
+     * distance between the two actors with {@code rules.observationRangeM()} (range only,
+     * walls ignored); {@link FieldMatchBridge} maps that range to a square view of
+     * {@code 2R x 2R}, whose inscribed circle of radius {@code min(halfWidth, halfHeight)} = R
+     * is exactly the legacy observable area. The square corners therefore stay unobservable.
+     * The classic grid world keeps its rectangular {@code inViewRect}.
+     */
     @Override
     public boolean inViewRect(
             double thiefX, double thiefY,
             double policeX, double policeY,
             double halfWidth, double halfHeight) {
-        return Math.abs(policeX - thiefX) <= halfWidth + EPS
-                && Math.abs(policeY - thiefY) <= halfHeight + EPS;
+        double radius = Math.min(halfWidth, halfHeight);
+        if (!Double.isFinite(radius) || radius < 0.0) {
+            return false;
+        }
+        return Math.hypot(policeX - thiefX, policeY - thiefY) <= radius + EPS;
     }
 
     /**

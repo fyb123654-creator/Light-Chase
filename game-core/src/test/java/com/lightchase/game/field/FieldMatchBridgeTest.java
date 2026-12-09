@@ -10,17 +10,23 @@ import com.lightchase.contracts.field.FieldMap;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PoseStatus;
+import com.lightchase.game.FieldMatchDriver;
 import java.util.List;
 import org.junit.Test;
 
+import static com.lightchase.game.field.FieldTestFixtures.aimPose;
+import static com.lightchase.game.field.FieldTestFixtures.init;
+import static com.lightchase.game.field.FieldTestFixtures.pose;
 import static com.lightchase.game.field.FieldTestFixtures.sampleDraft;
 import static com.lightchase.game.field.FieldTestFixtures.sampleMap;
 import static com.lightchase.game.field.FieldTestFixtures.sampleRules;
+import static com.lightchase.game.field.FieldTestFixtures.step;
 import static com.lightchase.game.field.FieldTestFixtures.wall;
 import static com.lightchase.game.field.FieldTestFixtures.withWalls;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -196,5 +202,49 @@ public class FieldMatchBridgeTest {
         assertEquals(map.exits.size(), draftMap.exits.size());
         assertEquals(fromMap.rules().durationTicks, fromDraft.rules().durationTicks);
         assertFalse(fromDraft.world().segmentBlocked(-2.0, 7.5, 2.0, 7.5));
+    }
+
+    @Test
+    public void defaultFieldRulesConstructTheSharedState() {
+        // Bundled FIELD rules run 7200 ticks (240 s at 30 Hz). The bridge maps the duration
+        // unchanged, so the shared state must accept and keep that duration instead of
+        // clamping it to the classic 180 s (5400 ticks).
+        assertEquals(7200, sampleRules.durationTicks());
+        FieldMatchDriver driver = new FieldMatchDriver(sampleMap, sampleRules, init());
+
+        assertEquals(7200, driver.viewFor(FieldTestFixtures.POLICE_ID).remainingTicks);
+        // A full field step still runs: through the door gap the shared beam accumulates.
+        driver.step(step(1, aimPose(-2, 7.5, 0.0), pose(2, 7.5)));
+        assertEquals(7199, driver.viewFor(FieldTestFixtures.POLICE_ID).remainingTicks);
+        assertEquals(1.0 / sampleRules.beamMarkTicks(),
+                driver.viewFor(FieldTestFixtures.POLICE_ID).markProgress, 1e-12);
+        assertNull(driver.result());
+    }
+
+    @Test
+    public void observationMatchesTheLegacyCircularRange() {
+        FieldMatchBridge.FieldMatchSetup setup = FieldMatchBridge.compile(sampleMap, sampleRules);
+        double halfWidth = setup.rules().viewHeight * setup.rules().viewAspect / 2.0;
+        double halfHeight = setup.rules().viewHeight / 2.0;
+        // The bridge maps observationRangeM to a 2R x 2R square, so its inscribed circle is
+        // exactly the legacy range.
+        assertEquals(sampleRules.observationRangeM(), halfWidth, 0.0);
+        assertEquals(sampleRules.observationRangeM(), halfHeight, 0.0);
+
+        FieldMatchWorld world = setup.world();
+        double range = sampleRules.observationRangeM();
+        for (double dx = -13.0; dx <= 13.0; dx += 0.5) {
+            for (double dy = -13.0; dy <= 13.0; dy += 0.5) {
+                // The legacy field engine's observation predicate is range-only:
+                // distance <= observationRangeM.
+                boolean legacyVisible = Math.hypot(dx, dy) <= range;
+                boolean sharedVisible = world.inViewRect(
+                        -6.0, 4.0, -6.0 + dx, 4.0 + dy, halfWidth, halfHeight);
+                assertEquals("observation at offset " + dx + "," + dy,
+                        legacyVisible, sharedVisible);
+            }
+        }
+        // A square-corner target is inside the view rectangle but outside the legacy circle.
+        assertFalse(world.inViewRect(-6.0, 4.0, 4.0, 14.0, halfWidth, halfHeight));
     }
 }

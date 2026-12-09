@@ -12,6 +12,7 @@ import com.lightchase.contracts.ThiefPrivate;
 import com.lightchase.contracts.field.FieldLivePose;
 import com.lightchase.contracts.field.FieldMap;
 import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldMatchEngine;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldStepInput;
 import com.lightchase.game.FieldMatchDriver;
@@ -38,7 +39,6 @@ import static com.lightchase.game.field.FieldTestFixtures.start;
 import static com.lightchase.game.field.FieldTestFixtures.stale;
 import static com.lightchase.game.field.FieldTestFixtures.step;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
@@ -231,13 +231,139 @@ public class FieldMatchDriverTest {
     }
 
     @Test
-    public void defaultFieldRulesExceedTheSharedDurationCap() {
-        // Known Phase 2A integration constraint: the bundled field rules use 7200 ticks while
-        // the shared classic validation caps durationTicks at 5400. The bridge maps the value
-        // faithfully; the shared MatchState rejects it until Phase 2B decides the final cap.
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> new FieldMatchDriver(sampleMap(), sampleRules(), init()));
-        assertTrue(error.getMessage().contains("durationTicks"));
-        assertFalse(error.getMessage().isEmpty());
+    public void defaultFieldRulesKeepTheirFullDurationInTheSharedState() {
+        // Phase 2B: the shared engine accepts the bundled 7200-tick FIELD rules
+        // (240 s at 30 Hz) instead of capping a field match at the classic 5400 ticks.
+        FieldMatchDriver driver = new FieldMatchDriver(sampleMap(), sampleRules(), init());
+        assertEquals(7200, driver.viewFor(POLICE_ID).remainingTicks);
+        driver.step(step(1, aimPose(-2, 7.5, 0.0), pose(2, 7.5)));
+        assertEquals(7199, driver.viewFor(POLICE_ID).remainingTicks);
+        assertNull(driver.result());
+    }
+
+    @Test
+    public void unavailablePoseResetsBeamProgressInsteadOfDecayingIt() {
+        FieldMatchDriver driver = new FieldMatchDriver(openMap(), RULES, init());
+        FieldLivePose police = aimPose(-6, 4, 0.0);
+        FieldLivePose thief = pose(0, 4);
+        for (long tick = 1; tick <= 20; tick++) {
+            driver.step(step(tick, police, thief));
+        }
+        assertEquals(20.0 / RULES.beamMarkTicks(),
+                driver.viewFor(POLICE_ID).markProgress, 1e-12);
+
+        // One unavailable pose: the legacy field engine clears the partial mark progress
+        // instead of decaying it by one tick.
+        driver.step(step(21, stale(), thief));
+        assertEquals(0.0, driver.viewFor(POLICE_ID).markProgress, 0.0);
+
+        // A classic-style decay would have kept 19 ticks and marked at tick 47; a reset
+        // needs 45 fresh eligible ticks, so nothing has happened yet.
+        for (long tick = 22; tick <= 47; tick++) {
+            driver.step(step(tick, police, thief));
+        }
+        assertEquals(0, driver.viewFor(POLICE_ID).marks);
+        for (long tick = 48; tick <= 66; tick++) {
+            driver.step(step(tick, police, thief));
+        }
+        assertEquals(1, driver.viewFor(POLICE_ID).marks);
+    }
+
+    @Test
+    public void blockedAndAimlessBeamsAlsoResetProgress() {
+        // Blocked by the solid wall after a run of door-gap visibility.
+        FieldMatchDriver blocked = new FieldMatchDriver(wallMap(), RULES, init());
+        FieldLivePose gapPolice = aimPose(-2, 7.5, 0.0);
+        for (long tick = 1; tick <= 20; tick++) {
+            blocked.step(step(tick, gapPolice, pose(2, 7.5)));
+        }
+        assertEquals(20.0 / RULES.beamMarkTicks(),
+                blocked.viewFor(POLICE_ID).markProgress, 1e-12);
+        blocked.step(step(21, gapPolice, pose(2, 4)));
+        assertEquals(0.0, blocked.viewFor(POLICE_ID).markProgress, 0.0);
+        assertEquals(0, blocked.viewFor(POLICE_ID).marks);
+
+        // A tracked police pose without aim cannot keep the beam going either.
+        FieldMatchDriver aimless = new FieldMatchDriver(openMap(), RULES, init());
+        for (long tick = 1; tick <= 20; tick++) {
+            aimless.step(step(tick, aimPose(-6, 4, 0.0), pose(0, 4)));
+        }
+        assertEquals(20.0 / RULES.beamMarkTicks(),
+                aimless.viewFor(POLICE_ID).markProgress, 1e-12);
+        aimless.step(step(21, pose(-6, 4), pose(0, 4)));
+        assertEquals(0.0, aimless.viewFor(POLICE_ID).markProgress, 0.0);
+        // The next eligible tick starts the beam over from one tick of progress.
+        aimless.step(step(22, aimPose(-6, 4, 0.0), pose(0, 4)));
+        assertEquals(1.0 / RULES.beamMarkTicks(),
+                aimless.viewFor(POLICE_ID).markProgress, 1e-12);
+    }
+
+    @Test
+    public void beamInterruptionMatchesTheLegacyFieldEngine() {
+        FieldMap map = sampleMap();
+        FieldRules rules = sampleRules();
+        FieldLivePose police = aimPose(-2, 7.5, 0.0);
+        FieldLivePose gapThief = pose(2, 7.5);
+        FieldLivePose wallThief = pose(2, 4);
+        FieldMatchEngine legacy = FieldTestFixtures.engine(map, rules, police, gapThief);
+        FieldMatchDriver driver = new FieldMatchDriver(map, rules, init());
+
+        // Twenty eligible ticks through the door gap: both engines accumulate 20/45.
+        for (long tick = 1; tick <= 20; tick++) {
+            assertBeamParity(legacy, driver, rules, tick, police, gapThief);
+        }
+        // One blocked tick: the legacy field engine clears the progress instead of decaying.
+        assertBeamParity(legacy, driver, rules, 21, police, wallThief);
+        // The beam must be rebuilt from zero: both engines mark at the same tick.
+        for (long tick = 22; tick <= 66; tick++) {
+            assertBeamParity(legacy, driver, rules, tick, police, gapThief);
+        }
+        assertEquals(1, legacy.viewFor(POLICE_ID).marks());
+        assertEquals(1, driver.viewFor(POLICE_ID).marks);
+    }
+
+    @Test
+    public void observationMatchesTheLegacyFieldEngine() {
+        FieldMap map = sampleMap();
+        FieldRules rules = sampleRules();
+        // The legacy observation predicate is range-only and ignores walls.
+        assertObservationParity(map, rules, aimPose(-2, 4, 0.0), pose(2, 4), true);
+        assertObservationParity(map, rules, aimPose(-6, 4, 0.0), pose(6, 4), true);
+        assertObservationParity(map, rules, aimPose(-6, 4, 0.0), pose(6.1, 4), false);
+        // Inside the classic view rectangle's corner but outside the circle: hidden.
+        assertObservationParity(map, rules, aimPose(-2, 4, Math.PI), pose(8, 14), false);
+        // An unavailable pose never sees or is seen.
+        assertObservationParity(map, rules, stale(), pose(6, 4), false);
+        assertObservationParity(map, rules, aimPose(-6, 4, 0.0), stale(), false);
+    }
+
+    private static void assertBeamParity(
+            FieldMatchEngine legacy, FieldMatchDriver driver, FieldRules rules,
+            long tick, FieldLivePose police, FieldLivePose thief) {
+        FieldStepInput input = step(tick, police, thief);
+        legacy.step(input);
+        driver.step(input);
+        int legacyProgress = legacy.viewFor(POLICE_ID).beam().progressTicks();
+        int sharedProgress = (int) Math.round(
+                driver.viewFor(POLICE_ID).markProgress * rules.beamMarkTicks());
+        assertEquals("beam progress at tick " + tick, legacyProgress, sharedProgress);
+        assertEquals("marks at tick " + tick,
+                legacy.viewFor(POLICE_ID).marks(), driver.viewFor(POLICE_ID).marks);
+    }
+
+    private static void assertObservationParity(
+            FieldMap map, FieldRules rules,
+            FieldLivePose police, FieldLivePose thief, boolean expectedVisible) {
+        FieldMatchEngine legacy = FieldTestFixtures.engine(map, rules, police, thief);
+        FieldMatchDriver driver = new FieldMatchDriver(map, rules, init());
+        FieldStepInput input = step(1, police, thief);
+        legacy.step(input);
+        driver.step(input);
+        boolean legacyVisible = legacy.viewFor(THIEF_ID).policeBlip() != null;
+        boolean sharedVisible = driver.viewFor(THIEF_ID).opponent != null;
+        assertEquals("legacy observation for " + police + " / " + thief,
+                expectedVisible, legacyVisible);
+        assertEquals("shared observation for " + police + " / " + thief,
+                legacyVisible, sharedVisible);
     }
 }

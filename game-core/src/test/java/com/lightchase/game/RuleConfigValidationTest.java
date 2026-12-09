@@ -1,8 +1,11 @@
 package com.lightchase.game;
 
+import com.lightchase.contracts.MatchEngine;
 import com.lightchase.contracts.RuleConfig;
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
 
 /** The engine must reject rule values it would otherwise use silently. */
@@ -76,6 +79,11 @@ public class RuleConfigValidationTest {
                 TestMaps.open(10, 10, 5.5, 5.5, 8.5, 5.5), rules, TestMaps.init()));
     }
 
+    private static MatchEngine create(RuleConfig rules) {
+        return new V1EngineFactory().create(
+                TestMaps.open(10, 10, 5.5, 5.5, 8.5, 5.5), rules, TestMaps.init());
+    }
+
     @Test
     public void rejectsInvalidMovementAndViewRules() {
         assertRejected(withSpeed(0));
@@ -111,9 +119,23 @@ public class RuleConfigValidationTest {
     @Test
     public void rejectsInvalidTimeRules() {
         assertRejected(withTime(0, 30, 90));
-        assertRejected(withTime(5401, 30, 90));
+        assertRejected(withTime(MatchState.MAX_DURATION_TICKS + 1, 30, 90));
         assertRejected(withTime(5400, 0, 90));
         assertRejected(withTime(5400, 60, 90));
         assertRejected(withTime(5400, 30, -1));
+    }
+
+    @Test
+    public void acceptsClassicAndFieldDurationsUpToTheDocumentedSafeCap() {
+        // The classic data layer keeps its frozen 5400-tick rule set.
+        MatchEngine classic = create(withTime(5400, 30, 90));
+        assertEquals(5400, classic.viewFor("p").remainingTicks);
+
+        // The real-world FIELD rules run 7200 ticks (240 s at 30 Hz): the shared engine must
+        // accept them and keep the full length instead of clamping to the classic 180 s.
+        MatchEngine field = create(withTime(7200, 30, 90));
+        assertEquals(7200, field.viewFor("p").remainingTicks);
+
+        assertNotNull(create(withTime(MatchState.MAX_DURATION_TICKS, 30, 90)));
     }
 }

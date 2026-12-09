@@ -26,6 +26,17 @@ import java.util.Map;
 
 /** Match state: movement, visibility/marking, materials/interaction and one-shot endings. */
 final class MatchState {
+    /**
+     * Upper bound for a match duration accepted by the shared engine, in ticks.
+     *
+     * <p>This is a sanity bound, not a mode rule. The classic data layer keeps its frozen
+     * 5400-tick rule set (180 s at 30 Hz), while the real-world FIELD rules use 7200 ticks
+     * (240 s). 21600 ticks is 12 minutes at 30 Hz: comfortably above every shipped rule set
+     * and still small enough to reject an unbounded programmatic match. A field match keeps
+     * its full duration; it is never clamped to the classic 5400.
+     */
+    static final int MAX_DURATION_TICKS = 21600;
+
     final MapDefinition map;
     final RuleConfig rules;
     final MatchInit init;
@@ -128,8 +139,9 @@ final class MatchState {
         if (rules.maxMarks < 1 || rules.maxMarks > 3) {
             throw new IllegalArgumentException("rules.maxMarks must be in 1..3");
         }
-        if (rules.durationTicks <= 0 || rules.durationTicks > 5400) {
-            throw new IllegalArgumentException("rules.durationTicks must be in 1..5400");
+        if (rules.durationTicks <= 0 || rules.durationTicks > MAX_DURATION_TICKS) {
+            throw new IllegalArgumentException(
+                    "rules.durationTicks must be in 1.." + MAX_DURATION_TICKS);
         }
         if (rules.tickRate != 30) {
             throw new IllegalArgumentException("rules.tickRate must be 30");
