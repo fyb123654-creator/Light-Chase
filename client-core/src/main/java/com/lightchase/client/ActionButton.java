@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.lightchase.contracts.InteractionType;
+import com.lightchase.contracts.InteractionView;
 import com.lightchase.contracts.PlayerView;
 
 /**
@@ -93,9 +94,10 @@ final class ActionButton {
     void update(float dt, PlayerView view, boolean pressed, int interactTicks, int tickRate) {
         boolean carried = view != null && view.thief != null
                 && view.thief.carriedMaterialId != null;
-        boolean hasTarget = view != null && view.thief != null
-                && view.thief.interaction.candidate != null;
-        InteractionType targetType = hasTarget ? view.thief.interaction.candidate.type : null;
+        InteractionView interaction = view == null ? null : view.interaction;
+        boolean hasTarget = view != null && view.thief != null && interaction != null
+                && interaction.candidate != null;
+        InteractionType targetType = hasTarget ? interaction.candidate.type : null;
         boolean canPickUp = view != null && view.thief != null && !carried && hasTarget
                 && targetType == InteractionType.PICKUP;
         boolean canDeliver = carried && hasTarget && targetType == InteractionType.DELIVER;
@@ -106,7 +108,7 @@ final class ActionButton {
         int deliveredNow = view == null ? 0 : view.deliveredCount;
         boolean justPicked = carried && !lastCarrying;
         boolean justDelivered = deliveredNow > lastDelivered;
-        boolean escaping = canEscape && view.thief.interaction.progressTicks >= interactTicks - 1;
+        boolean escaping = canEscape && interaction.progressTicks >= interactTicks - 1;
         if (escaping) {
             justDelivered = true;        // the escape ends the match the same way a delivery counts
             escapeDone = true;
@@ -179,8 +181,8 @@ final class ActionButton {
 
     /** Server-side long-press progress, 0..1. */
     private static float progress(PlayerView view, int interactTicks) {
-        if (view == null || view.thief == null) return 0f;
-        return Math.min(1f, view.thief.interaction.progressTicks / (float) Math.max(1, interactTicks));
+        if (view == null || view.thief == null || view.interaction == null) return 0f;
+        return Math.min(1f, view.interaction.progressTicks / (float) Math.max(1, interactTicks));
     }
 
     // ================================================================= draw =================

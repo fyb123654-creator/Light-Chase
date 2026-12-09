@@ -522,8 +522,8 @@ public final class LightChaseApp extends ApplicationAdapter {
                 long heldMs = System.nanoTime() / 1_000_000L - actionDownMs;
                 touch.up(pointer);
                 // A quick tap while carrying puts the material down where the thief stands.
-                boolean atTarget = view != null && view.thief != null
-                        && view.thief.interaction.candidate != null;
+                boolean atTarget = view != null && view.thief != null && view.interaction != null
+                        && view.interaction.candidate != null;
                 if (wasAction && carrying() && heldMs < 300L && !atTarget) touch.fireDrop();
                 return true;
             }
@@ -1311,10 +1311,10 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     private float interactionProgress() {
-        if (view == null || view.thief == null) return 0f;
+        if (view == null || view.thief == null || view.interaction == null) return 0f;
         int total = data.rules.interactTicks;
         if (total <= 0) return 0f;
-        return Math.min(1f, view.thief.interaction.progressTicks / (float) total);
+        return Math.min(1f, view.interaction.progressTicks / (float) total);
     }
 
     /** Tick rate comes from {@code RuleConfig}; hardcoding it would be a second source of truth. */
