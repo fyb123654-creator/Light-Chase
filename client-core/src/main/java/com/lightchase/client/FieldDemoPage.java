@@ -58,6 +58,8 @@ final class FieldDemoPage {
     private com.lightchase.contracts.field.FieldPreviewStage pendingConfirmStage;
     private boolean pendingRestart;
     private boolean previewDirty;
+    /** True once the walker has closed the trail and is deciding what to do with it. */
+    private boolean passFinished;
     private com.lightchase.contracts.field.FieldPreviewStage previewClearStage;
     private long lastPreviewSentAtMs;
     private static final Color SELF_RED = new Color(0.68f, 0.23f, 0.23f, 1f);
@@ -206,6 +208,8 @@ final class FieldDemoPage {
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F11)) {
             pendingRestart = true;
+            trail.clear();
+            passFinished = false;
             hint = "REDRAWING...";
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
@@ -250,7 +254,9 @@ final class FieldDemoPage {
                 return new String[] {"START DRAWING", null};
             case BOUNDARY_DRAWING:
             case WALL_DRAWING:
-                return new String[] {"END DRAWING", null};
+                return passFinished
+                        ? new String[] {"CONFIRM", "DRAW AGAIN"}
+                        : new String[] {"END DRAWING", null};
             case BOUNDARY_REVIEW:
                 return new String[] {"CONFIRM", "DRAW AGAIN"};
             case WALL_REVIEW:
@@ -303,7 +309,14 @@ final class FieldDemoPage {
                 break;
             case BOUNDARY_DRAWING:
             case WALL_DRAWING:
-                finishPass();
+                if (passFinished) {
+                    pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_DRAWING
+                            ? com.lightchase.contracts.field.FieldPreviewStage.WALL
+                            : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+                    hint = "CONFIRMING...";
+                } else {
+                    finishPass();
+                }
                 break;
             case BOUNDARY_REVIEW:
             case WALL_REVIEW:
@@ -314,6 +327,8 @@ final class FieldDemoPage {
                     hint = "CONFIRMING...";
                 } else {
                     pendingRestart = true;
+                    trail.clear();
+                    passFinished = false;
                     hint = "REDRAWING...";
                 }
                 break;
@@ -424,6 +439,7 @@ final class FieldDemoPage {
             hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " ADDED";
         }
         trail.clear();
+        passFinished = true;
         // The room decides the stage from here; the page only reports what it walked.
     }
 
