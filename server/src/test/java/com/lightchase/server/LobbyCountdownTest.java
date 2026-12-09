@@ -350,13 +350,36 @@ public class LobbyCountdownTest {
         assertNotEquals(first.matchId, second.matchId); assertEquals(2, factory.starts.size());
     }
 
+    @Test public void clearingRoleFreesItForPeerAndCancelsCountdownAndRepeatingNullIsIdempotent() throws Exception {
+        role(a, Role.POLICE);
+        ready(a, true);
+        RoomState cleared = role(a, null);
+        assertLobby(cleared);
+        assertNull(cleared.players.get(0).role);
+        assertEquals(cleared.revision, role(a, null).revision);
+
+        // Freed role can now be taken by the peer, and cancelling during countdown restores LOBBY.
+        role(b, Role.POLICE);
+        role(a, Role.THIEF);
+        ready(a, true);
+        RoomState cd = ready(b, true);
+        assertEquals(RoomPhase.COUNTDOWN, cd.phase);
+
+        RoomState aborted = role(b, null);
+        assertLobby(aborted);
+        assertNull(aborted.players.get(1).role);
+        assertEquals(Role.THIEF, aborted.players.get(0).role);
+        clock.set(3000); sweep();
+        assertTrue(factory.starts.isEmpty());
+    }
+
     private RoomState countdown() throws Exception {
         role(a, Role.POLICE); role(b, Role.THIEF); ready(a, true);
         RoomState state = ready(b, true); assertEquals(RoomPhase.COUNTDOWN, state.phase); return state;
     }
 
     private RoomState role(Client client, Role role) throws Exception {
-        send(client, "SELECT_ROLE", "role-" + client.seq, fields("role", role.name())); take(client, "ACK");
+        send(client, "SELECT_ROLE", "role-" + client.seq, fields("role", role == null ? null : role.name())); take(client, "ACK");
         RoomState state = room(client);
         // Changed role broadcasts; same role only responds to its caller.
         Client peer = client == a ? b : a;

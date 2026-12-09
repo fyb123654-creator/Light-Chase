@@ -53,6 +53,12 @@ public class GatewayRoomLifecycleTest {
             b.connect(options, lb); awaitRoom(la, r -> r.players.size() == 2); awaitRoom(lb, r -> r.players.size() == 2);
             a.selectRole(Role.POLICE); awaitControl(la, "SELECT_ROLE");
             b.selectRole(Role.THIEF); awaitControl(lb, "SELECT_ROLE");
+            // Cancel and re-select via gateway.selectRole(null) before starting the round.
+            a.selectRole(null); awaitControl(la, "SELECT_ROLE");
+            RoomState cleared = awaitRoom(la, r -> r.players.stream()
+                    .anyMatch(p -> p.playerId.equals(la.session.playerId) && p.role == null));
+            assertNull(cleared.players.get(0).role);
+            a.selectRole(Role.POLICE); awaitControl(la, "SELECT_ROLE");
             String firstMatch = null;
             for (int round = 0; round < 2; round++) {
                 a.setReady(true); awaitControl(la, "SET_READY");

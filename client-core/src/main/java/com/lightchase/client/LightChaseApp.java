@@ -1135,20 +1135,24 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
     }
 
+    private void tapRole(Role tapped, String pressName) {
+        recordPress(pressName);
+        if (pending("SELECT_ROLE")) return;
+        Role target = lobby.toggleRole(tapped);
+        lobby.suppressRoomRole = false;
+        lobby.cancelReadyPress();
+        rolePickPending = tapped;
+        selectRole(target);
+    }
+
     /** What a tap on a control does; the ids come from {@link UiHitTest}. */
     private void reactToTap(int hit) {
         switch (hit) {
             case UiHitTest.ROLE_POLICE:
-                recordPress("role-police");
-                lobby.suppressRoomRole = false;
-                rolePickPending = Role.POLICE;
-                if (!pending("SELECT_ROLE")) selectRole(Role.POLICE);
+                tapRole(Role.POLICE, "role-police");
                 break;
             case UiHitTest.ROLE_THIEF:
-                recordPress("role-thief");
-                lobby.suppressRoomRole = false;
-                rolePickPending = Role.THIEF;
-                if (!pending("SELECT_ROLE")) selectRole(Role.THIEF);
+                tapRole(Role.THIEF, "role-thief");
                 break;
             case UiHitTest.READY:
                 recordPress("ready");

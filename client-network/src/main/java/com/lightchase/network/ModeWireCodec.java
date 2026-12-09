@@ -152,7 +152,10 @@ public final class ModeWireCodec {
             }
             case "SELECT_ROLE" -> {
                 WireCodec.exactFields(b, "role");
-                oneOf(b, "role", Role.POLICE.name(), Role.THIEF.name());
+                String role = WireCodec.nullableString(b, "role");
+                if (role != null && !Role.POLICE.name().equals(role) && !Role.THIEF.name().equals(role)) {
+                    bad();
+                }
             }
             case "SET_READY" -> {
                 WireCodec.exactFields(b, "ready");

@@ -274,6 +274,15 @@ public class ModeWireCodecTest {
                 FieldSetupStage.BOUNDARY_DRAWING, "p1");
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(
                 codec.encodeServer("ROOM_STATE", 16, null, null, badClassic)));
+
+        // SELECT_ROLE accepts null to cancel role selection, while rejecting invalid role values.
+        java.util.Map<String, Object> clearBody = new java.util.LinkedHashMap<>();
+        clearBody.put("role", null);
+        String clearRole = codec.encodeClient("SELECT_ROLE", 17, "r-clear", null, clearBody);
+        assertTrue(codec.decodeClient(clearRole).body.get("role").isJsonNull());
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encodeClient("SELECT_ROLE", 18, "r-bad", null,
+                        java.util.Map.of("role", "SPECTATOR"))));
     }
 
     private static <T> List<T> reversedCopy(List<T> list) {

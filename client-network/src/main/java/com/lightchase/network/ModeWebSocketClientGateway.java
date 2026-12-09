@@ -565,8 +565,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
 
     @Override
     public synchronized void selectRole(Role role) {
-        if (role == null) return;
-        sendControl("SELECT_ROLE", map("role", role.name()), null);
+        sendControl("SELECT_ROLE", map("role", role == null ? null : role.name()), null);
     }
 
     @Override

@@ -134,10 +134,12 @@ public final class FakeGateway implements ClientGateway {
         listener.onControl(new ControlStatus(id, "SELECT_ROLE", ControlStatus.State.PENDING, null));
         if (!connected) { fail(id, "SELECT_ROLE", "NOT_CONNECTED"); return; }
         if (phase != RoomPhase.LOBBY && phase != RoomPhase.COUNTDOWN) { fail(id, "SELECT_ROLE", "INVALID_PHASE"); return; }
-        if (scenario == Scenario.ROLE_TAKEN) { fail(id, "SELECT_ROLE", "ROLE_TAKEN"); return; }
+        if (role != null && scenario == Scenario.ROLE_TAKEN) { fail(id, "SELECT_ROLE", "ROLE_TAKEN"); return; }
         selfRole = role;
         cancelCountdown();
         ready = false;
+        opponentReady = false;
+        opponentReadyInSec = 0f;
         emitRoom();
         listener.onControl(new ControlStatus(id, "SELECT_ROLE", ControlStatus.State.SUCCEEDED, null));
     }
@@ -149,6 +151,7 @@ public final class FakeGateway implements ClientGateway {
         if (!connected) { fail(id, "SET_READY", "NOT_CONNECTED"); return; }
         if (value) {
             if (phase != RoomPhase.LOBBY) { fail(id, "SET_READY", "INVALID_PHASE"); return; }
+            if (selfRole == null) { fail(id, "SET_READY", "ROLE_REQUIRED"); return; }
             if (scenario == Scenario.INVALID_PHASE) { fail(id, "SET_READY", "INVALID_PHASE"); return; }
             ready = true;
             if (opponentReadyDelay <= 0f) {

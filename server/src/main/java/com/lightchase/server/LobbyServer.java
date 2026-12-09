@@ -1151,13 +1151,16 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
             return;
         }
-        Role role = Role.valueOf(WireCodec.string(message.body, "role"));
+        String roleName = WireCodec.nullableString(message.body, "role");
+        Role role = roleName == null ? null : Role.valueOf(roleName);
         Room room = rooms.get(session.roomId);
         if (!lobbyPhase(connection, session, message, room)) return;
-        for (WebSocket peer : room.members) {
-            if (peer != connection && sessions.get(peer).role == role) {
-                reject(connection, session, message, "ROLE_TAKEN", "Choose the other role", false);
-                return;
+        if (role != null) {
+            for (WebSocket peer : room.members) {
+                if (peer != connection && sessions.get(peer).role == role) {
+                    reject(connection, session, message, "ROLE_TAKEN", "Choose the other role", false);
+                    return;
+                }
             }
         }
         boolean changed = session.role != role;
@@ -1170,8 +1173,9 @@ public final class LobbyServer extends WebSocketServer {
             }
             room.revision++;
         }
-        log.info("[ROOM] Player {} selected role {} in roomId={}, revision={}",
-                session.playerId, role, session.roomId, room.revision);
+        log.info("[ROOM] Player {} {} in roomId={}, revision={}",
+                session.playerId, role == null ? "cleared role" : "selected role " + role,
+                session.roomId, room.revision);
         ack(connection, session, message);
         if (changed) broadcastRoom(session.roomId); else sendRoom(connection, session);
     }

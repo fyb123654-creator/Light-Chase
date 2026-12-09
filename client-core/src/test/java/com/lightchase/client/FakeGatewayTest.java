@@ -602,4 +602,26 @@ public class FakeGatewayTest {
         assertEquals("INVALID_PHASE", l.control.errorCode);
         assertEquals(RoomPhase.LOBBY, g.phase());
     }
+
+    @Test public void clearingRoleCancelsSelectionAndCountdownAndRequiresRoleBeforeReady() {
+        DataFiles d = DataFiles.bundled();
+        Listener l = new Listener();
+        FakeGateway g = fixture(d, l);
+
+        g.selectRole(Role.POLICE);
+        g.setReady(true);
+        assertEquals(RoomPhase.COUNTDOWN, g.phase());
+
+        g.selectRole(null);
+        assertEquals(ControlStatus.State.SUCCEEDED, l.control.state);
+        assertNull(g.selfRole());
+        assertNull(l.room.players.get(0).role);
+        assertFalse(g.ready());
+        assertEquals(RoomPhase.LOBBY, g.phase());
+
+        g.setReady(true);
+        assertEquals(ControlStatus.State.FAILED, l.control.state);
+        assertEquals("ROLE_REQUIRED", l.control.errorCode);
+        assertFalse(g.ready());
+    }
 }

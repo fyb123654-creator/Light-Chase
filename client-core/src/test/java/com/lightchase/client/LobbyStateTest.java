@@ -63,4 +63,19 @@ public class LobbyStateTest {
         assertNull(s.selectedRole);
         assertTrue("the room's stale role must be ignored", s.suppressRoomRole);
     }
+
+    @Test
+    public void tappingTheSelectedRoleAgainCancelsIt() {
+        LobbyState s = new LobbyState();
+        assertEquals(Role.POLICE, s.toggleRole(Role.POLICE));
+        s.selectedRole = Role.POLICE;
+        assertNull("tapping the already-selected role must clear it", s.toggleRole(Role.POLICE));
+        assertEquals("tapping the other role must switch to it", Role.THIEF, s.toggleRole(Role.THIEF));
+
+        s.beginReadyPress(false);
+        s.cancelReadyPress();
+        assertFalse(s.readyQueued);
+        assertFalse(s.readyReturning);
+        assertEquals(0f, s.readyPress, 1e-6f);
+    }
 }

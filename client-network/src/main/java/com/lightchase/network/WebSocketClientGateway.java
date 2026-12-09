@@ -401,8 +401,7 @@ public final class WebSocketClientGateway implements ClientGateway {
 
     @Override
     public synchronized void selectRole(Role r) {
-        if (r == null) return;
-        sendControl("SELECT_ROLE", map("role", r.name()), null);
+        sendControl("SELECT_ROLE", map("role", r == null ? null : r.name()), null);
     }
 
     @Override

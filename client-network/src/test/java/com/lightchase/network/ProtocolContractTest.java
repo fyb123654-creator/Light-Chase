@@ -189,6 +189,15 @@ public class ProtocolContractTest {
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
     }
 
+    @Test public void selectRoleAllowsNullToCancelSelectionAndStillRejectsUnknownRoles() {
+        String clear = codec.encode("SELECT_ROLE", 10, "r10", null, fields("role", null));
+        assertEquals("SELECT_ROLE", codec.decodeClient(clear).type);
+        assertTrue(codec.decodeClient(clear).body.get("role").isJsonNull());
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(clear));
+        String invalidType = "{\"v\":4,\"type\":\"SELECT_ROLE\",\"seq\":11,\"requestId\":\"r11\",\"matchId\":null,\"body\":{\"role\":123}}";
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(invalidType));
+    }
+
     private void validateEither(String source) {
         String type = JsonParser.parseString(source).getAsJsonObject().get("type").getAsString();
         if (clientMessages().containsKey(type)) codec.decodeClient(source); else codec.decodeServer(source);

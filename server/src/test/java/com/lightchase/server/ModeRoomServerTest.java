@@ -242,7 +242,22 @@ public class ModeRoomServerTest {
             assertEquals("ACK", host.awaitType("ACK").type);
             assertEquals(0, host.inbound.size());
 
-            // Select roles.
+            // Select role, cancel role with null (clearing fieldReady), then re-select.
+            clock.addAndGet(1000L);
+            host.sendControl("SELECT_ROLE", null, Map.of("role", "POLICE"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            Map<String, Object> clearRole = new java.util.LinkedHashMap<>();
+            clearRole.put("role", null);
+            host.sendControl("SELECT_ROLE", null, clearRole);
+            assertEquals("ACK", host.awaitType("ACK").type);
+            ModeRoomState clearedHost = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            guest.awaitType("ROOM_STATE");
+            assertNull(clearedHost.players().get(0).role());
+            assertNull(clearedHost.players().get(0).fieldReady());
+
             host.sendControl("SELECT_ROLE", null, Map.of("role", "POLICE"));
             assertEquals("ACK", host.awaitType("ACK").type);
             host.awaitType("ROOM_STATE");

@@ -55,6 +55,18 @@ final class LobbyState {
         suppressRoomRole = true;
     }
 
+    /** Returns the role to request on tapping {@code tapped}; tapping the selected role cancels it. */
+    Role toggleRole(Role tapped) {
+        return selectedRole == tapped ? null : tapped;
+    }
+
+    /** Aborts any in-flight READY wash so a role change or cancellation cannot fire stale readiness. */
+    void cancelReadyPress() {
+        readyQueued = false;
+        readyReturning = false;
+        readyPress = 0f;
+    }
+
     /**
      * The one word the primary action shows. Kept here so the page, the tap handler and the
      * transition code can never disagree about it.

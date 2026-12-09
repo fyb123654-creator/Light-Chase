@@ -25,7 +25,10 @@ final class MessageSchema {
                 strings(b, "clientBuild", "mapHash", "configHash"); break;
             case "JOIN_ROOM": fields(b, "roomId"); strings(b, "roomId"); break;
             case "SELECT_ROLE":
-                fields(b, "role"); oneOf(b, "role", "POLICE", "THIEF"); break;
+                fields(b, "role");
+                String role = WireCodec.nullableString(b, "role");
+                if (role != null && !"POLICE".equals(role) && !"THIEF".equals(role)) bad();
+                break;
             case "SET_READY": fields(b, "ready"); WireCodec.bool(b, "ready"); break;
             case "INPUT":
                 fields(b, "inputSeq", "moveX", "moveY", "interactHeld", "dropId");
