@@ -142,6 +142,16 @@ public final class FieldMatchDriver {
         return state.result;
     }
 
+    /**
+     * Read-only access to the shared match state for the field wire adapter
+     * ({@link FieldMatchEngineAdapter}). The driver stays the only class that mutates a running
+     * match; the adapter only projects the state into the legacy {@code FieldPlayerView} shape
+     * and applies the documented field-view compatibility adjustments.
+     */
+    MatchState state() {
+        return state;
+    }
+
     public MatchResult abort() {
         return state.abort();
     }
