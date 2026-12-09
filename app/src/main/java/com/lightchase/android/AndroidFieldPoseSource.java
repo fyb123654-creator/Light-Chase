@@ -61,7 +61,14 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
 
     /** Initializes ARCore once a field pass starts, never on a plain classic app launch. */
     private synchronized void ensureArCoreStarted() {
-        if (!started || activity.checkSelfPermission(Manifest.permission.CAMERA)
+        if (!started) return;
+        if (!isArCoreInstalled()) {
+            // Without the ARCore service, asking the store would leave the game; manual fallback
+            // is the intended path on emulators and on phones that do not ship ARCore.
+            fallbackActive = true;
+            return;
+        }
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
             if (started && !cameraPermissionAsked) {
                 cameraPermissionAsked = true;
@@ -227,6 +234,15 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
                 originAnchor.detach();
             } catch (RuntimeException ignored) {}
             originAnchor = null;
+        }
+    }
+
+    private boolean isArCoreInstalled() {
+        try {
+            activity.getPackageManager().getPackageInfo("com.google.ar.core", 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException notInstalled) {
+            return false;
         }
     }
 

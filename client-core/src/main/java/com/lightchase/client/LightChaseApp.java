@@ -897,6 +897,24 @@ public final class LightChaseApp extends ApplicationAdapter {
                 source.matchId(), source.countdownRemainingMs(), players);
     }
 
+    /**
+     * Pose is needed for READY after the map exists, which happens in the lobby, not only while
+     * the field map page is on screen. Keep sending it from whichever field page is visible.
+     */
+    private void submitFieldPoseIfDue() {
+        if (!fieldMode || modeGateway == null || fieldRoom == null || poseSource == null
+                || fieldRoom.mode() != com.lightchase.contracts.field.GameMode.FIELD
+                || fieldRoom.fieldMap() == null
+                || fieldRoom.phase() == com.lightchase.contracts.RoomPhase.FINISHED) {
+            return;
+        }
+        long now = nowMs();
+        if (now - lastFieldPoseSentAtMs < 50L) return;
+        lastFieldPoseSentAtMs = now;
+        com.lightchase.contracts.field.FieldPoseFrame frame = poseSource.latest();
+        if (frame != null) modeGateway.submitFieldPose(frame);
+    }
+
     private Page page() {
         if (fieldMode) {
             // A field session has no classic RoomState, so the classic guards below would answer
@@ -904,6 +922,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             if (fieldRoom == null) return Page.CONNECT;
             switch (fieldRoom.phase()) {
                 case LOBBY: return fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.NONE
+                        || fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.READY
                         ? Page.LOBBY : Page.FIELD;
                 case COUNTDOWN:
                 case RUNNING: return Page.FIELD;
@@ -1184,6 +1203,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         Gdx.gl.glClearColor(UiTheme.BG.r, UiTheme.BG.g, UiTheme.BG.b, 1f);
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 
+        submitFieldPoseIfDue();
+
         if (Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
             fieldDemo.toggle();
         }
@@ -1220,17 +1241,6 @@ public final class LightChaseApp extends ApplicationAdapter {
                         fieldDemo.takePreviewToSend(now, fieldRoom.fieldRevision());
                 if (previewToSend != null) {
                     modeGateway.submitFieldDrawPreview(previewToSend);
-                }
-                if (poseSource != null
-                        && fieldRoom.mode() == com.lightchase.contracts.field.GameMode.FIELD
-                        && fieldRoom.fieldMap() != null
-                        && fieldRoom.phase() != com.lightchase.contracts.RoomPhase.FINISHED
-                        && now - lastFieldPoseSentAtMs >= 50L) {
-                    lastFieldPoseSentAtMs = now;
-                    com.lightchase.contracts.field.FieldPoseFrame frame = poseSource.latest();
-                    if (frame != null) {
-                        modeGateway.submitFieldPose(frame);
-                    }
                 }
             }
             fieldDemo.handleInput(ui, Gdx.graphics.getDeltaTime());

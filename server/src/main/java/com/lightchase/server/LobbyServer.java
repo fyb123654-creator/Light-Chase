@@ -663,6 +663,16 @@ public final class LobbyServer extends WebSocketServer {
             room.setupDrawerId = null;
             return;
         }
+        Session first = sessions.get(room.members.get(0));
+        Session second = sessions.get(room.members.get(1));
+        if (first == null || second == null
+                || first.role == null || second.role == null || first.role == second.role
+                || !first.ready || !second.ready) {
+            if (room.setupStage == FieldSetupStage.NONE) {
+                room.setupDrawerId = null;
+            }
+            return;
+        }
         if (forceReseed || room.setupStage == FieldSetupStage.NONE
                 || room.setupDrawerId == null || !hasMemberPlayer(room, room.setupDrawerId)) {
             Session picked = sessions.get(room.members.get(random.nextInt(room.members.size())));
@@ -1231,11 +1241,9 @@ public final class LobbyServer extends WebSocketServer {
             return;
         }
         long now = clock.getAsLong();
-        if (ready && dualMode && room.mode == GameMode.FIELD) {
-            if (room.fieldMap == null) {
-                reject(connection, session, message, "FIELD_MAP_REQUIRED", "Submit a field map before preparing", false);
-                return;
-            }
+        // Before a field map exists READY means "ready to draw the room". The pose/start-zone
+        // checks only apply to the second READY, when the map is present and a match can start.
+        if (ready && dualMode && room.mode == GameMode.FIELD && room.fieldMap != null) {
             FieldReady fr = session.poseTracker.evaluateReady(
                     room.fieldMap, fieldRules, fieldGeometry, session.role, now);
             if (fr.poseStatus() != PoseStatus.VALID) {
@@ -1259,6 +1267,7 @@ public final class LobbyServer extends WebSocketServer {
             if (!ready) clearPreparation(room);
             else {
                 session.ready = true;
+                seedFieldSetupIfReady(room, false);
                 if (canStart(room, now)) {
                     room.phase = RoomPhase.COUNTDOWN;
                     room.countdownStartedAt = room.countdownBroadcastAt = now;

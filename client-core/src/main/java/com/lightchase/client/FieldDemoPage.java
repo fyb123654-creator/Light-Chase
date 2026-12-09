@@ -195,6 +195,30 @@ final class FieldDemoPage {
             editorKeys();
         }
         touch(ui);
+        sampleWalkFromPose();
+    }
+
+    /**
+     * Draw from the live position instead of from the map. With ARCore the trail is the real walk;
+     * the touch fallback remains only for the manual pose source used by emulators.
+     */
+    private void sampleWalkFromPose() {
+        boolean walking = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking);
+        if (!walking || activePose().isManualFallback()
+                || !FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
+            return;
+        }
+        com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
+        if (frame == null || frame.position() == null) {
+            return;
+        }
+        PointMm point = FieldCoordinates.quantize(frame.position().x(), frame.position().y());
+        if (trail.add(point)) {
+            previewDirty = true;
+            hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
+                    ? "BACK AT THE START - END THE PASS" : "");
+        }
     }
 
     private void editorKeys() {
@@ -394,11 +418,18 @@ final class FieldDemoPage {
                         return;
                     }
                 }
-                drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, uiY, 56f);
-                if (drag.found()) {
-                    hint = "DRAGGING " + drag;
+                boolean walking = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                        || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking);
+                if (walking) {
+                    // A real pose drives the trail; only the manual source may be tapped in.
+                    if (activePose().isManualFallback()) addPoint(metres);
                 } else {
-                    addPoint(metres);
+                    drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, uiY, 56f);
+                    if (drag.found()) {
+                        hint = "DRAGGING " + drag;
+                    } else {
+                        addPoint(metres);
+                    }
                 }
             }
         } else if (touched && drag != null && drag.found() && lastFit != null) {

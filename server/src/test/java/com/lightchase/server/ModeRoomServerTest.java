@@ -334,6 +334,25 @@ public class ModeRoomServerTest {
             assertEquals("ACK", host.awaitType("ACK").type);
             ModeRoomState fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
             guest.awaitType("ROOM_STATE");
+            assertEquals(FieldSetupStage.NONE, fieldLobby.setupStage());
+
+            // Roles and the first READY gate the room before any floor is drawn.
+            host.sendControl("SELECT_ROLE", null, Map.of("role", "POLICE"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+            guest.sendControl("SELECT_ROLE", null, Map.of("role", "THIEF"));
+            assertEquals("ACK", guest.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+            host.sendControl("SET_READY", null, Map.of("ready", true));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+            guest.sendControl("SET_READY", null, Map.of("ready", true));
+            assertEquals("ACK", guest.awaitType("ACK").type);
+            fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            guest.awaitType("ROOM_STATE");
 
             assertEquals(FieldSetupStage.BOUNDARY_DRAWING, fieldLobby.setupStage());
             assertNotNull(fieldLobby.setupDrawerId());
