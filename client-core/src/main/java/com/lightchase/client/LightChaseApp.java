@@ -580,6 +580,9 @@ public final class LightChaseApp extends ApplicationAdapter {
         uiRound.create();
         touch.setWorldWidth(ui.getWorldWidth());
         worldRenderer = new WorldRenderer(shapes, worldCamera, uiCamera, world, ui, data);
+        if (poseSource == null) {
+            fieldDemo.toggle();          // sandbox: start on the drawing screens
+        }
         if (poseSource != null) {
             fieldDemo.usePoseSource(poseSource);
         }
@@ -1526,7 +1529,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
         if (fieldDemo.active() || shownPage == Page.FIELD) {
             fieldDemo.handleInput(ui, Gdx.graphics.getDeltaTime());
-            fieldDemo.draw(shapes, batch, fonts, ui);
+            fieldDemo.draw(pageContext(), shapes, ui);
             return;
         }
 

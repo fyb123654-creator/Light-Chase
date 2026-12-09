@@ -23,13 +23,27 @@ public class HoldBarTest {
     }
 
     @Test
-    public void lettingGoEarlyThrowsTheProgressAway() {
+    public void lettingGoEarlyMakesTheBarFallBack() {
         HoldBar bar = new HoldBar(1000);
         bar.press(600);
         bar.release();
 
-        assertEquals(0f, bar.progress01(), 1e-6);
+        assertEquals("the bar starts falling from where it was", 0.6f, bar.progress01(), 1e-6);
         assertFalse(bar.complete());
+
+        bar.settle(100);                       // a quarter of a second empties it
+        assertEquals(0.2f, bar.progress01(), 1e-6);
+        bar.settle(100);
+        assertEquals(0f, bar.progress01(), 1e-6);
+    }
+
+    @Test
+    public void aHeldBarDoesNotFallWhileTheFingerIsDown() {
+        HoldBar bar = new HoldBar(1000);
+        bar.press(400);
+        bar.settle(200);
+
+        assertEquals(0.4f, bar.progress01(), 1e-6);
     }
 
     @Test
