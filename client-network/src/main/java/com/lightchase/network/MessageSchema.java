@@ -6,11 +6,11 @@ import java.util.*;
 
 /** v1 structural checks only. Session, phase, authority and gameplay remain with receivers. */
 final class MessageSchema {
-    private static final Set<String> CLIENT = names("HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY",
+    private static final Set<String> CLIENT = names("HELLO", "JOIN_ROOM", "CREATE_ROOM", "SELECT_ROLE", "SET_READY",
             "INPUT", "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK");
-    private static final Set<String> SERVER = names("WELCOME", "ACK", "ERROR", "ROOM_STATE",
+    private static final Set<String> SERVER = names("WELCOME", "ACK", "ERROR", "ROOM_STATE", "ROOM_INFO",
             "SNAPSHOT", "GAME_OVER", "PONG");
-    private static final Set<String> CONTROLS = names("HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY",
+    private static final Set<String> CONTROLS = names("HELLO", "JOIN_ROOM", "CREATE_ROOM", "SELECT_ROLE", "SET_READY",
             "LEAVE_ROOM", "RETURN_LOBBY");
     private static final Set<String> MATCH_ACTIONS = names("INPUT", "RETURN_LOBBY", "RESULT_ACK");
 
@@ -24,6 +24,9 @@ final class MessageSchema {
                 fields(b, "clientBuild", "mapHash", "configHash");
                 strings(b, "clientBuild", "mapHash", "configHash"); break;
             case "JOIN_ROOM": fields(b, "roomId"); strings(b, "roomId"); break;
+            case "CREATE_ROOM":
+                fields(b, "mode");
+                oneOf(b, "mode", GameMode.CLASSIC.name(), GameMode.REAL_WORLD.name()); break;
             case "SELECT_ROLE":
                 fields(b, "role"); oneOf(b, "role", "POLICE", "THIEF"); break;
             case "SET_READY": fields(b, "ready"); WireCodec.bool(b, "ready"); break;
@@ -64,6 +67,8 @@ final class MessageSchema {
                 strings(b, "code", "message"); WireCodec.bool(b, "fatal"); break;
             case "ROOM_STATE":
                 correlation(m, false, false); BodyValidator.validate(b, RoomState.class); break;
+            case "ROOM_INFO":
+                correlation(m, false, false); BodyValidator.validate(b, RoomInfo.class); break;
             case "SNAPSHOT":
                 correlation(m, false, true); BodyValidator.validate(b, PlayerView.class); break;
             case "GAME_OVER":

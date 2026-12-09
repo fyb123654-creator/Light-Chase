@@ -20,9 +20,10 @@ final class RoomStateTracker {
         if (matchId != null) finishedMatches.add(matchId);
     }
 
-    /** False means a stale revision or a byte-independent identical retransmission. */
-    boolean accept(RoomState room, JsonObject body, ConnectionOptions options, String playerId) {
-        if (playerId == null || !Objects.equals(options.roomId.trim().toUpperCase(Locale.ROOT), room.roomId)
+    /** False means a stale revision or a byte-independent identical retransmission.
+     * expectedRoomId is the joined room, or the server-generated room number after CREATE_ROOM. */
+    boolean accept(RoomState room, JsonObject body, ConnectionOptions options, String playerId, String expectedRoomId) {
+        if (playerId == null || !Objects.equals(expectedRoomId, room.roomId)
                 || !Objects.equals(options.mapHash, room.mapHash) || !Objects.equals(options.configHash, room.configHash)
                 || room.mapId.trim().isEmpty()) bad();
         if (previous != null) {

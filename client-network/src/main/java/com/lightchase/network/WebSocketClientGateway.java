@@ -59,6 +59,10 @@ public final class WebSocketClientGateway implements ClientGateway {
     private boolean resultConflictReported;
     private String playerId;
     private RoomState snapshotRoom;
+    // Room number for CREATE_ROOM is chosen by the server and announced by ROOM_INFO.
+    private String expectedRoomId;
+    private RoomInfo roomInfo;
+    private GameMode pendingCreateMode;
     private long lastViewTick = -1;
     private boolean terminalViewReceived;
     private InputFrame currentFrame = InputFrame.ZERO;
@@ -122,6 +126,8 @@ public final class WebSocketClientGateway implements ClientGateway {
         resultConflictReported = false;
         playerId = null;
         snapshotRoom = null;
+        expectedRoomId = normalizeRoomId(o.roomId);
+        roomInfo = null;
         lastViewTick = -1;
         terminalViewReceived = false;
         roomStates.reset();
@@ -167,6 +173,9 @@ public final class WebSocketClientGateway implements ClientGateway {
                         running = false;
                         currentFrame = InputFrame.ZERO;
                         inputLeaseExpired = false;
+                        expectedRoomId = null;
+                        roomInfo = null;
+                        pendingCreateMode = null;
                         stopClock();
                         requests.cancel();
                         notifySession(null);
@@ -301,11 +310,14 @@ public final class WebSocketClientGateway implements ClientGateway {
                     requests.complete(m.requestId, "HELLO", null);
                     welcomed = true;
                     transitionState("JOINING", null);
-                    sendControl("JOIN_ROOM", map("roomId", options.roomId.trim().toUpperCase(Locale.ROOT)), null);
+                    GameMode createMode = pendingCreateMode;
+                    pendingCreateMode = null;
+                    if (createMode != null) sendControl("CREATE_ROOM", map("mode", createMode.name()), null);
+                    else sendControl("JOIN_ROOM", map("roomId", normalizeRoomId(options.roomId)), null);
                     break;
                 case "ROOM_STATE":
                     RoomState room = codec.body(m, RoomState.class);
-                    if (!roomStates.accept(room, m.body, options, playerId)) break;
+                    if (!roomStates.accept(room, m.body, options, playerId, expectedRoomId)) break;
                     running = (room.phase == RoomPhase.RUNNING);
                     if (!Objects.equals(matchId, room.matchId)) {
                         lastViewTick = -1;
@@ -325,6 +337,16 @@ public final class WebSocketClientGateway implements ClientGateway {
                     snapshotRoom = room;
                     transitionState("CONNECTED", null);
                     notifyRoom(room);
+                    break;
+                case "ROOM_INFO":
+                    RoomInfo info = codec.body(m, RoomInfo.class);
+                    if (info.roomId.trim().isEmpty() || info.roomId.length() > 8
+                            || info.hostPlayerId.trim().isEmpty()) {
+                        throw new IllegalArgumentException("INVALID_ROOM_INFO");
+                    }
+                    roomInfo = info;
+                    expectedRoomId = info.roomId;
+                    notifyRoomInfo(info);
                     break;
                 case "SNAPSHOT":
                     if (resultId == null && snapshotRoom != null && Objects.equals(matchId, m.matchId)
@@ -397,6 +419,17 @@ public final class WebSocketClientGateway implements ClientGateway {
             notifyError(new GatewayError("BAD_MESSAGE", "Invalid server message", false, null));
             close("Malformed server message");
         }
+    }
+
+    @Override
+    public synchronized void createRoom(GameMode mode) {
+        if (mode == null) return;
+        // The server generates the room number; ask before the automatic JOIN_ROOM is sent.
+        if (listener == null || !welcomed) {
+            pendingCreateMode = mode;
+            return;
+        }
+        sendControl("CREATE_ROOM", map("mode", mode.name()), null);
     }
 
     @Override
@@ -516,6 +549,9 @@ public final class WebSocketClientGateway implements ClientGateway {
         running = false;
         currentFrame = InputFrame.ZERO;
         inputLeaseExpired = false;
+        expectedRoomId = null;
+        roomInfo = null;
+        pendingCreateMode = null;
         stopClock();
         WebSocketClient old = socket;
         socket = null;
@@ -597,6 +633,18 @@ public final class WebSocketClientGateway implements ClientGateway {
         }
     }
 
+    private void notifyRoomInfo(RoomInfo info) {
+        if (listener != null) {
+            try {
+                listener.onRoomInfo(info);
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static String normalizeRoomId(String roomId) {
+        return roomId == null ? null : roomId.trim().toUpperCase(Locale.ROOT);
+    }
+
     private void notifyView(PlayerView s) {
         if (listener != null) {
             try {
@@ -635,6 +683,14 @@ public final class WebSocketClientGateway implements ClientGateway {
 
     long getDropSeq() {
         return dropSeq;
+    }
+
+    String getExpectedRoomId() {
+        return expectedRoomId;
+    }
+
+    RoomInfo getRoomInfo() {
+        return roomInfo;
     }
 
     private static Map<String, Object> map(Object... fields) {

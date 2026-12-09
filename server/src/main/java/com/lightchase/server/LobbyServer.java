@@ -12,6 +12,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
 import org.java_websocket.WebSocket;
 import org.java_websocket.exceptions.WebsocketNotConnectedException;
@@ -29,6 +30,9 @@ public final class LobbyServer extends WebSocketServer {
     private static final long COUNTDOWN_BROADCAST_MS = 100;
     private static final long SESSION_SCAN_MS = 10;
     private static final int MAX_ROOMS = 8;
+    private static final int ROOM_ID_MIN = 100000;
+    private static final int ROOM_ID_LIMIT = 1000000;
+    private static final int ROOM_ID_ATTEMPTS = 128;
     private static final int MAX_CONTROL_RESULTS = 128;
     private static final int MAX_OUTBOUND_CONTROL = 64;
     private static final int MAX_INBOUND_MESSAGES = 128;
@@ -56,6 +60,7 @@ public final class LobbyServer extends WebSocketServer {
     private final DataFiles data;
     private final LongSupplier clock;
     private final MatchEngineFactory engineFactory;
+    private final IntSupplier roomNumbers;
     private final boolean automaticTimeouts;
     // All session/room mutation and timeout checks execute on this one thread.
     private final ScheduledExecutorService logic = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -123,6 +128,9 @@ public final class LobbyServer extends WebSocketServer {
         String matchId;
         MatchRuntime match;
         MatchResult result;
+        // Mode/host live outside RoomState so the classic v1 room wire stays unchanged.
+        GameMode mode = GameMode.CLASSIC;
+        String hostPlayerId;
         final List<WebSocket> members = new ArrayList<>();
     }
 
@@ -132,18 +140,28 @@ public final class LobbyServer extends WebSocketServer {
 
     // Test-only dependency injection; never exposed as a protocol or player setting.
     LobbyServer(InetSocketAddress address, DataFiles data, LongSupplier clock, boolean automaticTimeouts) {
-        this(address, data, clock, automaticTimeouts, new V1EngineFactory());
+        this(address, data, clock, automaticTimeouts, new V1EngineFactory(), defaultRoomNumbers());
     }
 
     LobbyServer(InetSocketAddress address, DataFiles data, LongSupplier clock, boolean automaticTimeouts,
                 MatchEngineFactory engineFactory) {
+        this(address, data, clock, automaticTimeouts, engineFactory, defaultRoomNumbers());
+    }
+
+    LobbyServer(InetSocketAddress address, DataFiles data, LongSupplier clock, boolean automaticTimeouts,
+                MatchEngineFactory engineFactory, IntSupplier roomNumbers) {
         super(address);
         this.data = Objects.requireNonNull(data);
         this.clock = Objects.requireNonNull(clock);
         this.engineFactory = Objects.requireNonNull(engineFactory);
+        this.roomNumbers = Objects.requireNonNull(roomNumbers);
         this.automaticTimeouts = automaticTimeouts;
         setReuseAddr(true);
         setConnectionLostTimeout(0);
+    }
+
+    private static IntSupplier defaultRoomNumbers() {
+        return () -> ThreadLocalRandom.current().nextInt(ROOM_ID_MIN, ROOM_ID_LIMIT);
     }
 
     public void awaitStart() throws Exception {
@@ -254,6 +272,10 @@ public final class LobbyServer extends WebSocketServer {
                     send(connection, session, cached.responseType, message.requestId, cached.matchId, cached.responseBody);
                     if (!"ERROR".equals(cached.responseType)) validPacket(connection, session);
                     if ("JOIN_ROOM".equals(message.type) && "ACK".equals(cached.responseType)) sendRoom(connection, session);
+                    if ("CREATE_ROOM".equals(message.type) && "ACK".equals(cached.responseType)) {
+                        sendRoomInfo(connection, session);
+                        sendRoom(connection, session);
+                    }
                     if ("RETURN_LOBBY".equals(message.type) && "ACK".equals(cached.responseType)) sendRoom(connection, session);
                 }
                 return;
@@ -318,6 +340,7 @@ public final class LobbyServer extends WebSocketServer {
                 }
                 break;
             case "JOIN_ROOM": join(connection, session, message); break;
+            case "CREATE_ROOM": createRoom(connection, session, message); break;
             case "SELECT_ROLE": selectRole(connection, session, message); break;
             case "SET_READY": setReady(connection, session, message); break;
             case "HEARTBEAT":
@@ -537,7 +560,56 @@ public final class LobbyServer extends WebSocketServer {
             log.info("[ROOM] Player {} joined roomId={}, revision={}, members={}",
                     session.playerId, id, room.revision, room.members.size());
             ack(connection, session, message);
+            // A mode room created by CREATE_ROOM announces its mode/host to the joining player.
+            // Classic JOIN_ROOM-created rooms keep their exact v1 wire sequence.
+            if (room.hostPlayerId != null) sendRoomInfo(connection, session);
             broadcastRoom(id);
+        }
+    }
+
+    private void createRoom(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId != null) {
+            reject(connection, session, message, "INVALID_PHASE", "Leave current room first", false);
+            return;
+        }
+        if (rooms.size() >= MAX_ROOMS) {
+            reject(connection, session, message, "SERVER_BUSY", "Maximum 8 rooms", true);
+            return;
+        }
+        GameMode mode = GameMode.valueOf(WireCodec.string(message.body, "mode"));
+        String id = allocateRoomId();
+        Room room = new Room();
+        room.mode = mode;
+        room.hostPlayerId = session.playerId;
+        room.members.add(connection);
+        rooms.put(id, room);
+        room.revision++;
+        session.roomId = id;
+        log.info("[ROOM] Player {} created roomId={}, mode={}, host={}, revision={}",
+                session.playerId, id, mode, session.playerId, room.revision);
+        ack(connection, session, message);
+        sendRoomInfo(connection, session);
+        broadcastRoom(id);
+    }
+
+    /** Six-digit room numbers returned by the injected source are retried until one is free. */
+    private String allocateRoomId() {
+        for (int attempt = 0; attempt < ROOM_ID_ATTEMPTS; attempt++) {
+            int candidate = roomNumbers.getAsInt();
+            if (candidate < ROOM_ID_MIN || candidate >= ROOM_ID_LIMIT) {
+                throw new IllegalStateException("Room number source produced " + candidate);
+            }
+            String id = Integer.toString(candidate);
+            if (!rooms.containsKey(id)) return id;
+        }
+        throw new IllegalStateException("No free room number after " + ROOM_ID_ATTEMPTS + " attempts");
+    }
+
+    private void sendRoomInfo(WebSocket connection, Session session) {
+        Room room = session.roomId == null ? null : rooms.get(session.roomId);
+        if (room != null && room.hostPlayerId != null) {
+            send(connection, session, "ROOM_INFO", null, null,
+                    new RoomInfo(session.roomId, room.mode, room.hostPlayerId));
         }
     }
 
@@ -936,6 +1008,14 @@ public final class LobbyServer extends WebSocketServer {
         Room room = rooms.get(session.roomId);
         if (room == null) return;
         room.members.remove(connection);
+        boolean hostChanged = room.hostPlayerId != null && room.hostPlayerId.equals(session.playerId);
+        if (hostChanged) {
+            Session next = room.members.isEmpty() ? null : sessions.get(room.members.get(0));
+            room.hostPlayerId = next == null ? null : next.playerId;
+            if (room.hostPlayerId != null) {
+                log.info("[ROOM] Host left roomId={}; host transferred to {}", session.roomId, room.hostPlayerId);
+            }
+        }
         log.info("[ROOM] Player {} left roomId={}, remainingMembers={}",
                 session.playerId, session.roomId, room.members.size());
         if (room.members.isEmpty()) {
@@ -952,6 +1032,12 @@ public final class LobbyServer extends WebSocketServer {
         } else {
             room.revision++;
             broadcastRoom(session.roomId);
+        }
+        if (hostChanged && room.hostPlayerId != null) {
+            for (WebSocket peer : new ArrayList<>(room.members)) {
+                Session remaining = sessions.get(peer);
+                if (remaining != null) sendRoomInfo(peer, remaining);
+            }
         }
     }
 

@@ -626,6 +626,24 @@ public class ClientGatewayHealthTest {
             conn.send(codec.encode("ACK", ++seqCounter, requestId, null, body));
         }
 
+        void sendRoomInfo(String roomId, GameMode mode, String hostPlayerId) {
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("roomId", roomId);
+            body.put("mode", mode.name());
+            body.put("hostPlayerId", hostPlayerId);
+            sendRaw("ROOM_INFO", body);
+        }
+
+        void sendRoomState(String roomId, long rev, RoomPhase phase, String matchId, List<RoomPlayer> players) {
+            RoomState room = new RoomState(roomId, rev, phase, "test-room", MAP_HASH, CONFIG_HASH,
+                    matchId, 0, players);
+            conn.send(codec.encode("ROOM_STATE", ++seqCounter, null, null, room));
+        }
+
+        void sendRaw(String type, Object body) {
+            conn.send(codec.encode(type, ++seqCounter, null, null, body));
+        }
+
         void sendRoomState(long rev, RoomPhase phase, String matchId) {
             boolean active = phase != RoomPhase.LOBBY;
             List<RoomPlayer> players = new ArrayList<>();
