@@ -338,6 +338,13 @@ public class ModeNetworkIntegrationTest {
 
             c1.setMode(GameMode.FIELD);
             awaitControl(l1, "SET_MODE");
+            c1.selectRole(Role.POLICE);
+            c2.selectRole(Role.THIEF);
+            awaitRoom(l1, r -> r.mode() == GameMode.FIELD && r.players().stream().allMatch(p -> p.role() != null));
+            awaitRoom(l2, r -> r.mode() == GameMode.FIELD && r.players().stream().allMatch(p -> p.role() != null));
+
+            c1.setReady(true);
+            c2.setReady(true);
             ModeRoomState start = awaitRoom(l1,
                     r -> r.mode() == GameMode.FIELD && r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
             awaitRoom(l2, r -> r.mode() == GameMode.FIELD && r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);

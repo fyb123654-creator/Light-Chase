@@ -181,6 +181,7 @@ final class ActionButton {
         }
     }
 
+
     // ================================================================= draw =================
 
     /** The disc, its icons and the success mark. Called inside the shape pass. */

@@ -19,8 +19,8 @@ import com.lightchase.network.WebSocketClientGateway;
  * which Android 17 / targetSdk 37 requires before a LAN socket may be opened.
  */
 public final class AndroidLauncher extends AndroidApplication {
+
     private AndroidFieldPoseSource poseSource;
-    private boolean cameraPermissionAsked;
 
     /** ACCESS_LOCAL_NETWORK, spelled out so the constant is not required at compile time. */
     private static final String PERMISSION_LAN = "android.permission.ACCESS_LOCAL_NETWORK";
@@ -57,12 +57,6 @@ public final class AndroidLauncher extends AndroidApplication {
 
     @Override protected void onResume() {
         super.onResume();
-        if (!cameraPermissionAsked
-                && checkSelfPermission(android.Manifest.permission.CAMERA)
-                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            cameraPermissionAsked = true;
-            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 1002);
-        }
         if (poseSource != null) {
             poseSource.onResume();
         }

@@ -498,26 +498,11 @@ public final class ModeWireCodec {
         }
         if (!e.isJsonObject()) bad();
         JsonObject o = e.getAsJsonObject();
-        if (c.isRecord()) {
-            RecordComponent[] components = c.getRecordComponents();
-            Set<String> expected = new HashSet<>();
-            for (RecordComponent rc : components) {
-                expected.add(rc.getName());
-                JsonElement val = o.get(rc.getName());
-                if (val == null) bad();
-                if (val.isJsonNull()) {
-                    if (!NULLABLE_FIELDS.contains(c.getSimpleName() + "." + rc.getName())) bad();
-                } else {
-                    validateValue(val, rc.getGenericType());
-                }
-            }
-            if (!o.keySet().equals(expected)) bad();
-            return;
-        }
-        // Fallback for non-record contract classes such as MatchResult.
+        // Android desugars Java records, so Class.isRecord() is false in the APK even though the
+        // JVM tests see records. Read the declared fields so both runtimes validate the same shape.
         Set<String> expected = new HashSet<>();
-        for (java.lang.reflect.Field f : c.getFields()) {
-            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) continue;
+        for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.isSynthetic()) continue;
             expected.add(f.getName());
             JsonElement val = o.get(f.getName());
             if (val == null) bad();
@@ -527,7 +512,10 @@ public final class ModeWireCodec {
                 validateValue(val, f.getGenericType());
             }
         }
-        if (!o.keySet().equals(expected)) bad();
+        if (!o.keySet().equals(expected)) {
+            throw new IllegalArgumentException("BAD_MESSAGE extra " + c.getSimpleName() + " "
+                    + o.keySet() + " expected " + expected);
+        }
     }
 
     private static void correlation(WireCodec.Message m, boolean request, boolean match) {

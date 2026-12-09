@@ -231,7 +231,7 @@ public final class FieldMaterialSpawner {
         return false;
     }
 
-    static double distanceToSegmentMm(PointMm p, PointMm a, PointMm b) {
+    public static double distanceToSegmentMm(PointMm p, PointMm a, PointMm b) {
         double dx = b.xMm() - a.xMm();
         double dy = b.yMm() - a.yMm();
         double lengthSquared = dx * dx + dy * dy;
