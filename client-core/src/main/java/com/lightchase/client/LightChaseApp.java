@@ -125,6 +125,10 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** The live field transport, or null while the session is classic. */
     private com.lightchase.contracts.field.ModeGateway modeGateway;
     private long lastFieldPoseSentAtMs;
+    /** The map revision the pose has already been calibrated onto; -1 means "not calibrated". */
+    private long lastCalibratedFieldRevision = -1;
+    /** The map revision whose start already started the pose source. */
+    private long poseStartedFieldRevision = -1;
     /** The last field room the server reported; the field page reads its host and floor from it. */
     private com.lightchase.contracts.field.ModeRoomState fieldRoom;
     /** The field result, handed to the same result page the classic game uses. */
@@ -423,33 +427,62 @@ public final class LightChaseApp extends ApplicationAdapter {
                 }
 
                 @Override public void onControl(com.lightchase.contracts.ControlStatus status) {
-                    if (status != null && status.state == com.lightchase.contracts.ControlStatus.State.FAILED) {
-                        String msg = status.errorCode == null ? status.action + " FAILED" : status.errorCode;
-                        callbacks.add(() -> errorText = msg);
-                    }
+                    // The field transport reports the same control outcomes as the classic one, so
+                    // the pending/notice machinery is shared instead of duplicated.
+                    callbacks.add(() -> onControlStatus(status));
                 }
 
                 @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
-                    // The classic session keeps its own connection state; the field transport only
-                    // needs to say something when it fails, and onError already does that.
-                    if (status != null && "FAILED".equals(status.state)) {
-                        errorText = status.reason == null ? "CONNECTION FAILED" : status.reason;
+                    if (status == null) {
+                        return;
                     }
+                    callbacks.add(() -> {
+                        connectionState = status.state;
+                        connectionDetail = status.reason == null ? "" : status.reason;
+                        if (ConnectionStates.isTerminal(status.state)) {
+                            // In field mode the socket *is* the session: leaving the room or losing
+                            // the connection has to give the screen back, because there is no room
+                            // to draw any more. Without this the lobby stayed up over a dead socket
+                            // and LEAVE ROOM looked like it did nothing.
+                            endFieldSession();
+                        }
+                        if ("FAILED".equals(status.state)) {
+                            errorText = status.reason == null ? "CONNECTION FAILED" : status.reason;
+                        }
+                    });
                 }
 
                 @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
-                    fieldRoom = room;
-                    // The lobby view speaks the classic RoomState. Keep one mirrored copy so the
-                    // shared role/ready page has data in field mode instead of drawing blanks.
-                    LightChaseApp.this.room = toClassicRoom(room);
-                    // The socket has to be welcomed and joined before a control can be sent.
-                    if (fieldMode && !fieldModeRequested && modeGateway != null && room != null
-                            && room.mode() == com.lightchase.contracts.field.GameMode.CLASSIC
-                            && session != null
-                            && session.playerId.equals(room.hostPlayerId())) {
-                        fieldModeRequested = true;
-                        modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
-                    }
+                    // Callbacks run in arrival order on the render thread, so the room cannot be
+                    // applied before the connection state that belongs to it (or after a teardown
+                    // that came later). Touching the app's state from the network thread here raced
+                    // exactly that way and left the connect page up over a joined room.
+                    callbacks.add(() -> {
+                        fieldRoom = room;
+                        // The lobby view speaks the classic RoomState. Keep one mirrored copy so the
+                        // shared role/ready page has data in field mode instead of drawing blanks.
+                        LightChaseApp.this.room = toClassicRoom(room);
+                        // The role the server recorded is the one this phone plays; the lobby and
+                        // the result page read it from here rather than from the room every frame.
+                        if (room != null && session != null && !lobby.suppressRoomRole) {
+                            for (com.lightchase.contracts.field.ModeRoomPlayer p : room.players()) {
+                                if (session.playerId.equals(p.playerId()) && p.role() != null) {
+                                    lobby.selectedRole = p.role();
+                                }
+                            }
+                        }
+                        if (room != null && room.phase() == com.lightchase.contracts.RoomPhase.LOBBY) {
+                            fieldResult = null;
+                        }
+                        // The socket has to be welcomed and joined before a control can be sent.
+                        if (fieldMode && !fieldModeRequested && modeGateway != null && room != null
+                                && room.mode() == com.lightchase.contracts.field.GameMode.CLASSIC
+                                && session != null
+                                && session.playerId.equals(room.hostPlayerId())) {
+                            fieldModeRequested = true;
+                            modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
+                        }
+                    });
                 }
 
                 @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
@@ -473,6 +506,9 @@ public final class LightChaseApp extends ApplicationAdapter {
 
 
                 @Override public void onResult(com.lightchase.contracts.MatchResult result) {
+                    // A field result must not be shadowed by a classic result left from an earlier
+                    // session: the result page prefers whichever one is set.
+                    LightChaseApp.this.result = null;
                     fieldResult = result;
                 }
 
@@ -898,6 +934,32 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     /**
+     * Drops everything a field session owned: the room, the result, the map calibration and the
+     * drawing page's own stage. Called when the field socket is gone for any reason, so the next
+     * frame lands on the connect page instead of a lobby nobody can act in.
+     */
+    private void endFieldSession() {
+        fieldRoom = null;
+        room = null;
+        fieldResult = null;
+        fieldModeRequested = false;
+        lastCalibratedFieldRevision = -1;
+        poseStartedFieldRevision = -1;
+        lastFieldPoseSentAtMs = 0L;
+        fieldDemo.resetSession();
+        if (poseSource != null) {
+            try {
+                poseSource.stop();
+            } catch (RuntimeException ignored) {
+                // A failing sensor teardown must not keep the screen on the dead session.
+            }
+        }
+        dropFrame();
+        touch.clear();
+        pendingControls.clear();
+    }
+
+    /**
      * Pose is needed for READY after the map exists, which happens in the lobby, not only while
      * the field map page is on screen. Keep sending it from whichever field page is visible.
      */
@@ -915,16 +977,121 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (frame != null) modeGateway.submitFieldPose(frame);
     }
 
+    /**
+     * Everything the field session does off the field page.
+     *
+     * <p>Splitting it out of {@link #render()} matters: the floor is assembled and published while
+     * the lobby is on screen, the setup confirmations are pressed on a page that is about to change,
+     * and the pose has to be calibrated before the second READY. None of that may be tied to the
+     * field page being the visible one.
+     */
+    private void updateFieldSession() {
+        String selfId = session != null ? session.playerId : null;
+        fieldDemo.updateNetworkSetup(fieldRoom, selfId);
+
+        com.lightchase.client.FieldDemoPage.MapSubmission submission = fieldDemo.takeSubmitRequest();
+        if (submission != null && submission.baseFieldRevision == fieldRoom.fieldRevision()) {
+            modeGateway.submitMap(submission.baseFieldRevision, submission.draft);
+        }
+        com.lightchase.contracts.field.ConfirmFieldSetup confirm = fieldDemo.takeConfirmStage();
+        if (confirm != null) {
+            modeGateway.confirmFieldSetup(confirm);
+        }
+        if (fieldDemo.takeRestartToSend()) {
+            modeGateway.restartFieldDraw();
+        }
+        long now = nowMs();
+        com.lightchase.contracts.field.FieldDrawPreview preview =
+                fieldDemo.takePreviewToSend(now, fieldRoom.fieldRevision());
+        if (preview != null) {
+            modeGateway.submitFieldDrawPreview(preview);
+        }
+        com.lightchase.contracts.field.FieldIntentFrame intent = fieldDemo.takeIntent();
+        if (intent != null) {
+            modeGateway.submitFieldIntent(intent);
+        }
+        calibratePoseToStartIfNeeded();
+    }
+
+    /**
+     * Puts this phone's pose into the map's coordinates once the room has a floor.
+     *
+     * <p>Each phone walks its own start spot before the round, and the published map says where each
+     * role starts. Mapping "standing here now" onto that start is what makes one map meaningful on
+     * two phones that never shared an AR anchor: from then on both of them report the map's
+     * coordinates, so READY's start-zone check and the match's positions agree.
+     */
+    private void calibratePoseToStartIfNeeded() {
+        com.lightchase.contracts.field.FieldMap map =
+                fieldRoom == null ? null : fieldRoom.fieldMap();
+        if (poseSource == null || map == null || map.map() == null) {
+            lastCalibratedFieldRevision = -1;
+            poseStartedFieldRevision = -1;
+            return;
+        }
+        if (fieldRoom.fieldRevision() == lastCalibratedFieldRevision) {
+            return;
+        }
+        Role role = selfRoleIn(fieldRoom, session);
+        if (role == null) {
+            return;
+        }
+        com.lightchase.contracts.field.PointMm own = null;
+        com.lightchase.contracts.field.PointMm policeStart = null;
+        com.lightchase.contracts.field.PointMm thiefStart = null;
+        for (com.lightchase.contracts.field.RoleStart start : map.map().starts()) {
+            if (start.role() == Role.POLICE) policeStart = start.point();
+            if (start.role() == Role.THIEF) thiefStart = start.point();
+            if (start.role() == role) own = start.point();
+        }
+        if (own == null) {
+            return;
+        }
+        if (fieldRoom.fieldRevision() != poseStartedFieldRevision) {
+            // A player who never drew has no pose running yet; READY would be checked without one.
+            poseStartedFieldRevision = fieldRoom.fieldRevision();
+            poseSource.start("LC_FIELD_REF_1");
+        }
+        lastCalibratedFieldRevision = fieldRoom.fieldRevision();
+        poseSource.setRole(role);
+        double heading = policeStart != null && thiefStart != null
+                ? Math.atan2(thiefStart.yMm() - policeStart.yMm(),
+                        thiefStart.xMm() - policeStart.xMm())
+                : Math.PI / 2.0;
+        if (heading < 0) {
+            heading += Math.PI * 2;
+        }
+        poseSource.calibrate(
+                new com.lightchase.contracts.field.PointM(own.xMm() / 1000.0, own.yMm() / 1000.0),
+                heading);
+    }
+
+    private static Role selfRoleIn(com.lightchase.contracts.field.ModeRoomState room,
+                                   com.lightchase.contracts.SessionInfo session) {
+        if (room == null || session == null) return null;
+        for (com.lightchase.contracts.field.ModeRoomPlayer p : room.players()) {
+            if (session.playerId.equals(p.playerId())) return p.role();
+        }
+        return null;
+    }
+
     private Page page() {
         if (fieldMode) {
             // A field session has no classic RoomState, so the classic guards below would answer
             // CONNECT forever. The field room is the only thing that knows the phase here.
             if (fieldRoom == null) return Page.CONNECT;
             switch (fieldRoom.phase()) {
-                case LOBBY: return fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.NONE
-                        || fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.READY
-                        ? Page.LOBBY : Page.FIELD;
-                case COUNTDOWN:
+                case LOBBY:
+                    if (fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.NONE) {
+                        return Page.LOBBY;
+                    }
+                    // Walls confirmed but no floor published yet: stay on the field page, because
+                    // that is where the drawer is told the submission was refused and can redraw.
+                    if (fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.READY) {
+                        return fieldRoom.fieldMap() == null ? Page.FIELD : Page.LOBBY;
+                    }
+                    return Page.FIELD;
+                case COUNTDOWN: return Page.COUNTDOWN;
                 case RUNNING: return Page.FIELD;
                 case FINISHED: return Page.RESULT;
                 default: return Page.CONNECT;
@@ -1120,7 +1287,11 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (!quit.request(System.nanoTime() / 1_000_000L)) return;
         touch.clear();
         notice = "Leaving the match - waiting for the server to settle it";
-        gateway.leaveRoom();
+        if (fieldMode && modeGateway != null) {
+            modeGateway.leaveRoom();
+        } else {
+            gateway.leaveRoom();
+        }
     }
 
     /** Opens the inline editor on one of the three connection fields. */
@@ -1204,45 +1375,17 @@ public final class LightChaseApp extends ApplicationAdapter {
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
 
         submitFieldPoseIfDue();
+        // The field session is wired on every page, not only on the field page: the map is built and
+        // published while the lobby is on screen, and READY needs the pose that the lobby page is
+        // standing on. Rendering still happens only when the field page is the shown page.
+        if (fieldMode && modeGateway != null && fieldRoom != null) {
+            updateFieldSession();
+        }
 
         if (Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
             fieldDemo.toggle();
         }
         if (fieldDemo.active() || shownPage == Page.FIELD) {
-            String selfId = session != null ? session.playerId : null;
-            Role selfRole = null;
-            if (fieldRoom != null && selfId != null) {
-                for (com.lightchase.contracts.field.ModeRoomPlayer p : fieldRoom.players()) {
-                    if (selfId.equals(p.playerId())) {
-                        selfRole = p.role();
-                        break;
-                    }
-                }
-            }
-            fieldDemo.updateNetworkSetup(
-                    fieldRoom != null ? fieldRoom.setupStage() : null,
-                    fieldRoom != null ? fieldRoom.setupDrawerId() : null,
-                    selfId,
-                    selfRole);
-            if (fieldMode && modeGateway != null && fieldRoom != null) {
-                com.lightchase.contracts.field.FieldMapDraft draft = fieldDemo.takeSubmitRequest();
-                if (draft != null) {
-                    modeGateway.submitMap(fieldRoom.fieldRevision(), draft);
-                }
-                com.lightchase.contracts.field.ConfirmFieldSetup confirmStage = fieldDemo.takeConfirmStage();
-                if (confirmStage != null) {
-                    modeGateway.confirmFieldSetup(confirmStage);
-                }
-                if (fieldDemo.takeRestartToSend()) {
-                    modeGateway.restartFieldDraw();
-                }
-                long now = nowMs();
-                com.lightchase.contracts.field.FieldDrawPreview previewToSend =
-                        fieldDemo.takePreviewToSend(now, fieldRoom.fieldRevision());
-                if (previewToSend != null) {
-                    modeGateway.submitFieldDrawPreview(previewToSend);
-                }
-            }
             fieldDemo.handleInput(ui, Gdx.graphics.getDeltaTime());
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;
@@ -1830,7 +1973,11 @@ public final class LightChaseApp extends ApplicationAdapter {
             if (lobby.leaveQueued && lobby.leaveT >= 0.34f) {
                 lobby.leaveQueued = false;
                 touch.clear();
-                gateway.leaveRoom();
+                if (fieldMode && modeGateway != null) {
+                    modeGateway.leaveRoom();
+                } else {
+                    gateway.leaveRoom();
+                }
             }
         } else {
             lobby.leaveHot = 0f;

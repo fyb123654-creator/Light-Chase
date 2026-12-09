@@ -27,5 +27,16 @@ final class ConnectionStates {
         return CONNECTED.equals(state) || SUSPECT.equals(state);
     }
 
+    /**
+     * True when the session is over for good, as opposed to still being set up.
+     *
+     * <p>{@code CONNECTING}/{@code HANDSHAKING}/{@code JOINING} are transient steps of a healthy
+     * connection, so teardown must not react to them: doing so erased the room state that had just
+     * arrived during the join and left the screen on the connect page.
+     */
+    static boolean isTerminal(String state) {
+        return CLOSED.equals(state) || DISCONNECTED.equals(state) || "FAILED".equals(state);
+    }
+
     private ConnectionStates() { }
 }

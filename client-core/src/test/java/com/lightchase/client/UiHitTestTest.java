@@ -93,6 +93,46 @@ public class UiHitTestTest {
     }
 
     @Test
+    public void theBottomRowMovesWithTheViewportShiftOnATallScreen() {
+        // A 16:10 tablet extends the viewport vertically, so LobbyView draws the primary slab and
+        // LEAVE ROOM at CTA_TOP + bottomShift. The hit row has to move with them or the whole
+        // bottom row is dead on a tablet.
+        float shift = 50f;
+        UiHitTest.Geometry tablet = new UiHitTest.Geometry() {
+            @Override public float connectColumn(float worldWidth) {
+                return GEOMETRY.connectColumn(worldWidth);
+            }
+            @Override public float modeX(float worldWidth) {
+                return GEOMETRY.modeX(worldWidth);
+            }
+            @Override public float scenarioX(float worldWidth) {
+                return GEOMETRY.scenarioX(worldWidth);
+            }
+            @Override public float leaveCentre(float worldWidth) {
+                return GEOMETRY.leaveCentre(worldWidth);
+            }
+            @Override public float quitX(float worldWidth) {
+                return GEOMETRY.quitX(worldWidth);
+            }
+            @Override public float quitY() {
+                return GEOMETRY.quitY();
+            }
+            @Override public float bottomShift() {
+                return shift;
+            }
+        };
+        float drawnY = yFromTop(Layout.CTA_TOP + shift, Layout.CTA_H) + Layout.CTA_H / 2f;
+        assertEquals(UiHitTest.READY,
+                UiHitTest.lobby(tablet, W, UiTheme.MARGIN + Layout.CTA_W / 2f, drawnY, 160f));
+        assertEquals(UiHitTest.LEAVE,
+                UiHitTest.lobby(tablet, W, tablet.leaveCentre(W), drawnY, 160f));
+        // Where the unshifted row would have been, the tap must miss.
+        float staleY = yFromTop(Layout.CTA_TOP, Layout.CTA_H) + Layout.CTA_H / 2f;
+        assertEquals(UiHitTest.NONE,
+                UiHitTest.lobby(tablet, W, UiTheme.MARGIN + Layout.CTA_W / 2f, staleY, 160f));
+    }
+
+    @Test
     public void theLeaveBoxGrowsWithTheLabel() {
         float y = yFromTop(Layout.CTA_TOP, Layout.CTA_H) + Layout.CTA_H / 2f;
         float centre = GEOMETRY.leaveCentre(W);

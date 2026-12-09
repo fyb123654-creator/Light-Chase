@@ -2,6 +2,7 @@ package com.lightchase.client.field;
 
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.PointM;
 
 /**
  * Where the player's position and heading come from. The app injects one: a scripted source on a
@@ -20,6 +21,19 @@ public interface FieldPoseSource {
 
     /** Asks for a fresh alignment; the next frames use the new reference until it is lost. */
     void requestAlignment();
+
+    /**
+     * Re-anchors this source so the spot the player is standing on right now is the given point of
+     * the map.
+     *
+     * <p>Two phones have two independent ARCore origins, so a map walked on one phone means nothing
+     * on the other. The map publishes where each role starts, and the player is standing on their
+     * own start when the round is set up, so mapping "here" onto that start puts both phones in the
+     * map's coordinates without any shared anchor. Implementations apply it on the next good sample;
+     * sources that cannot re-anchor simply keep their frame.
+     */
+    default void calibrate(PointM mapPoint, double mapHeadingRad) {
+    }
 
     /** Stops tracking. After this, {@link #latest()} must report an invalid pose, not the last one. */
     void stop();

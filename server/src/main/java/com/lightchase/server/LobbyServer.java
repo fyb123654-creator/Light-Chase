@@ -84,7 +84,6 @@ public final class LobbyServer extends WebSocketServer {
     private final LongSupplier clock;
     private final MatchEngineFactory engineFactory;
     private final boolean automaticTimeouts;
-    private final Random random = new Random();
     // All session/room mutation and timeout checks execute on this one thread.
     private final ScheduledExecutorService logic = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "lightchase-lobby-logic");
@@ -581,14 +580,14 @@ public final class LobbyServer extends WebSocketServer {
             case "WALL" -> {
                 if (room.setupStage == FieldSetupStage.WALL_DRAWING
                         || room.setupStage == FieldSetupStage.WALL_REVIEW) {
-                    if (isBoundaryDrawer) {
+                    if (!isBoundaryDrawer) {
                         reject(connection, session, message, "INVALID_STAGE",
-                                "Waiting for wall drawer confirmation", false);
+                                "Waiting for the drawer to finish the walls", false);
                         return;
                     }
                     room.setupStage = FieldSetupStage.WALL_CONFIRMING;
                 } else if (room.setupStage == FieldSetupStage.WALL_CONFIRMING) {
-                    if (!isBoundaryDrawer) {
+                    if (isBoundaryDrawer) {
                         reject(connection, session, message, "INVALID_STAGE",
                                 "Waiting for peer wall confirmation", false);
                         return;
@@ -639,6 +638,17 @@ public final class LobbyServer extends WebSocketServer {
                 room.setupStage = FieldSetupStage.WALL_DRAWING;
                 clearDrawPreview(room, FieldPreviewStage.WALL);
             }
+            case READY -> {
+                // Both passes were confirmed but no map has been published yet: the floor was
+                // rejected on submit, so the only useful recovery is to walk it again.
+                if (room.fieldMap != null) {
+                    reject(connection, session, message, "INVALID_STAGE",
+                            "The map is already accepted", false);
+                    return;
+                }
+                room.setupStage = FieldSetupStage.BOUNDARY_DRAWING;
+                clearDrawPreview(room, FieldPreviewStage.BOUNDARY);
+            }
             default -> {
                 reject(connection, session, message, "INVALID_STAGE",
                         "Cannot restart drawing in stage " + room.setupStage, false);
@@ -675,12 +685,32 @@ public final class LobbyServer extends WebSocketServer {
         }
         if (forceReseed || room.setupStage == FieldSetupStage.NONE
                 || room.setupDrawerId == null || !hasMemberPlayer(room, room.setupDrawerId)) {
-            Session picked = sessions.get(room.members.get(random.nextInt(room.members.size())));
+            Session picked = hostSession(room);
             room.setupDrawerId = picked != null ? picked.playerId : null;
             room.setupStage = room.setupDrawerId != null
                     ? FieldSetupStage.BOUNDARY_DRAWING
                     : FieldSetupStage.NONE;
         }
+    }
+
+    /**
+     * The drawer is always the host.
+     *
+     * <p>Both drawing passes belong to the same phone because the map has to be built in one AR
+     * frame: two phones have independent ARCore origins, so geometry walked on one cannot be placed
+     * on a floor walked by the other. The map is also published with {@code SUBMIT_FIELD_MAP},
+     * which only the host may send, so naming the host the drawer keeps the whole setup in the hands
+     * that can finish it. The peer still confirms each pass, so nobody accepts a floor they did not
+     * walk.
+     */
+    private Session hostSession(Room room) {
+        for (WebSocket peer : room.members) {
+            Session s = sessions.get(peer);
+            if (s != null && Objects.equals(s.playerId, room.hostPlayerId)) {
+                return s;
+            }
+        }
+        return room.members.isEmpty() ? null : sessions.get(room.members.get(0));
     }
 
     private boolean hasMemberPlayer(Room room, String playerId) {
@@ -1028,11 +1058,8 @@ public final class LobbyServer extends WebSocketServer {
             room.match = null;
             room.fieldMatch = null;
             room.result = null;
-            if (dualMode && room.mode == GameMode.FIELD) {
-                room.fieldMap = null;
-                room.fieldRevision++;
-                seedFieldSetupIfReady(room, true);
-            }
+            // Clear readiness before anything looks at it again: the next round begins with the
+            // players agreeing to start, not with a drawing pass they never asked for.
             for (WebSocket peer : room.members) {
                 Session s = sessions.get(peer);
                 if (s != null) {
@@ -1044,6 +1071,15 @@ public final class LobbyServer extends WebSocketServer {
                         s.poseTracker.clearSample();
                     }
                 }
+            }
+            if (dualMode && room.mode == GameMode.FIELD) {
+                room.fieldMap = null;
+                room.fieldRevision++;
+                // A finished round takes its floor with it: the next one is walked again, so the
+                // room goes back to a plain FIELD lobby instead of asking for a map it lost.
+                room.setupStage = FieldSetupStage.NONE;
+                room.setupDrawerId = null;
+                seedFieldSetupIfReady(room, false);
             }
             room.revision++;
             log.info("[STATE_TRANSITION] roomId={} phase transition: FINISHED -> LOBBY, all players returned, state reset, roles retained, revision={}",
@@ -1929,9 +1965,9 @@ public final class LobbyServer extends WebSocketServer {
 
     private void refreshFieldLobbyStates(long now) {
         if (!dualMode) return;
-        for (Map.Entry<String, Room> entry : new ArrayList<>(rooms.entrySet())) {
-            String id = entry.getKey();
-            Room room = entry.getValue();
+        for (Map.Entry<String, Room> entries : new ArrayList<>(rooms.entrySet())) {
+            String id = entries.getKey();
+            Room room = entries.getValue();
             if (room.phase != RoomPhase.LOBBY || room.mode != GameMode.FIELD) continue;
             boolean changed = false;
             for (WebSocket peer : new ArrayList<>(room.members)) {
@@ -1942,7 +1978,11 @@ public final class LobbyServer extends WebSocketServer {
                 if (!Objects.equals(s.lastFieldReady, fr)) {
                     changed = true;
                 }
-                if (s.ready && !isFieldPlayerStartable(room, s, now)) {
+                // Only a published floor can invalidate a READY. Before the drawing pass the floor
+                // does not exist yet, so there is no start zone to stand in and no pose to check:
+                // clearing READY here would cancel the very agreement that opens the drawing pass,
+                // which is exactly what "ready, then instantly not ready" looked like in the field.
+                if (room.fieldMap != null && s.ready && !isFieldPlayerStartable(room, s, now)) {
                     s.ready = false;
                     changed = true;
                 }

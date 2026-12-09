@@ -3,10 +3,15 @@ package com.lightchase.client.field;
 /**
  * Who is allowed to draw what, and which confirmations are still outstanding.
  *
- * <p>The round is built out of two drawing passes that belong to different players: one walks the
- * boundary, the other walks the walls. Both passes end with a confirmation from the player who did
- * not draw, so neither can hand the other a floor they never looked at. Writing the whole thing as a
- * small value machine keeps that rule in one place instead of spread over button handlers.
+ * <p>The round is built out of two drawing passes - the floor boundary and the walls inside it -
+ * and both belong to the same player, the one the server named as the drawer. That is a deliberate
+ * practical choice: the two phones have independent ARCore origins, so geometry walked on one phone
+ * cannot be placed on a floor walked by the other. The other player is not idle: they watch the live
+ * preview and confirm each pass before it becomes the floor, so nobody plays on a map they never
+ * saw.
+ *
+ * <p>Writing the whole thing as a small value machine keeps that rule in one place instead of spread
+ * over button handlers.
  */
 public final class FieldDrawFlow {
 
@@ -35,22 +40,17 @@ public final class FieldDrawFlow {
     private FieldDrawFlow() {
     }
 
-    /** The boundary belongs to the player the server picked; the walls belong to the other one. */
-    public static boolean drawsBoundary(String drawerId, String me) {
+    /** The player the server picked walks both passes. */
+    public static boolean isDrawer(String drawerId, String me) {
         return drawerId != null && drawerId.equals(me);
-    }
-
-    public static boolean drawsWalls(String drawerId, String me) {
-        return drawerId != null && !drawerId.equals(me);
     }
 
     /** True while this player is the one walking, so the page can show the trail controls. */
     public static boolean isDrawing(Stage stage, String drawerId, String me) {
         switch (stage) {
             case BOUNDARY_DRAWING:
-                return drawsBoundary(drawerId, me);
             case WALL_DRAWING:
-                return drawsWalls(drawerId, me);
+                return isDrawer(drawerId, me);
             default:
                 return false;
         }
@@ -60,13 +60,11 @@ public final class FieldDrawFlow {
     public static boolean mayConfirm(Stage stage, String drawerId, String me) {
         switch (stage) {
             case BOUNDARY_REVIEW:
-                return drawsBoundary(drawerId, me);
-            case BOUNDARY_CONFIRMING:
-                return drawsWalls(drawerId, me);
             case WALL_REVIEW:
-                return drawsWalls(drawerId, me);
+                return isDrawer(drawerId, me);
+            case BOUNDARY_CONFIRMING:
             case WALL_CONFIRMING:
-                return drawsBoundary(drawerId, me);
+                return drawerId != null && !isDrawer(drawerId, me);
             default:
                 return false;
         }
@@ -127,30 +125,34 @@ public final class FieldDrawFlow {
 
     /** One line for the footer, saying what is being waited on. */
     public static String status(Stage stage, String drawerId, String me) {
+        boolean drawer = isDrawer(drawerId, me);
         switch (stage) {
             case NONE:
                 return "WAITING TO START";
             case BOUNDARY_DRAWING:
-                return drawsBoundary(drawerId, me)
+                return drawer
                         ? "WALK THE BOUNDARY, THEN COME BACK TO THE START"
-                        : "THE OVERLAP PLAYER IS WALKING THE BOUNDARY";
+                        : "THE OTHER PLAYER IS WALKING THE BOUNDARY";
             case BOUNDARY_REVIEW:
-                return drawsBoundary(drawerId, me)
+                return drawer
                         ? "CONFIRM THE BOUNDARY OR DRAW IT AGAIN"
                         : "BOUNDARY DRAWN, WAITING FOR ITS OWNER";
             case BOUNDARY_CONFIRMING:
-                return drawsWalls(drawerId, me)
-                        ? "CONFIRM THE BOUNDARY" : "WAITING FOR THE OTHER PLAYER";
+                return drawer
+                        ? "WAITING FOR THE OTHER PLAYER"
+                        : "CONFIRM THE BOUNDARY";
             case WALL_DRAWING:
-                return drawsWalls(drawerId, me)
+                return drawer
                         ? "ADD A WALL, OR END THE WALL PASS"
                         : "THE OTHER PLAYER IS DRAWING WALLS";
             case WALL_REVIEW:
-                return drawsWalls(drawerId, me)
-                        ? "KEEP THIS WALL OR THROW IT AWAY" : "WALL DRAWN, WAITING FOR ITS OWNER";
+                return drawer
+                        ? "KEEP THIS WALL OR THROW IT AWAY"
+                        : "WALL DRAWN, WAITING FOR ITS OWNER";
             case WALL_CONFIRMING:
-                return drawsBoundary(drawerId, me)
-                        ? "CONFIRM THE WALLS" : "WAITING FOR THE OTHER PLAYER";
+                return drawer
+                        ? "WAITING FOR THE OTHER PLAYER"
+                        : "CONFIRM THE WALLS";
             case READY:
                 return "FLOOR ACCEPTED";
             default:

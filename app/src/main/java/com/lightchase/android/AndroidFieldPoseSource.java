@@ -23,6 +23,7 @@ import com.lightchase.client.field.FloorPoseMath;
 import com.lightchase.client.field.ManualPoseSource;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.PointM;
 import java.util.Objects;
 
 /**
@@ -33,7 +34,7 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
     private static final long NO_TRACKING_FALLBACK_NS = 10_000_000_000L;
 
     private final Activity activity;
-    private final FieldPoseSampler sampler = new FieldPoseSampler(FieldPoseTransform.identity(), 500);
+    private FieldPoseSampler sampler = new FieldPoseSampler(FieldPoseTransform.identity(), 500);
     private final ManualPoseSource manualFallback = new ManualPoseSource();
 
     private Session session;
@@ -47,6 +48,8 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
     private long waitingTrackingSinceNs;
     private Role role;
     private boolean cameraPermissionAsked;
+    /** Map point and heading that the next tracked sample has to become, or null when unset. */
+    private double[] pendingCalibration;
 
     public AndroidFieldPoseSource(Activity activity) {
         this.activity = Objects.requireNonNull(activity, "activity");
@@ -140,14 +143,36 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
     @Override
     public synchronized void requestAlignment() {
         alignmentRequested = true;
+        // A new anchor restarts the session frame, so any previous map calibration is void.
+        pendingCalibration = null;
+        sampler = new FieldPoseSampler(FieldPoseTransform.identity(), 500);
         waitingTrackingSinceNs = System.nanoTime();
         manualFallback.requestAlignment();
+    }
+
+    /**
+     * Puts this phone's AR frame into the map's frame: the next tracked sample becomes
+     * {@code mapPoint} facing {@code mapHeadingRad}.
+     *
+     * <p>This is what lets two phones play on one map: each one is standing on its own start when
+     * the map is published, so mapping "here" onto that start gives both of them the map's
+     * coordinates without a shared anchor between the devices.
+     */
+    @Override
+    public synchronized void calibrate(PointM mapPoint, double mapHeadingRad) {
+        manualFallback.calibrate(mapPoint, mapHeadingRad);
+        if (mapPoint == null || !Double.isFinite(mapPoint.x()) || !Double.isFinite(mapPoint.y())
+                || !Double.isFinite(mapHeadingRad)) {
+            return;
+        }
+        pendingCalibration = new double[]{mapPoint.x(), mapPoint.y(), mapHeadingRad};
     }
 
     @Override
     public synchronized void stop() {
         started = false;
         alignmentRequested = false;
+        pendingCalibration = null;
         detachOriginAnchorLocked();
         manualFallback.stop();
     }
@@ -201,6 +226,15 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
             Pose rel = originAnchor.getPose().inverse().compose(camera.getPose());
             float[] fwd = rel.rotateVector(new float[]{0f, 0f, -1f});
             FloorPoseMath.FloorPose floor = FloorPoseMath.project(rel.tx(), rel.tz(), fwd[0], fwd[2]);
+            if (pendingCalibration != null) {
+                // Applied on the first tracked sample after the request: until then there is no
+                // position to map "here" from, and guessing one would shift the whole floor.
+                double[] calibration = pendingCalibration;
+                pendingCalibration = null;
+                sampler = new FieldPoseSampler(FieldPoseTransform.fromCalibration(
+                        new com.lightchase.contracts.field.PointM(calibration[0], calibration[1]),
+                        calibration[2], floor.x(), floor.y(), floor.headingRad()), 500);
+            }
             Double heading = role == Role.POLICE ? floor.headingRad() : null;
             return sampler.sample(true, floor.x(), floor.y(), sampleMs, heading, sampleMs, nowMs);
         } catch (CameraNotAvailableException | RuntimeException ex) {

@@ -99,7 +99,11 @@ final class UiHitTest {
                 UiTheme.yFromTop(Layout.ROLE2_TOP - 8f, 108f), 420f, 108f)) {
             return ROLE_THIEF;
         }
-        float rowY = UiTheme.yFromTop(Layout.CTA_TOP, Layout.CTA_H);
+        // The primary slab and LEAVE ROOM are drawn at CTA_TOP + bottomShift (LobbyView), so the
+        // hit row has to move with them. Without this the bottom row was dead on any screen whose
+        // aspect makes the viewport extend vertically - exactly the tablets, and exactly READY and
+        // LEAVE ROOM.
+        float rowY = UiTheme.yFromTop(Layout.CTA_TOP + g.bottomShift(), Layout.CTA_H);
         if (inside(px, py, UiTheme.MARGIN, rowY, Layout.CTA_W, Layout.CTA_H)) {
             return READY;
         }
