@@ -456,6 +456,35 @@ public final class FieldEditorState {
         }
     }
 
+    /** Replaces everything with the map the room accepted, so both phones render the same floor. */
+    public void applyDraft(FieldMapDraft draft) {
+        if (draft == null) {
+            return;
+        }
+        undoStack.clear();
+        restore(draft);
+    }
+
+    /** Empties the editor for a fresh setup round: no floor, no walls, unplaced task points. */
+    public void clear() {
+        boundary.clear();
+        walls.clear();
+        starts.clear();
+        materials.clear();
+        exits.clear();
+        for (int i = 1; i <= 3; i++) {
+            materials.add(new MaterialSite("M" + i, null, null));
+        }
+        for (int i = 1; i <= 2; i++) {
+            exits.add(new ExitSite("E" + i, null));
+        }
+        undoStack.clear();
+        selectedWallId = null;
+        nextWallId = 1;
+        nextDoorId = 1;
+        step = Step.BOUNDARY;
+    }
+
     private void restore(FieldMapDraft snapshot) {
         boundary.clear();
         boundary.addAll(snapshot.boundary());

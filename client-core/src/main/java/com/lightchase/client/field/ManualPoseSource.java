@@ -2,6 +2,7 @@ package com.lightchase.client.field;
 
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.PointM;
 import java.util.Objects;
 import java.util.function.LongSupplier;
 
@@ -44,6 +45,22 @@ public final class ManualPoseSource implements FieldPoseSource {
         xMetres = 0.0;
         yMetres = 0.0;
         headingRad = Math.PI / 2.0;
+        if (active) {
+            sampleAtMs = clockMs.getAsLong();
+        }
+    }
+
+    /** Manual control has no sensor frame to rotate, so calibrating is just moving the player. */
+    @Override
+    public synchronized void calibrate(PointM mapPoint, double mapHeadingRad) {
+        if (mapPoint == null || !Double.isFinite(mapPoint.x()) || !Double.isFinite(mapPoint.y())) {
+            return;
+        }
+        xMetres = mapPoint.x();
+        yMetres = mapPoint.y();
+        if (Double.isFinite(mapHeadingRad)) {
+            headingRad = FloorPoseMath.wrap0To2Pi(mapHeadingRad);
+        }
         if (active) {
             sampleAtMs = clockMs.getAsLong();
         }

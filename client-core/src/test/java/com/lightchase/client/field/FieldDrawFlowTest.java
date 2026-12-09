@@ -6,28 +6,29 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
-/** Two players, two passes, and a confirmation each way. */
+/** Two passes, one walker: the picked player draws both, the other confirms each. */
 public class FieldDrawFlowTest {
 
     private static final String DRAWER = "p1";
     private static final String OTHER = "p2";
 
     @Test
-    public void thePickedPlayerDrawsTheBoundaryAndTheOtherDrawsTheWalls() {
-        assertTrue(FieldDrawFlow.drawsBoundary(DRAWER, DRAWER));
-        assertFalse(FieldDrawFlow.drawsBoundary(DRAWER, OTHER));
-        assertTrue(FieldDrawFlow.drawsWalls(DRAWER, OTHER));
-        assertFalse(FieldDrawFlow.drawsWalls(DRAWER, DRAWER));
+    public void thePickedPlayerOwnsBothPasses() {
+        assertTrue(FieldDrawFlow.isDrawer(DRAWER, DRAWER));
+        assertFalse(FieldDrawFlow.isDrawer(DRAWER, OTHER));
+        assertFalse("a null drawer owns nothing", FieldDrawFlow.isDrawer(null, DRAWER));
     }
 
     @Test
-    public void onlyTheWalkingOwnerSeesTheTrailControls() {
+    public void onlyTheWalkerSeesTheTrailControls() {
         assertTrue(FieldDrawFlow.isDrawing(
                 FieldDrawFlow.Stage.BOUNDARY_DRAWING, DRAWER, DRAWER));
         assertFalse(FieldDrawFlow.isDrawing(
                 FieldDrawFlow.Stage.BOUNDARY_DRAWING, DRAWER, OTHER));
-        assertTrue(FieldDrawFlow.isDrawing(FieldDrawFlow.Stage.WALL_DRAWING, DRAWER, OTHER));
-        assertFalse(FieldDrawFlow.isDrawing(FieldDrawFlow.Stage.WALL_DRAWING, DRAWER, DRAWER));
+        assertTrue(FieldDrawFlow.isDrawing(FieldDrawFlow.Stage.WALL_DRAWING, DRAWER, DRAWER));
+        assertFalse(FieldDrawFlow.isDrawing(FieldDrawFlow.Stage.WALL_DRAWING, DRAWER, OTHER));
+        assertFalse("a confirming stage never draws", FieldDrawFlow.isDrawing(
+                FieldDrawFlow.Stage.BOUNDARY_CONFIRMING, DRAWER, DRAWER));
     }
 
     @Test
@@ -81,6 +82,16 @@ public class FieldDrawFlowTest {
                 FieldDrawFlow.Stage.BOUNDARY_CONFIRMING, DRAWER, OTHER));
         assertFalse(FieldDrawFlow.mayConfirm(
                 FieldDrawFlow.Stage.BOUNDARY_CONFIRMING, DRAWER, DRAWER));
+        assertTrue(FieldDrawFlow.mayConfirm(
+                FieldDrawFlow.Stage.WALL_REVIEW, DRAWER, DRAWER));
+        assertFalse(FieldDrawFlow.mayConfirm(
+                FieldDrawFlow.Stage.WALL_REVIEW, DRAWER, OTHER));
+        assertTrue(FieldDrawFlow.mayConfirm(
+                FieldDrawFlow.Stage.WALL_CONFIRMING, DRAWER, OTHER));
+        assertFalse(FieldDrawFlow.mayConfirm(
+                FieldDrawFlow.Stage.WALL_CONFIRMING, DRAWER, DRAWER));
+        assertFalse("a finished floor has nothing left to confirm",
+                FieldDrawFlow.mayConfirm(FieldDrawFlow.Stage.READY, DRAWER, OTHER));
     }
 
     @Test

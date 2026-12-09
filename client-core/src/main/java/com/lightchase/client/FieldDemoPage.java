@@ -78,6 +78,38 @@ final class FieldDemoPage {
     private final SimulatedFieldPoseSource pose = new SimulatedFieldPoseSource(0L);
     private final List<PointMm> pending = new ArrayList<>();
 
+    /** The room as the server last described it; the page derives every stage from it. */
+    private com.lightchase.contracts.field.ModeRoomState roomState;
+    /** The field revision whose published map is already in the editor. */
+    private long appliedMapRevision = -1;
+    /** The field revision this client already tried to publish; reset when the stage moves. */
+    private long publishAttemptedRevision = -1;
+    /** A draft that was built and is waiting for the app to put it on the wire. */
+    private long publishBaseRevision = -1;
+    /** The thief's single hold button state. */
+    private boolean intentHeld;
+    private boolean intentDrop;
+    private long intentPressedAtMs;
+    private boolean liveMatch;
+    private Role selfRole;
+
+    /**
+     * A completed map the host wants to publish, with the revision it was assembled against.
+     *
+     * <p>It is a pair rather than a bare draft because the server rejects a submission built on a
+     * stale revision: carrying the revision makes the app able to send exactly what was built, or
+     * drop it when the room moved on in between.
+     */
+    public static final class MapSubmission {
+        public final long baseFieldRevision;
+        public final com.lightchase.contracts.field.FieldMapDraft draft;
+
+        MapSubmission(long baseFieldRevision, com.lightchase.contracts.field.FieldMapDraft draft) {
+            this.baseFieldRevision = baseFieldRevision;
+            this.draft = draft;
+        }
+    }
+
     private FieldEditorState editor = new FieldEditorState();
     private FieldCoordinates.Fit lastFit;
     private FieldHandles.Hit drag;
@@ -92,10 +124,6 @@ final class FieldDemoPage {
     private boolean floorSubmitted;
     /** The last snapshot the server sent; the page only ever draws what is here. */
     private com.lightchase.contracts.field.FieldSnapshot lastSnapshot;
-    /** The floor the server accepted, or null while we are still drawing it. */
-    private java.util.List<com.lightchase.contracts.field.PointMm> remoteRing;
-    /** Set when the host asks to start; drained once by the app, which owns the transport. */
-    private boolean submitRequested;
     /** Which pass of the floor the room is in. */
     private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
     /** The hold that starts a drawing pass; every irreversible step is a hold. */
@@ -134,12 +162,13 @@ final class FieldDemoPage {
      * The draft the host wants to publish, or null. Draining it here keeps the page free of any
      * knowledge about transports: it asks, the app sends.
      */
-    com.lightchase.contracts.field.FieldMapDraft takeSubmitRequest() {
-        if (!submitRequested) {
+    MapSubmission takeSubmitRequest() {
+        if (publishBaseRevision < 0) {
             return null;
         }
-        submitRequested = false;
-        return editor.draft();
+        long base = publishBaseRevision;
+        publishBaseRevision = -1;
+        return new MapSubmission(base, editor.draft());
     }
 
     /**
@@ -183,19 +212,68 @@ final class FieldDemoPage {
         if (Gdx.input.isKeyJustPressed(Input.Keys.F4)) {
             demoRoom();
         }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F5)) {
+        if (Gdx.input.isKeyJustPressed(Input.Keys.F5) && !liveMatch) {
             toggleMatch();
         }
-        if (matchView) {
+        if (showMatchView()) {
             if (Gdx.input.isKeyJustPressed(Input.Keys.F6)) {
                 blip = blip == null ? new PointM(9.0, 7.0) : null;
                 hint = blip == null ? "POLICE HIDDEN" : "POLICE VISIBLE";
             }
+            matchHoldInput();
         } else {
             editorKeys();
         }
         touch(ui);
         sampleWalkFromPose();
+    }
+
+    /** True while a real match is running; the room, not a key press, decides this. */
+    private boolean liveMatch() {
+        return liveMatch;
+    }
+
+    /** The match presentation: the debug preview or a real round. */
+    private boolean showMatchView() {
+        return matchView || liveMatch;
+    }
+
+    /**
+     * The single match button: hold it to work the target under the player, tap it to drop what is
+     * being carried. Only the thief has a hold; the police only aims.
+     */
+    private void matchHoldInput() {
+        long now = System.nanoTime() / 1_000_000L;
+        float touchX = Gdx.input.getX() / Math.max(1f, uiWidth) * worldW;
+        float touchY = (1f - Gdx.input.getY() / Math.max(1f, uiHeight)) * worldH;
+        boolean onButton = Gdx.input.isTouched()
+                && Math.hypot(touchX - holdButtonX(), touchY - holdButtonY()) < 70f;
+        if (onButton) {
+            if (!intentHeld) {
+                intentHeld = true;
+                intentPressedAtMs = now;
+            }
+            return;
+        }
+        if (intentHeld) {
+            intentHeld = false;
+            com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+            boolean carrying = view != null && view.thief() != null
+                    && view.thief().carriedMaterialId() != null;
+            if (carrying && now - intentPressedAtMs < 350L) {
+                intentDrop = true;
+            }
+        }
+    }
+
+    /** The thief's current intent, or null outside a real match. Draining keeps it edge-triggered. */
+    com.lightchase.contracts.field.FieldIntentFrame takeIntent() {
+        if (!liveMatch) {
+            return null;
+        }
+        boolean drop = intentDrop;
+        intentDrop = false;
+        return new com.lightchase.contracts.field.FieldIntentFrame(intentHeld, drop);
     }
 
     /**
@@ -289,14 +367,23 @@ final class FieldDemoPage {
      * two labels and one dispatcher instead of a button object per screen.
      */
     private String[] holdLabels() {
+        if (liveMatch) {
+            return new String[] {null, null};      // a running round has its own single hold
+        }
         switch (drawStage) {
             case NONE:
                 return new String[] {"START DRAWING", null};
             case BOUNDARY_DRAWING:
+                if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
+                    return new String[] {null, null};   // watching is not participating
+                }
                 return passFinished
                         ? new String[] {"CONFIRM", "DRAW AGAIN"}
                         : new String[] {"END DRAWING", null};
             case WALL_DRAWING:
+                if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
+                    return new String[] {null, null};
+                }
                 if (selectedWallId != null) {
                     return new String[] {"DELETE WALL", "DESELECT"};
                 }
@@ -314,6 +401,11 @@ final class FieldDemoPage {
             case WALL_CONFIRMING:
                 return FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())
                         ? new String[] {"CONFIRM", null} : new String[] {null, null};
+            case READY:
+                // Walls confirmed but no floor published yet: the submission was rejected, and
+                // walking it again is the only recovery. Both players may start that.
+                return roomState != null && roomState.fieldMap() == null
+                        ? new String[] {"REDRAW MAP", null} : new String[] {null, null};
             default:
                 return new String[] {null, null};
         }
@@ -389,6 +481,12 @@ final class FieldDemoPage {
                         : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
                 hint = "CONFIRMING...";
                 break;
+            case READY:
+                if (roomState != null && roomState.fieldMap() == null) {
+                    pendingRestart = true;
+                    hint = "REDRAWING THE FLOOR...";
+                }
+                break;
             default:
                 break;
         }
@@ -405,11 +503,23 @@ final class FieldDemoPage {
         // exactly what a quick click on a phone-sized screen is.
         if ((touched && !touchedLastFrame) || Gdx.input.justTouched()) {
             drag = null;
+            boolean onHoldButton = liveMatch
+                    && Math.hypot(uiX - holdButtonX(), uiY - holdButtonY()) < 70f;
             if (matchView) {
                 pose.placeAt(metres.x(), metres.y());
                 hint = "POSITION SET";
+            } else if (liveMatch) {
+                if (!onHoldButton && activePose().isManualFallback() && lastFit != null) {
+                    // No ARCore means no real position: tapping the map steps the player there so a
+                    // round can be played on an emulator.
+                    com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
+                    PointM at = frame != null && frame.position() != null ? frame.position() : new PointM(0, 0);
+                    activePose().nudgeManual(metres.x() - at.x(), metres.y() - at.y());
+                    hint = "POSITION SET";
+                }
             } else if (lastFit != null) {
-                if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && lastFit != null) {
+                boolean mine = FieldDrawFlow.isDrawing(drawStage, drawerId(), meId());
+                if (mine && drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
                     selectedWallId = wallAt(lastFit, uiX, uiY);
                     if (selectedWallId != null) {
                         hint = "WALL " + selectedWallId + " SELECTED";
@@ -418,12 +528,12 @@ final class FieldDemoPage {
                         return;
                     }
                 }
-                boolean walking = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                        || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking);
+                boolean walking = mine && (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                        || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking));
                 if (walking) {
                     // A real pose drives the trail; only the manual source may be tapped in.
                     if (activePose().isManualFallback()) addPoint(metres);
-                } else {
+                } else if (mine) {
                     drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, uiY, 56f);
                     if (drag.found()) {
                         hint = "DRAGGING " + drag;
@@ -615,7 +725,6 @@ final class FieldDemoPage {
             return;
         }
         floorSubmitted = true;          // the floor is handed over on the way in
-        submitRequested = true;         // the app sends it on the next frame
         matchView = true;
         activePose().start("LC_FIELD_REF_1");
         activePose().setRole(Role.THIEF);
@@ -638,38 +747,151 @@ final class FieldDemoPage {
         this.externalPose = source;
     }
 
+    /** Forgets the room this page was drawing for; the next session starts from nothing. */
+    void resetSession() {
+        roomState = null;
+        liveMatch = false;
+        matchView = false;
+        lastSnapshot = null;
+        appliedMapRevision = -1;
+        publishAttemptedRevision = -1;
+        publishBaseRevision = -1;
+        lastServerSetupStage = com.lightchase.contracts.field.FieldSetupStage.NONE;
+        drawStage = FieldDrawFlow.Stage.NONE;
+        selfRole = null;
+        roomSetupDrawerId = null;
+        selfPlayerId = null;
+        passFinished = false;
+        wallWalking = false;
+        pendingWallStart = null;
+        pendingWallEnd = null;
+        selectedWallId = null;
+        pendingConfirmStage = null;
+        pendingRestart = false;
+        previewClearStage = null;
+        intentHeld = false;
+        intentDrop = false;
+        trail.clear();
+        previewTrail = null;
+        previewDirty = false;
+        pending.clear();
+        editor.clear();
+        hint = "";
+    }
+
     com.lightchase.contracts.field.FieldPoseFrame latestPoseFrame() {
         return activePose().latest();
     }
 
-    void updateNetworkSetup(
-            com.lightchase.contracts.field.FieldSetupStage serverStage,
-            String setupDrawerId,
-            String selfId,
-            Role selfRole) {
-        this.roomSetupDrawerId = setupDrawerId;
-        this.selfPlayerId = selfId;
-        if (selfRole != null) {
-            activePose().setRole(selfRole);
+    /**
+     * Takes the authoritative room and rewrites the page's own stage from it.
+     *
+     * <p>The room is the only thing that decides which pass is open, which map is real and whether a
+     * match is running; the page never advances a networked stage by itself. The local editor only
+     * collects what the drawer walked until the server accepts it - and once the map is published,
+     * the server's canonical copy replaces the local one, because that is what both phones render.
+     */
+    void updateNetworkSetup(com.lightchase.contracts.field.ModeRoomState room, String selfId) {
+        if (room == null) {
+            return;
         }
-        if (serverStage != null && serverStage != lastServerSetupStage) {
-            lastServerSetupStage = serverStage;
-            drawStage = mapServerSetupStage(serverStage);
+        roomState = room;
+        roomSetupDrawerId = room.setupDrawerId();
+        selfPlayerId = selfId;
+        liveMatch = room.phase() == com.lightchase.contracts.RoomPhase.RUNNING
+                || room.phase() == com.lightchase.contracts.RoomPhase.COUNTDOWN;
+        Role role = roleOf(room, selfId);
+        if (role != null) {
+            selfRole = role;
+            activePose().setRole(role);
+        }
+        applyPublishedMap(room);
+        if (room.setupStage() != lastServerSetupStage) {
+            lastServerSetupStage = room.setupStage();
+            publishAttemptedRevision = -1;
+            drawStage = mapServerSetupStage(room.setupStage());
             passFinished = false;          // a new stage starts a new pass
             wallWalking = false;
             pendingWallStart = null;
             pendingWallEnd = null;
             selectedWallId = null;
+            pending.clear();
             trail.clear();
             previewTrail = null;
             previewDirty = false;
+            if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
+                // A new floor is walked from scratch; last round's walls do not belong on it.
+                editor.clear();
+            }
             hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
             if (FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
                 activePose().start("LC_FIELD_REF_1");
                 activePose().requestAlignment();
             }
         }
+        maybePublishMap(room);
         pollActivePose();
+    }
+
+    /** Puts the server's accepted floor into the editor, once per field revision. */
+    private void applyPublishedMap(com.lightchase.contracts.field.ModeRoomState room) {
+        com.lightchase.contracts.field.FieldMap map = room.fieldMap();
+        if (map == null || map.map() == null || room.fieldRevision() == appliedMapRevision) {
+            return;
+        }
+        appliedMapRevision = room.fieldRevision();
+        editor.applyDraft(map.map());
+        trail.clear();
+        previewTrail = null;
+        previewDirty = false;
+        hint = "FLOOR ACCEPTED";
+    }
+
+    /**
+     * Builds and hands over the complete map once both passes are confirmed.
+     *
+     * <p>Only the host may publish, and the server names the host the drawer, so the phone that
+     * walked the floor is the phone that assembles it. The task points are not walked: they are
+     * generated from the floor in {@link com.lightchase.client.field.FieldMapBuilder}, so the room
+     * gets a playable map without anyone stopping to tap coordinates in.
+     */
+    private void maybePublishMap(com.lightchase.contracts.field.ModeRoomState room) {
+        if (liveMatch || room.phase() != com.lightchase.contracts.RoomPhase.LOBBY
+                || room.setupStage() != com.lightchase.contracts.field.FieldSetupStage.READY
+                || room.fieldMap() != null
+                || selfPlayerId == null || !selfPlayerId.equals(room.hostPlayerId())
+                || room.fieldRevision() == publishAttemptedRevision) {
+            return;
+        }
+        publishAttemptedRevision = room.fieldRevision();
+        if (editor.boundary().size() < 3) {
+            hint = "NO FLOOR TO PUBLISH";
+            return;
+        }
+        com.lightchase.contracts.field.FieldMapDraft draft =
+                com.lightchase.client.field.FieldMapBuilder.build(
+                        editor.boundary(), editor.walls(), rules);
+        if (draft == null) {
+            hint = "THE WALKED FLOOR CANNOT HOLD A ROUND";
+            return;
+        }
+        // Show the starts and task points before the authority answers, so a rejection is not the
+        // first time the drawer sees what was submitted.
+        editor.applyDraft(draft);
+        publishBaseRevision = room.fieldRevision();
+        hint = "PUBLISHING THE FLOOR";
+    }
+
+    private static Role roleOf(com.lightchase.contracts.field.ModeRoomState room, String selfId) {
+        if (room == null || selfId == null) {
+            return null;
+        }
+        for (com.lightchase.contracts.field.ModeRoomPlayer p : room.players()) {
+            if (selfId.equals(p.playerId())) {
+                return p.role();
+            }
+        }
+        return null;
     }
 
     /** The redraw the player asked for, drained once by the app that owns the transport. */
@@ -845,7 +1067,7 @@ final class FieldDemoPage {
         batch.setProjectionMatrix(ui.getCamera().combined);
         batch.begin();
         PageChrome.drawText(batch, fonts, ui, spec);
-        if (matchView) {
+        if (showMatchView()) {
             drawHoldLabel(batch, fonts, w);
         } else {
             String[] labels = holdLabels();
@@ -865,7 +1087,8 @@ final class FieldDemoPage {
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
         boolean carrying = view != null && view.thief() != null
                 && view.thief().carriedMaterialId() != null;
-        List<PageChrome.Chip> chips = matchView
+        boolean match = showMatchView();
+        List<PageChrome.Chip> chips = match
                 ? List.of(new PageChrome.Chip("MARKS",
                             (view == null ? 0 : view.marks()) + " / 3"),
                           new PageChrome.Chip("CARRIED", carrying ? "1" : "NONE"),
@@ -877,31 +1100,41 @@ final class FieldDemoPage {
 
         String problem = editor.firstProblem(rules);
         FieldSetupFlow.Stage stage = FieldSetupFlow.stage(host, floorSubmitted);
-        boolean canStart = matchView
+        boolean canStart = match
                 || FieldSetupFlow.canSubmit(stage, problem) || stage == FieldSetupFlow.Stage.READY;
 
         String footer;
-        if (!matchView && drawStage != FieldDrawFlow.Stage.NONE) {
+        if (!match && drawStage != FieldDrawFlow.Stage.NONE) {
             chips = List.of(new PageChrome.Chip("STAGE", stageWord()),
                     new PageChrome.Chip("WALLS", Integer.toString(editor.walls().size())),
                     new PageChrome.Chip("RING", ringWord()));
         }
-        if (matchView && view != null) {
+        if (match && view != null) {
             String exits = view.exitsOpen() ? "EXITS OPEN" : "EXITS CLOSED";
             String guard = view.thief() != null
                     && view.thief().protectionRemainingTicks() > 0
                     ? "  PROTECTED " + Math.round(view.thief().protectionRemainingTicks()
                         / (double) Math.max(1, rules.tickRate())) + "S" : "";
-            footer = hint.isEmpty() ? exits + guard : hint + "   " + exits + guard;
+            String clock = liveMatch
+                    ? "  " + (view.remainingTicks() / Math.max(1, rules.tickRate())) + "S"
+                    : "";
+            footer = hint.isEmpty() ? exits + guard + clock : hint + "   " + exits + guard + clock;
             return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
-                    "BACK TO EDIT", true, "F6 POLICE", "F5 EDIT", footer);
+                    selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);
+        }
+        if (match) {
+            // The room says a round is on but no frame has arrived yet.
+            footer = hint.isEmpty() ? "WAITING FOR THE FIRST FRAME" : hint;
+            if (activePose().isManualFallback()) {
+                footer = footer + "   POSE: MANUAL";
+            }
+            return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
+                    selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);
         }
         if (problem != null) {
             footer = problem;
-        } else if (!matchView) {
-            footer = FieldSetupFlow.status(stage);
         } else {
-            footer = hint;
+            footer = FieldSetupFlow.status(stage);
         }
         if (activePose().isManualFallback()) {
             footer = footer.isEmpty() ? "POSE: MANUAL" : footer + "   POSE: MANUAL";
@@ -909,12 +1142,12 @@ final class FieldDemoPage {
 
         return new PageChrome.Spec(
                 "LIGHT \u00B7 CHASE",
-                matchView ? "FIELD MATCH" : "FIELD MAP",
+                "FIELD MAP",
                 chips,
-                matchView ? "BACK TO EDIT" : "WALK IT",
+                "WALK IT",
                 canStart,
-                matchView ? "F6 POLICE" : "F2 CLOSE",
-                matchView ? "F5 EDIT" : "F8 REMOVE",
+                "F2 CLOSE",
+                "F8 REMOVE",
                 footer);
     }
 
@@ -939,9 +1172,8 @@ final class FieldDemoPage {
     }
 
     private void drawFloor(ShapeRenderer shapes, float w) {
-        // Once the room carries a floor, that floor is the truth; the draft is only for drawing it.
-        List<PointMm> ring = remoteRing != null && remoteRing.size() >= 3
-                ? remoteRing : editor.boundary();
+        // Once the room carries a floor, the server's copy is already in the editor and is the truth.
+        List<PointMm> ring = editor.boundary();
         float bandH = BAND_BOTTOM - BAND_TOP;
         // An empty floor still needs a coordinate frame, otherwise the first tap has nowhere to go
         // and the walk being recorded cannot be drawn.
@@ -964,7 +1196,7 @@ final class FieldDemoPage {
         drawProps(shapes, fit, lift);
         drawWalkedTrail(shapes, fit, lift);
         drawPreview(shapes, fit, lift);
-        if (matchView) {
+        if (showMatchView()) {
             drawBeam(shapes, fit, lift);
             drawActors(shapes, fit, lift);
             drawHold(shapes, w);
@@ -1143,6 +1375,15 @@ final class FieldDemoPage {
         }
     }
 
+    /** The match hold's centre, in the same coordinates the page is drawn in. */
+    private float holdButtonX() {
+        return worldW - UiTheme.MARGIN - 64f;
+    }
+
+    private float holdButtonY() {
+        return UiTheme.H * 0.28f;
+    }
+
     private void drawHoldLabel(Batch batch, UiFonts fonts, float w) {
         String label = FieldHold.label(interaction());
         if (label.isEmpty()) {
@@ -1184,8 +1425,18 @@ final class FieldDemoPage {
         }
     }
 
-    /** What the server would say this player can do where they stand. */
+    /**
+     * What the server says this player can do where they stand, or null when there is nothing.
+     *
+     * <p>In a real round the answer is the snapshot's, never a local guess: only the authority knows
+     * whether a target is in reach, blocked or still being held. The local estimate below exists
+     * only for the offline editor preview, where no server exists to ask.
+     */
     private FieldInteraction interaction() {
+        com.lightchase.contracts.field.FieldPlayerView view = fieldView();
+        if (view != null) {
+            return view.thief() == null ? null : view.thief().interaction();
+        }
         PointM self = activePose().latest().position();
         if (!matchView || self == null) {
             return null;
