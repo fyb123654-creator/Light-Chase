@@ -6,6 +6,8 @@ default void createRoom(GameMode mode) { throw new UnsupportedOperationException
 void selectRole(Role role);
 void setReady(boolean ready);
 void submitInput(InputFrame frame);
+default void submitFieldPose(FieldPoseBody pose) {}
+default void submitFieldIntent(FieldIntentBody intent) {}
 void returnToLobby();
 void leaveRoom();
 void background();

@@ -483,6 +483,28 @@ public final class WebSocketClientGateway implements ClientGateway {
         }
     }
 
+    @Override
+    public synchronized void submitFieldPose(FieldPoseBody pose) {
+        if (pose == null || !running || suspect || matchId == null) return;
+        send("FIELD_POSE", null, matchId, map(
+                "x", pose.x,
+                "y", pose.y,
+                "headingRad", pose.headingRad,
+                "valid", pose.valid
+        ));
+    }
+
+    @Override
+    public synchronized void submitFieldIntent(FieldIntentBody intent) {
+        if (intent == null || !running || suspect || matchId == null) return;
+        send("FIELD_INTENT", null, matchId, map(
+                "held", intent.held,
+                "pressEdge", intent.pressEdge,
+                "releaseEdge", intent.releaseEdge,
+                "dropId", intent.dropId
+        ));
+    }
+
     private void resetInputRecovery() {
         sampledMoving = sampledInteracting = sampledDropping = false;
         movementNeedsNeutral = interactionNeedsRelease = dropNeedsRelease = false;

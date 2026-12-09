@@ -343,6 +343,8 @@ public final class LobbyServer extends WebSocketServer {
             case "CREATE_ROOM": createRoom(connection, session, message); break;
             case "SELECT_ROLE": selectRole(connection, session, message); break;
             case "SET_READY": setReady(connection, session, message); break;
+            case "FIELD_POSE": fieldPose(connection, session, message); break;
+            case "FIELD_INTENT": fieldIntent(connection, session, message); break;
             case "HEARTBEAT":
                 validPacket(connection, session);
                 flushHealth(session);
@@ -366,6 +368,52 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    private void fieldPose(WebSocket connection, Session session, WireCodec.Message message) {
+        Room room = rooms.get(session.roomId);
+        if (room == null || room.phase != RoomPhase.RUNNING) {
+            reject(connection, session, message, "INVALID_PHASE", "Pose requires a running match", false);
+            return;
+        }
+        if (!Objects.equals(room.matchId, message.matchId)) {
+            reject(connection, session, message, "STALE_MATCH", "Pose belongs to another match", false);
+            return;
+        }
+        if (room.mode != GameMode.REAL_WORLD) {
+            reject(connection, session, message, "INVALID_ACTION", "Pose is only valid in field mode", false);
+            return;
+        }
+        String error = room.match.fieldPose(session.playerId,
+                codec.body(message, FieldPoseBody.class), clock.getAsLong());
+        if (error == null) {
+            validPacket(connection, session);
+            return;
+        }
+        reject(connection, session, message, error, "Pose was not accepted", false);
+    }
+
+    private void fieldIntent(WebSocket connection, Session session, WireCodec.Message message) {
+        Room room = rooms.get(session.roomId);
+        if (room == null || room.phase != RoomPhase.RUNNING) {
+            reject(connection, session, message, "INVALID_PHASE", "Intent requires a running match", false);
+            return;
+        }
+        if (!Objects.equals(room.matchId, message.matchId)) {
+            reject(connection, session, message, "STALE_MATCH", "Intent belongs to another match", false);
+            return;
+        }
+        if (room.mode != GameMode.REAL_WORLD) {
+            reject(connection, session, message, "INVALID_ACTION", "Intent is only valid in field mode", false);
+            return;
+        }
+        String error = room.match.fieldIntent(session.playerId,
+                codec.body(message, FieldIntentBody.class));
+        if (error == null) {
+            validPacket(connection, session);
+            return;
+        }
+        reject(connection, session, message, error, "Intent was not accepted", false);
+    }
+
     private void input(WebSocket connection, Session session, WireCodec.Message message) {
         Room room = rooms.get(session.roomId);
         if (room == null || room.phase != RoomPhase.RUNNING) {
@@ -374,6 +422,10 @@ public final class LobbyServer extends WebSocketServer {
         }
         if (!room.matchId.equals(message.matchId)) {
             reject(connection, session, message, "STALE_MATCH", "Input belongs to another match", false);
+            return;
+        }
+        if (room.mode != GameMode.CLASSIC) {
+            reject(connection, session, message, "INVALID_ACTION", "Classic input is not valid in field mode", false);
             return;
         }
         long now = clock.getAsLong();
@@ -748,7 +800,13 @@ public final class LobbyServer extends WebSocketServer {
         try {
             String matchId = UUID.randomUUID().toString();
             MatchInit init = new MatchInit(matchId, police, thief);
-            room.match = new MatchRuntime(engineFactory.create(data.map, data.rules, init), init, data.rules.tickRate, now);
+            if (room.mode == GameMode.REAL_WORLD) {
+                room.match = new MatchRuntime(
+                        new com.lightchase.game.FieldMatchDriver(FieldDemoLayout.create(), data.rules, init),
+                        init, data.rules.tickRate, now);
+            } else {
+                room.match = new MatchRuntime(engineFactory.create(data.map, data.rules, init), init, data.rules.tickRate, now);
+            }
             room.matchId = matchId;
             room.phase = RoomPhase.RUNNING;
             room.countdownRemainingMs = 0;

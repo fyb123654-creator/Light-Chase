@@ -8,7 +8,8 @@ final class BodyValidator {
     private static final Set<String> NULLABLE=new HashSet<>(Arrays.asList(
         "RoomState.matchId","RoomPlayer.role","PlayerView.opponent","PlayerView.thief",
         "ThiefPrivate.carriedMaterialId","InteractionView.candidate","InteractionView.active",
-        "MatchResult.winner","MatchResult.departedPlayerId"));
+        "MatchResult.winner","MatchResult.departedPlayerId",
+        "FieldIntentBody.dropId"));
     static void validate(JsonElement e,Type type){
         if(e==null||e.isJsonNull())bad();
         if(type instanceof ParameterizedType){

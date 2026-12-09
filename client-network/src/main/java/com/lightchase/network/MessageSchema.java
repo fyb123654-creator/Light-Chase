@@ -7,12 +7,13 @@ import java.util.*;
 /** v1 structural checks only. Session, phase, authority and gameplay remain with receivers. */
 final class MessageSchema {
     private static final Set<String> CLIENT = names("HELLO", "JOIN_ROOM", "CREATE_ROOM", "SELECT_ROLE", "SET_READY",
-            "INPUT", "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK");
+            "INPUT", "FIELD_POSE", "FIELD_INTENT", "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK");
     private static final Set<String> SERVER = names("WELCOME", "ACK", "ERROR", "ROOM_STATE", "ROOM_INFO",
             "SNAPSHOT", "GAME_OVER", "PONG");
     private static final Set<String> CONTROLS = names("HELLO", "JOIN_ROOM", "CREATE_ROOM", "SELECT_ROLE", "SET_READY",
             "LEAVE_ROOM", "RETURN_LOBBY");
-    private static final Set<String> MATCH_ACTIONS = names("INPUT", "RETURN_LOBBY", "RESULT_ACK");
+    private static final Set<String> MATCH_ACTIONS = names("INPUT", "FIELD_POSE", "FIELD_INTENT",
+            "RETURN_LOBBY", "RESULT_ACK");
 
     static void client(WireCodec.Message m) {
         if (!CLIENT.contains(m.type)) bad();
@@ -34,6 +35,17 @@ final class MessageSchema {
                 fields(b, "inputSeq", "moveX", "moveY", "interactHeld", "dropId");
                 unsigned(b, "inputSeq"); number(b, "moveX"); number(b, "moveY");
                 WireCodec.bool(b, "interactHeld");
+                if (!b.get("dropId").isJsonNull()) unsigned(b, "dropId");
+                break;
+            case "FIELD_POSE":
+                fields(b, "x", "y", "headingRad", "valid");
+                number(b, "x"); number(b, "y"); number(b, "headingRad");
+                WireCodec.bool(b, "valid");
+                break;
+            case "FIELD_INTENT":
+                fields(b, "held", "pressEdge", "releaseEdge", "dropId");
+                WireCodec.bool(b, "held"); WireCodec.bool(b, "pressEdge");
+                WireCodec.bool(b, "releaseEdge");
                 if (!b.get("dropId").isJsonNull()) unsigned(b, "dropId");
                 break;
             case "HEARTBEAT": fields(b, "nonce"); unsigned(b, "nonce"); break;
