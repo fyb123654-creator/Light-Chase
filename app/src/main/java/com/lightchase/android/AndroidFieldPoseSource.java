@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
+import android.os.SystemClock;
 import com.google.ar.core.Anchor;
 import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.Camera;
@@ -46,6 +47,8 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
     private boolean cameraTextureAttached;
     private int cameraTextureId;
     private long waitingTrackingSinceNs;
+    private long lastFrameTimestampNs = Long.MIN_VALUE;
+    private long lastFrameMonoNs;
     private Role role;
     private boolean cameraPermissionAsked;
     /** Map point and heading that the next tracked sample has to become, or null when unset. */
@@ -114,6 +117,8 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
 
     /** Pauses ARCore session during activity pause. */
     public synchronized void onPause() {
+        lastFrameTimestampNs = Long.MIN_VALUE;
+        lastFrameMonoNs = 0L;
         if (session != null) {
             try {
                 session.pause();
@@ -173,6 +178,8 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
         started = false;
         alignmentRequested = false;
         pendingCalibration = null;
+        lastFrameTimestampNs = Long.MIN_VALUE;
+        lastFrameMonoNs = 0L;
         detachOriginAnchorLocked();
         manualFallback.stop();
     }
@@ -204,8 +211,10 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
             attachCameraTextureIfNeededLocked();
             Frame frame = session.update();
             Camera camera = frame.getCamera();
-            long sampleMs = frame.getTimestamp() / 1_000_000L;
-            long nowMs = System.nanoTime() / 1_000_000L;
+            long monoNs = System.nanoTime();
+            long elapsedNs = SystemClock.elapsedRealtimeNanos();
+            long sampleMs = resolveSampleMsLocked(frame.getTimestamp(), monoNs, elapsedNs);
+            long nowMs = monoNs / 1_000_000L;
 
             if (camera.getTrackingState() != TrackingState.TRACKING) {
                 return checkTimeoutOrNonTrackingLocked(sampleMs, nowMs);
@@ -280,7 +289,31 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
         }
     }
 
+    private long resolveSampleMsLocked(long frameTsNs, long monoNs, long elapsedNs) {
+        if (frameTsNs != lastFrameTimestampNs) {
+            // ARCore camera frames usually come from CLOCK_BOOTTIME (elapsedRealtimeNanos), whereas
+            // FieldPoseSampler and the gateway compute ages against System.nanoTime() (CLOCK_MONOTONIC).
+            // Project the camera capture age into the System.nanoTime() domain so sleep/timebase skew
+            // never causes false 500ms expirations or negative ages.
+            long elapsedAgeNs = elapsedNs - frameTsNs;
+            long monoAgeNs = monoNs - frameTsNs;
+            long ageNs;
+            if (elapsedAgeNs >= 0L && elapsedAgeNs < 5_000_000_000L) {
+                ageNs = elapsedAgeNs;
+            } else if (monoAgeNs >= 0L && monoAgeNs < 5_000_000_000L) {
+                ageNs = monoAgeNs;
+            } else {
+                ageNs = 0L;
+            }
+            lastFrameTimestampNs = frameTsNs;
+            lastFrameMonoNs = monoNs - ageNs;
+        }
+        return lastFrameMonoNs / 1_000_000L;
+    }
+
     private void closeSessionLocked() {
+        lastFrameTimestampNs = Long.MIN_VALUE;
+        lastFrameMonoNs = 0L;
         detachOriginAnchorLocked();
         if (session != null) {
             try {

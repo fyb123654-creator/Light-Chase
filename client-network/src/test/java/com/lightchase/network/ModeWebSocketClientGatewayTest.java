@@ -93,6 +93,8 @@ public class ModeWebSocketClientGatewayTest {
         // Inert pose/intent/preview submissions before room/match do not throw or allocate sequence numbers.
         gateway.submitFieldDrawPreview(
                 new FieldDrawPreview(0L, FieldPreviewStage.BOUNDARY, List.of(new PointM(1, 2))));
+        gateway.submitFieldDrawPreview(
+                new FieldDrawPreview(0L, FieldPreviewStage.BOUNDARY, List.of(new PointM(Double.NaN, 2))));
         gateway.submitFieldPose(new FieldPoseFrame(true, new PointM(1, 2), 990L, 0.0, 990L));
         gateway.submitFieldIntent(new FieldIntentFrame(true, true));
         assertEquals(0L, gateway.getPoseSeq());

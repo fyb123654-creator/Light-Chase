@@ -579,6 +579,39 @@ public class ClientGatewayHealthTest {
     }
 
     // =========================================================================
+    // 12. 负时间源下 HEARTBEAT 仍使用非负 nonce，不触发客户端/服务端编码校验失败
+    // =========================================================================
+    @Test
+    public void negativeClockProducesValidNonNegativeHeartbeatNonce() throws Exception {
+        AtomicLong now = new AtomicLong(-5000L);
+        WebSocketClientGateway gateway = newGateway(now::get, 1000, 3000, 5000, 250, 0);
+        List<GatewayError> errors = Collections.synchronizedList(new ArrayList<>());
+
+        gateway.connect(defaultOptions(), new TestListener() {
+            @Override public void onError(GatewayError error) { errors.add(error); }
+        });
+        WireCodec.Message hello = server.pollMessage(5, TimeUnit.SECONDS);
+        server.sendWelcome(hello.requestId, MAP_HASH, CONFIG_HASH);
+        WireCodec.Message join = server.pollMessage(5, TimeUnit.SECONDS);
+        server.sendAck(join.requestId, "JOIN_ROOM");
+        server.sendRoomState(1, RoomPhase.LOBBY, null);
+        Thread.sleep(50);
+
+        now.set(-4000L);
+        gateway.pulse();
+        WireCodec.Message hb = server.pollMessage(5, TimeUnit.SECONDS);
+        assertNotNull(hb);
+        assertEquals("HEARTBEAT", hb.type);
+        long nonce = WireCodec.integer(hb.body, "nonce");
+        assertTrue("Heartbeat nonce must be non-negative", nonce >= 1L);
+        server.sendPong(2, nonce, 1000L);
+        Thread.sleep(50);
+
+        assertTrue("Expected no errors, got: " + errors, errors.isEmpty());
+        assertEquals("CONNECTED", gateway.getConnectionState());
+    }
+
+    // =========================================================================
     // Helper Mock Server
     // =========================================================================
     static class MockPeerServer extends WebSocketServer {

@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.java_websocket.client.WebSocketClient;
+import org.java_websocket.exceptions.WebsocketNotConnectedException;
 import org.java_websocket.handshake.ServerHandshake;
 
 /**
@@ -110,6 +111,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
     private long lastViewTick = -1;
     private boolean terminalViewReceived;
 
+    private long fallbackNonce;
     private final Deque<Long> sentNonces = new ArrayDeque<>();
 
     public ModeWebSocketClientGateway() {
@@ -185,6 +187,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
         inputLeaseExpired = false;
         currentFrame = InputFrame.ZERO;
         resetInputRecovery();
+        fallbackNonce = 0;
         sentNonces.clear();
 
         long n = now();
@@ -246,11 +249,20 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
                 t.setDaemon(true);
                 return t;
             });
-            clock.scheduleAtFixedRate(this::pulse, pulseIntervalMs, pulseIntervalMs, TimeUnit.MILLISECONDS);
+            clock.scheduleAtFixedRate(this::safePulse, pulseIntervalMs, pulseIntervalMs, TimeUnit.MILLISECONDS);
         }
 
         transitionState("CONNECTING", null);
         socket.connect();
+    }
+
+    private void safePulse() {
+        try {
+            pulse();
+        } catch (RuntimeException ex) {
+            notifyError(new GatewayError("CONNECTION_LOST", ex.getClass().getSimpleName(), true, null));
+            close("Client pulse failure");
+        }
     }
 
     synchronized void pulse() {
@@ -281,7 +293,7 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
         }
 
         if (n - lastHeartbeat >= heartbeatIntervalMs) {
-            long nonce = n;
+            long nonce = (n >= 0 && n <= WireCodec.MAX_SAFE_INTEGER) ? n : ++fallbackNonce;
             sentNonces.addLast(nonce);
             if (sentNonces.size() > 10) sentNonces.removeFirst();
             send("HEARTBEAT", null, null, map("nonce", nonce));
@@ -540,7 +552,11 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
 
     @Override
     public synchronized void submitFieldDrawPreview(FieldDrawPreview preview) {
-        if (preview == null || suspect || closed || socket == null || !socket.isOpen()) return;
+        if (preview == null || preview.stage() == null || preview.trail().size() > 40
+                || suspect || closed || socket == null || !socket.isOpen()) return;
+        for (PointM pt : preview.trail()) {
+            if (pt == null || !Double.isFinite(pt.x()) || !Double.isFinite(pt.y())) return;
+        }
         if (snapshotRoom == null
                 || snapshotRoom.mode() != GameMode.FIELD
                 || snapshotRoom.phase() != RoomPhase.LOBBY) {
@@ -851,7 +867,15 @@ public final class ModeWebSocketClientGateway implements ModeGateway {
         long nextSeq = seq + 1;
         String text = codec.encodeClient(type, nextSeq, request, match, body);
         seq = nextSeq;
-        socket.send(text);
+        try {
+            socket.send(text);
+        } catch (WebsocketNotConnectedException ex) {
+            if (request != null) {
+                requests.complete(request, type, "NOT_CONNECTED");
+                notifyError(new GatewayError("NOT_CONNECTED", "Socket is not open", true, request));
+            }
+            close("Socket closed during send");
+        }
     }
 
     private void notifySession(SessionInfo s) {

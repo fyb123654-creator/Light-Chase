@@ -2,6 +2,7 @@ package com.lightchase.network;
 
 import com.lightchase.contracts.*;
 import org.java_websocket.client.WebSocketClient;
+import org.java_websocket.exceptions.WebsocketNotConnectedException;
 import org.java_websocket.handshake.ServerHandshake;
 
 import java.net.URI;
@@ -66,6 +67,7 @@ public final class WebSocketClientGateway implements ClientGateway {
     private boolean sampledMoving, sampledInteracting, sampledDropping;
     private boolean movementNeedsNeutral, interactionNeedsRelease, dropNeedsRelease;
 
+    private long fallbackNonce;
     private final Deque<Long> sentNonces = new ArrayDeque<>();
 
     public WebSocketClientGateway() {
@@ -131,6 +133,7 @@ public final class WebSocketClientGateway implements ClientGateway {
         inputLeaseExpired = false;
         currentFrame = InputFrame.ZERO;
         resetInputRecovery();
+        fallbackNonce = 0;
         sentNonces.clear();
 
         long n = now();
@@ -191,11 +194,20 @@ public final class WebSocketClientGateway implements ClientGateway {
                 t.setDaemon(true);
                 return t;
             });
-            clock.scheduleAtFixedRate(this::pulse, pulseIntervalMs, pulseIntervalMs, TimeUnit.MILLISECONDS);
+            clock.scheduleAtFixedRate(this::safePulse, pulseIntervalMs, pulseIntervalMs, TimeUnit.MILLISECONDS);
         }
 
         transitionState("CONNECTING", null);
         socket.connect();
+    }
+
+    private void safePulse() {
+        try {
+            pulse();
+        } catch (RuntimeException ex) {
+            notifyError(new GatewayError("CONNECTION_LOST", ex.getClass().getSimpleName(), true, null));
+            close("Client pulse failure");
+        }
     }
 
     synchronized void pulse() {
@@ -225,7 +237,7 @@ public final class WebSocketClientGateway implements ClientGateway {
         }
 
         if (n - lastHeartbeat >= heartbeatIntervalMs) {
-            long nonce = n;
+            long nonce = (n >= 0 && n <= WireCodec.MAX_SAFE_INTEGER) ? n : ++fallbackNonce;
             sentNonces.addLast(nonce);
             if (sentNonces.size() > 10) sentNonces.removeFirst();
             send("HEARTBEAT", null, null, map("nonce", nonce));
@@ -497,34 +509,40 @@ public final class WebSocketClientGateway implements ClientGateway {
     }
 
     @Override
-    public synchronized void background() {
-        currentFrame = InputFrame.ZERO;
-        sendControl("LEAVE_ROOM", map("reason", "BACKGROUND"), null);
+    public void background() {
+        synchronized (this) {
+            currentFrame = InputFrame.ZERO;
+            sendControl("LEAVE_ROOM", map("reason", "BACKGROUND"), null);
+        }
         close("Application entered background");
     }
 
     @Override
-    public synchronized void close() {
+    public void close() {
         close("Closed locally");
     }
 
-    synchronized void close(String reason) {
-        if (closed || "CLOSED".equals(connectionState)) return;
-        closed = true;
-        transitionState("CLOSED", reason);
-        running = false;
-        currentFrame = InputFrame.ZERO;
-        inputLeaseExpired = false;
-        stopClock();
-        WebSocketClient old = socket;
-        socket = null;
+    void close(String reason) {
+        WebSocketClient old;
+        synchronized (this) {
+            if (closed || "CLOSED".equals(connectionState)) return;
+            closed = true;
+            transitionState("CLOSED", reason);
+            running = false;
+            currentFrame = InputFrame.ZERO;
+            inputLeaseExpired = false;
+            stopClock();
+            old = socket;
+            socket = null;
+            requests.cancel();
+            notifySession(null);
+        }
+        // Close socket outside the gateway monitor to avoid AB-BA lock inversion with Java-WebSocket's onClose.
         if (old != null) {
             try {
                 old.close();
             } catch (Throwable ignored) {}
         }
-        requests.cancel();
-        notifySession(null);
     }
 
     private void stopClock() {
@@ -561,7 +579,18 @@ public final class WebSocketClientGateway implements ClientGateway {
             }
             return;
         }
-        socket.send(codec.encode(type, ++seq, request, match, body));
+        long nextSeq = seq + 1;
+        String text = codec.encode(type, nextSeq, request, match, body);
+        seq = nextSeq;
+        try {
+            socket.send(text);
+        } catch (WebsocketNotConnectedException ex) {
+            if (request != null) {
+                requests.complete(request, type, "NOT_CONNECTED");
+                notifyError(new GatewayError("NOT_CONNECTED", "Socket is not open", true, request));
+            }
+            close("Socket closed during send");
+        }
     }
 
     private void notifySession(SessionInfo s) {

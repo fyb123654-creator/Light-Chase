@@ -460,4 +460,86 @@ public class ModeRoomServerTest {
             guest.close();
         }
     }
+
+    @Test
+    public void clearsReadyOnSetupCompletionAndResetsUnpublishedReadyWhenGuestLeaves() throws Exception {
+        RawModeClient host = new RawModeClient(server.getPort());
+        RawModeClient guest = new RawModeClient(server.getPort());
+        try {
+            helloAndJoin(host, "F4");
+            helloAndJoin(guest, "F4");
+            host.awaitType("ROOM_STATE");
+
+            host.sendControl("SET_MODE", null, Map.of("mode", "FIELD"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            host.sendControl("SELECT_ROLE", null, Map.of("role", "POLICE"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            guest.sendControl("SELECT_ROLE", null, Map.of("role", "THIEF"));
+            assertEquals("ACK", guest.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            host.sendControl("SET_READY", null, Map.of("ready", true));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            guest.sendControl("SET_READY", null, Map.of("ready", true));
+            assertEquals("ACK", guest.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            // Complete boundary + wall handshake -> READY (fieldMap still null).
+            host.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "BOUNDARY"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            guest.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "BOUNDARY"));
+            assertEquals("ACK", guest.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            host.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "WALL"));
+            assertEquals("ACK", host.awaitType("ACK").type);
+            host.awaitType("ROOM_STATE");
+            guest.awaitType("ROOM_STATE");
+
+            guest.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "WALL"));
+            assertEquals("ACK", guest.awaitType("ACK").type);
+            ModeRoomState setupReady = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            guest.awaitType("ROOM_STATE");
+            assertEquals(FieldSetupStage.READY, setupReady.setupStage());
+            assertNull(setupReady.fieldMap());
+            for (ModeRoomPlayer p : setupReady.players()) {
+                assertFalse("First ready should clear once drawing setup finishes", p.ready());
+            }
+
+            // Guest leaves before fieldMap is published -> room resets setupStage to NONE.
+            guest.close();
+            clock.addAndGet(20L);
+            server.checkTimeouts().get(3, TimeUnit.SECONDS);
+
+            ModeRoomState afterGuestLeft = null;
+            for (int i = 0; i < 6; i++) {
+                ModeRoomState s = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+                if (s.players().size() == 1) {
+                    afterGuestLeft = s;
+                    break;
+                }
+            }
+            assertNotNull(afterGuestLeft);
+            assertEquals(FieldSetupStage.NONE, afterGuestLeft.setupStage());
+            assertNull(afterGuestLeft.setupDrawerId());
+        } finally {
+            host.close();
+            guest.close();
+        }
+    }
 }

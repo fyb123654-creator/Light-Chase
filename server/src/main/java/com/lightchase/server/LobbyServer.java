@@ -54,6 +54,7 @@ public final class LobbyServer extends WebSocketServer {
     private static final int MAX_OUTBOUND_CONTROL = 64;
     private static final int MAX_INBOUND_MESSAGES = 128;
     private static final int MAX_PREVIEW_PER_SEC = 30;
+    private static final long START_NS = System.nanoTime();
 
     /** Only transport admission uses atomics; session/game state stays on the logic thread. */
     private static final class InboundAdmission {
@@ -167,7 +168,7 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     public LobbyServer(InetSocketAddress address, DataFiles data) {
-        this(address, data, () -> System.nanoTime() / 1_000_000, true);
+        this(address, data, LobbyServer::monotonicMs, true);
     }
 
     public static LobbyServer dualMode(
@@ -182,9 +183,13 @@ public final class LobbyServer extends WebSocketServer {
                 fieldRules,
                 fieldGeometry,
                 fieldEngineFactory,
-                () -> System.nanoTime() / 1_000_000,
+                LobbyServer::monotonicMs,
                 true,
                 new V1EngineFactory());
+    }
+
+    private static long monotonicMs() {
+        return Math.max(0L, (System.nanoTime() - START_NS) / 1_000_000L);
     }
 
     // Test-only dependency injection; never exposed as a protocol or player setting.
@@ -587,6 +592,7 @@ public final class LobbyServer extends WebSocketServer {
                     }
                     room.setupStage = FieldSetupStage.READY;
                     room.fieldRevision++;
+                    clearPreparation(room);
                     if (room.fieldMap != null) {
                         FieldMapDraft canonical = FieldMapCanonicalizer.canonicalize(room.fieldMap.map());
                         String mapHash = FieldMapCanonicalizer.sha256Hex(canonical);
@@ -1288,7 +1294,7 @@ public final class LobbyServer extends WebSocketServer {
                 && data.configHash.equals(first.configHash) && data.configHash.equals(second.configHash);
         if (!baseReady) return false;
         if (dualMode && room.mode == GameMode.FIELD) {
-            if (room.fieldMap == null) return false;
+            if (room.fieldMap == null || first.suspect || second.suspect) return false;
             return isFieldPlayerStartable(room, first, now) && isFieldPlayerStartable(room, second, now);
         }
         return true;
@@ -1798,7 +1804,8 @@ public final class LobbyServer extends WebSocketServer {
                             s.lastFieldReady = null;
                         }
                     }
-                } else if (room.members.size() < 2 && room.setupStage != FieldSetupStage.READY) {
+                } else if (room.members.size() < 2
+                        && (room.setupStage != FieldSetupStage.READY || room.fieldMap == null)) {
                     room.setupStage = FieldSetupStage.NONE;
                     room.setupDrawerId = null;
                 } else if (Objects.equals(room.setupDrawerId, session.playerId)) {
