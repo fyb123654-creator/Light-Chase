@@ -70,15 +70,6 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** Centred in the band between the chip row and the second rule. */
     private static final float CONNECT_ACTION_TOP = Layout.CONNECT_ACTION_TOP;
 
-    // The inline editor's box, shared by drawing and hit testing so they cannot drift.
-    // The on-screen keyboard eats the bottom half of a landscape phone, so the whole modal has
-    // to live in the top band: title, field and buttons stacked in ~165 units.
-    private static final float EDITOR_W = Layout.EDITOR_W;
-    private static final float EDITOR_H = Layout.EDITOR_H;
-    private static final float EDITOR_TOP = Layout.EDITOR_TOP;
-    private static final float EDITOR_BTN_W = Layout.EDITOR_BTN_W;
-    private static final float EDITOR_BTN_H = Layout.EDITOR_BTN_H;
-    private static final float EDITOR_BTN_TOP = Layout.EDITOR_BTN_TOP;
     private static final float MATCH_RULE = Layout.MATCH_RULE;
     private static final float RESULT_ACTION_TOP = Layout.RESULT_ACTION_TOP;
     private static final float BOX_RADIUS = Layout.BOX_RADIUS;
@@ -221,20 +212,10 @@ public final class LightChaseApp extends ApplicationAdapter {
     private String port = "8080";
     private String roomId = "DEMO";
     private FakeGateway.Scenario scenario = FakeGateway.Scenario.NORMAL;
-    /** Which field the inline editor is editing, or -1 when it is closed. */
-    /**
-     * Set by the Android backend. libGDX keeps a hidden EditText focused after the keyboard is
-     * dismissed, and that focus makes Android raise the keyboard again on the next tap anywhere.
-     * The backend clears that focus for us here.
-     */
-    public static Runnable hideKeyboardHook;
-
     /** Field whose editor opens once its press animation has finished. */
     private int pendingEditor = -1;
-    private int editingField = -1;
-    private final StringBuilder editText = new StringBuilder();
+    private boolean editorOpen;
 
-    /** Null until the player (re)picks: the lobby always starts without a role. */
     /** What is actually on screen. It lags behind {@link #page()} until the cover is white,
      *  so a scene can never appear before the transition that hides it. */
     private Page shownPage;
@@ -254,24 +235,36 @@ public final class LightChaseApp extends ApplicationAdapter {
     private final LobbyView lobbyView = new LobbyView();
     /** Everything the lobby remembers lives here. */
     private final LobbyState lobby = new LobbyState();
-    /** 0..1 the inline editor's own fade, so it never pops in or out. */
-    private float editorFade;
     private final LobbyView.Frame lobbyFrame = new LobbyView.Frame();
 
     /** Fills the lobby page's frame from the app's state. */
     private LobbyView.Frame lobbyFrame(float w) {
         LobbyView.Frame f = lobbyFrame;
-        if (room == null) {
-            f.roomId = "";
-            f.mapId = "";
+        if (fieldMode) {
+            if (fieldRoom == null) {
+                f.roomId = "";
+                f.mapId = "";
+            } else {
+                f.roomId = fieldRoom.roomId();
+                f.mapId = fieldRoom.classicMapId();
+            }
+            Role otherRole = fieldOpponentRole();
+            f.youLabel = lobby.selectedRole == null ? "-" : lobby.selectedRole.name();
+            f.opponentLabel = lobby.selectedRole == null || otherRole == null
+                    ? "-" : otherRole.name();
         } else {
-            f.roomId = room.roomId;
-            f.mapId = room.mapId;
+            if (room == null) {
+                f.roomId = "";
+                f.mapId = "";
+            } else {
+                f.roomId = room.roomId;
+                f.mapId = room.mapId;
+            }
+            RoomPlayer other = opponentPlayer();
+            f.youLabel = lobby.selectedRole == null ? "-" : lobby.selectedRole.name();
+            f.opponentLabel = lobby.selectedRole == null || other == null || other.role == null
+                    ? "-" : other.role.name();
         }
-        RoomPlayer other = opponentPlayer();
-        f.youLabel = lobby.selectedRole == null ? "-" : lobby.selectedRole.name();
-        f.opponentLabel = lobby.selectedRole == null || other == null || other.role == null
-                ? "-" : other.role.name();
         f.selectPolice = lobby.selectPolice;
         f.selectThief = lobby.selectThief;
         f.beamOn = lobby.beamOn;
@@ -355,12 +348,14 @@ public final class LightChaseApp extends ApplicationAdapter {
         ResultView.Frame f = resultFrame;
         // A field match ends with the same kind of result as a classic one, so the page that
         // already exists renders it; only where the result came from changes.
-        f.result = result != null ? result : fieldResult;
+        f.result = fieldMode ? fieldResult : result;
         f.selfRole = lobby.selectedRole;
         f.data = data;
         f.ticksPerSecond = (float) ticksPerSecond();
         f.bottomShift = bottomShift();
-        f.canLeave = !pending("RETURN_LOBBY");
+        f.waitingForOpponent = returnedToLobby();
+        f.canLeave = page() == Page.RESULT && f.result != null
+                && !f.waitingForOpponent && !pending("RETURN_LOBBY");
         f.leaveWash = washOf(1);
         f.margin = UiTheme.MARGIN;
         f.boxH = BOX_H;
@@ -420,26 +415,51 @@ public final class LightChaseApp extends ApplicationAdapter {
     private final com.lightchase.contracts.field.ModeGatewayListener modeListener =
             new com.lightchase.contracts.field.ModeGatewayListener() {
                 @Override public void onSession(com.lightchase.contracts.SessionInfo session) {
-                    LightChaseApp.this.session = session;   // identity is the same concept in both modes
+                    callbacks.add(() -> {
+                        LightChaseApp.this.session = session;   // identity is the same concept in both modes
+                        if (session == null) resetSession();
+                    });
                 }
 
                 @Override public void onControl(com.lightchase.contracts.ControlStatus status) {
-                    if (status != null && status.state == com.lightchase.contracts.ControlStatus.State.FAILED) {
-                        String msg = status.errorCode == null ? status.action + " FAILED" : status.errorCode;
-                        callbacks.add(() -> errorText = msg);
-                    }
+                    if (status == null) return;
+                    callbacks.add(() -> onControlStatus(status));
                 }
 
                 @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
                     // The classic session keeps its own connection state; the field transport only
                     // needs to say something when it fails, and onError already does that.
                     if (status != null && "FAILED".equals(status.state)) {
-                        errorText = status.reason == null ? "CONNECTION FAILED" : status.reason;
+                        String reason = status.reason == null ? "CONNECTION FAILED" : status.reason;
+                        callbacks.add(() -> errorText = reason);
                     }
                 }
 
                 @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
-                    fieldRoom = room;
+                    callbacks.add(() -> {
+                        RoomPhase previousPhase = fieldRoom == null ? null : fieldRoom.phase();
+                        fieldRoom = room;
+                        if (room != null && room.phase() == RoomPhase.LOBBY
+                                && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
+                            lobby.suppressRoomRole = false;
+                            lobby.readyQueued = false;
+                            lobby.readyReturning = false;
+                            lobby.readyPress = 0f;
+                        }
+                        if (room != null && room.phase() == RoomPhase.COUNTDOWN
+                                && previousPhase != RoomPhase.COUNTDOWN) {
+                            resetActionButton();
+                            quit.reset();
+                            java.util.Arrays.fill(countDot, 0f);
+                        }
+                        if (room != null && (room.phase() == RoomPhase.LOBBY
+                                || room.phase() == RoomPhase.COUNTDOWN)) {
+                            if (shownPage != Page.RESULT) fieldResult = null;
+                            touch.clear();
+                        }
+                        Role selfRole = fieldSelfRole();
+                        if (!lobby.suppressRoomRole) lobby.selectedRole = selfRole;
+                    });
                 }
 
                 @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
@@ -458,15 +478,20 @@ public final class LightChaseApp extends ApplicationAdapter {
                 @Override public void onClassicView(com.lightchase.contracts.PlayerView view) { }
 
                 @Override public void onFieldView(com.lightchase.contracts.field.FieldSnapshot snapshot) {
-                    fieldDemo.acceptSnapshot(snapshot);
+                    callbacks.add(() -> fieldDemo.acceptSnapshot(snapshot));
                 }
 
                 @Override public void onResult(com.lightchase.contracts.MatchResult result) {
-                    fieldResult = result;
+                    callbacks.add(() -> {
+                        quit.onResult(result);
+                        fieldResult = result;
+                        touch.clear();
+                    });
                 }
 
                 @Override public void onError(com.lightchase.contracts.GatewayError error) {
-                    errorText = error.code;
+                    if (error == null) return;
+                    callbacks.add(() -> errorText = error.code);
                 }
             };
 
@@ -523,8 +548,8 @@ public final class LightChaseApp extends ApplicationAdapter {
                 long heldMs = System.nanoTime() / 1_000_000L - actionDownMs;
                 touch.up(pointer);
                 // A quick tap while carrying puts the material down where the thief stands.
-                boolean atTarget = view != null && view.thief != null
-                        && view.thief.interaction.candidate != null;
+                boolean atTarget = view != null && view.interaction != null
+                        && view.interaction.candidate != null;
                 if (wasAction && carrying() && heldMs < 300L && !atTarget) touch.fireDrop();
                 return true;
             }
@@ -533,23 +558,9 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return true;
             }
             @Override public boolean keyDown(int key) {
-                if (editingField >= 0) {
-                    if (key == Input.Keys.BACKSPACE && editText.length() > 0) {
-                        editText.setLength(editText.length() - 1);
-                    } else if (key == Input.Keys.ENTER) {
-                        applyEditor();
-                    } else if (key == Input.Keys.ESCAPE) {
-                        closeEditor();
-                    }
-                    return true;
-                }
+                if (editorOpen) return true;
                 if (key == Input.Keys.ESCAPE) { touch.clear(); returnToLobby(); return true; }
                 return false;
-            }
-            @Override public boolean keyTyped(char c) {
-                if (editingField < 0) return false;
-                if (c >= 32 && c < 127 && editText.length() < 40) editText.append(c);
-                return true;
             }
         });
     }
@@ -562,17 +573,23 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     @Override public void pause() {
         touch.clear();
+        if (fieldMode && modeGateway != null) modeGateway.background();
         gateway.background();
     }
 
     @Override public void resume() {
         if (data == null) return;
+        boolean wasConnected = ConnectionStates.isSessionAlive(connectionState)
+                || (fieldMode && fieldRoom != null);
         callbacks.clear();
         resetSession();
         // The previous session is already closed by pause(); without this reset the next connect()
         // would be rejected locally as ALREADY_CONNECTED and the app would sit on a dead page.
         connectionState = ConnectionStates.DISCONNECTED;
         connectionDetail = "";
+        editorOpen = false;
+        pendingEditor = -1;
+        wash.reset();
         // Coming back from the background always starts on a fresh menu: no half-chosen role, no
         // half-played READY button, exactly the state of a first launch.
         lobby.selectedRole = null;
@@ -583,11 +600,13 @@ public final class LightChaseApp extends ApplicationAdapter {
         lobby.readyReturning = false;
         shownPage = null;
         curtain.reset();
-        connect();
+        // Keep LAN users on the Connect page when they switch apps (e.g. to copy the host IP).
+        if (mode == Mode.OFFLINE || wasConnected) connect();
     }
 
     @Override public void dispose() {
         touch.clear();
+        if (modeGateway != null) modeGateway.close();
         gateway.close();
         if (shapes != null) shapes.dispose();
         if (batch != null) batch.dispose();
@@ -696,23 +715,29 @@ public final class LightChaseApp extends ApplicationAdapter {
                 if (!ConnectionStates.isSessionAlive(s.state)) { dropFrame(); touch.clear(); }
             }); }
             public void onRoom(RoomState s) { callbacks.add(() -> {
-                // A countdown means a match is beginning: whatever tick the previous one ended on
-                // must not shadow the new one's counter.
-                if (s.phase == RoomPhase.COUNTDOWN && (room == null || room.phase != RoomPhase.COUNTDOWN)) {
-                    feed.startNewMatch();
-                    resetActionButton();
-                }
+                RoomPhase previousPhase = room == null ? null : room.phase;
                 room = s;
+                if (s.phase == RoomPhase.LOBBY
+                        && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
+                    // The server keeps both role assignments and clears readiness for the rematch.
+                    lobby.suppressRoomRole = false;
+                    lobby.readyQueued = false;
+                    lobby.readyReturning = false;
+                    lobby.readyPress = 0f;
+                }
+                if (s.phase == RoomPhase.COUNTDOWN && previousPhase != RoomPhase.COUNTDOWN) {
+                    resetActionButton();
+                    quit.reset();
+                    java.util.Arrays.fill(countDot, 0f);
+                }
                 if (s.phase == RoomPhase.LOBBY || s.phase == RoomPhase.COUNTDOWN) {
+                    // Keep the outgoing result visible until the curtain has covered it.
+                    if (shownPage != Page.RESULT) result = null;
                     dropFrame();
                     touch.clear();
                 }
-                for (RoomPlayer p : s.players) {
-                    if (!lobby.suppressRoomRole && session != null
-                            && session.playerId.equals(p.playerId) && p.role != null) {
-                        lobby.selectedRole = p.role;
-                    }
-                }
+                RoomPlayer self = selfPlayer();
+                if (!lobby.suppressRoomRole) lobby.selectedRole = self == null ? null : self.role;
             }); }
             // §10: only a strictly newer tick of the same match is rendered; ViewFeed owns that.
             public void onView(PlayerView s) { callbacks.add(() -> {
@@ -809,6 +834,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     private void resetActionButton() {
         touch.clear();
         actionButton.reset();
+        if (worldRenderer != null) worldRenderer.reset();
     }
 
     /** One context per frame; pages never hold state of their own. */
@@ -822,12 +848,14 @@ public final class LightChaseApp extends ApplicationAdapter {
     private void resetSession() {
         session = null;
         room = null;
+        fieldRoom = null;
+        fieldResult = null;
+        lobby.forgetRole();
         dropFrame();
         result = null;
         touch.clear();
         pendingControls.clear();
         quit.reset();
-        feed.clear();
         resetActionButton();
     }
 
@@ -836,8 +864,11 @@ public final class LightChaseApp extends ApplicationAdapter {
      * two are always cleared together.
      */
     private void dropFrame() {
-        // The interpolator must never outlive the view it belongs to.
         view = null;
+        feed.clear();
+        marksFade.reset();
+        deliveredFade.reset();
+        exitsFade.reset();
     }
 
     // ---------------------------------------------------------------- input
@@ -864,11 +895,24 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     private void returnToLobby() {
+        if (!resultFrame().canLeave) return;
         if (fieldMode && modeGateway != null) {
             modeGateway.returnToLobby();
             return;
         }
         gateway.returnToLobby();
+    }
+
+    private boolean returnedToLobby() {
+        if (fieldMode) {
+            if (fieldRoom == null || session == null) return false;
+            for (com.lightchase.contracts.field.ModeRoomPlayer player : fieldRoom.players()) {
+                if (session.playerId.equals(player.playerId())) return player.returned();
+            }
+            return false;
+        }
+        RoomPlayer self = selfPlayer();
+        return self != null && self.returned;
     }
 
     private Page page() {
@@ -895,27 +939,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
     }
 
-    private boolean tapEditor(Vector2 p) {
-        float px = (ui.getWorldWidth() - EDITOR_W) / 2f;
-        float fx = px + 22f;
-        float fw = EDITOR_W - 44f;
-        float by = EDITOR_TOP + EDITOR_BTN_TOP;
-        float y = UiTheme.H - (by + EDITOR_BTN_H);
-        if (inside(p, fx, y, EDITOR_BTN_W, EDITOR_BTN_H)) { startWash(8); return true; }
-        if (inside(p, fx + fw - EDITOR_BTN_W, y, EDITOR_BTN_W, EDITOR_BTN_H)) {
-            startWash(7);
-            return true;
-        }
-        float fieldY = UiTheme.H - (editorFieldTop() + 66f);
-        if (inside(p, fx, fieldY, fw, 66f)) {
-            Gdx.input.setOnscreenKeyboardVisible(true);
-        }
-        return true;                        // everything else is behind the modal
-    }
-
     private boolean tap(Vector2 p, int pointer) {
-        if (curtain.busy()) return true;     // the screen is covered
-        if (editingField >= 0) return tapEditor(p);
+        if (curtain.busy() || editorOpen) return true;
         Page page = shownPage == null ? page() : shownPage;
         float width = ui.getWorldWidth();
         int hit;
@@ -1013,7 +1038,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 }
                 break;
             case UiHitTest.RETURN_LOBBY:
-                if (!pending("RETURN_LOBBY")) startWash(1);
+                if (resultFrame().canLeave) startWash(1);
                 break;
             default:
                 // 0..9 are press slots: the wash then plays and runs the action when it lands.
@@ -1042,7 +1067,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     private void runPress(int id) {
         switch (id) {
             case 0: connect(); break;
-            case 1: touch.clear(); returnToLobby(); break;
+            case 1: returnToLobby(); break;
             case 2: {
                 FakeGateway.Scenario[] all = FakeGateway.Scenario.values();
                 scenario = all[(scenario.ordinal() + 1) % all.length];
@@ -1057,10 +1082,13 @@ public final class LightChaseApp extends ApplicationAdapter {
                 errorText = "";
                 notice = "";
                 break;
-            case 7: applyEditor(); break;
-            case 8: closeEditor(); break;
             case 9: requestQuit(); break;
-            default: pendingEditor = id - 4; break;
+            case UiHitTest.CHIP_HOST:
+            case UiHitTest.CHIP_PORT:
+            case UiHitTest.CHIP_ROOM:
+                pendingEditor = id - UiHitTest.CHIP_HOST;
+                break;
+            default: break;
         }
     }
 
@@ -1069,48 +1097,64 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (!quit.request(System.nanoTime() / 1_000_000L)) return;
         touch.clear();
         notice = "Leaving the match - waiting for the server to settle it";
-        gateway.leaveRoom();
+        if (fieldMode && modeGateway != null) modeGateway.leaveRoom();
+        else gateway.leaveRoom();
     }
 
-    /** Opens the inline editor on one of the three connection fields. */
+    /** Uses the platform editor for selection and clipboard operations. */
     private void openEditor(int field) {
-        if (editingField >= 0 || field < 0 || field > 2) return;
-        editingField = field;
-        editText.setLength(0);
-        editText.append(field == 0 ? host : field == 1 ? port : roomId);
-        // A field tap means "I want to type", so the keyboard comes up with the panel. It is only
-        // ever raised from here - MODE and SCENARIO never open the editor.
-        Gdx.input.setOnscreenKeyboardVisible(true);
-    }
+        if (editorOpen || page() != Page.CONNECT) return;
+        editorOpen = true;
+        String title = field == 0 ? "SERVER HOST" : field == 1 ? "PORT" : "ROOM";
+        String value = field == 0 ? host : field == 1 ? port : roomId;
+        // The Android backend delivers these callbacks on the render thread; queueing keeps other backends safe too.
+        Gdx.input.getTextInput(new Input.TextInputListener() {
+            @Override public void input(String text) {
+                callbacks.add(() -> {
+                    editorOpen = false;
+                    String edited = text == null ? "" : text.trim();
+                    if (edited.isEmpty()) return;
+                    if (field == 0) host = edited;
+                    else if (field == 1) port = edited;
+                    else roomId = edited.toUpperCase(Locale.ROOT);
+                    editedChip = field;
+                    editedAtMs = nowMs();
+                });
+            }
 
-    private void applyEditor() {
-        String v = editText.toString().trim();
-        if (!v.isEmpty()) {
-            if (editingField == 0) host = v;
-            else if (editingField == 1) port = v;
-            else if (editingField == 2) roomId = v;
-            editedChip = editingField;
-            editedAtMs = System.nanoTime() / 1_000_000L;
-        }
-        closeEditor();
-    }
-
-    private float editorFieldTop() { return EDITOR_TOP + 30f; }
-
-    private void closeEditor() {
-        editingField = -1;
-        editText.setLength(0);
-        Gdx.input.setOnscreenKeyboardVisible(false);
-        if (hideKeyboardHook != null) hideKeyboardHook.run();
-    }
-
-    private String editorTitle() {
-        return editingField == 0 ? "SERVER HOST" : editingField == 1 ? "PORT" : "ROOM";
+            @Override public void canceled() {
+                callbacks.add(() -> editorOpen = false);
+            }
+        }, title, value, "", field == 1 ? Input.OnscreenKeyboardType.NumberPad
+                : Input.OnscreenKeyboardType.Default);
     }
 
     private boolean isSelfReady() {
+        if (fieldMode) {
+            if (fieldRoom == null || session == null) return false;
+            for (com.lightchase.contracts.field.ModeRoomPlayer p : fieldRoom.players()) {
+                if (session.playerId.equals(p.playerId())) return p.ready();
+            }
+            return false;
+        }
         RoomPlayer self = selfPlayer();
         return self != null && self.ready;
+    }
+
+    private Role fieldSelfRole() {
+        if (fieldRoom == null || session == null) return null;
+        for (com.lightchase.contracts.field.ModeRoomPlayer p : fieldRoom.players()) {
+            if (session.playerId.equals(p.playerId())) return p.role();
+        }
+        return null;
+    }
+
+    private Role fieldOpponentRole() {
+        if (fieldRoom == null || session == null) return null;
+        for (com.lightchase.contracts.field.ModeRoomPlayer p : fieldRoom.players()) {
+            if (!session.playerId.equals(p.playerId())) return p.role();
+        }
+        return null;
     }
 
     private RoomPlayer selfPlayer() {
@@ -1284,6 +1328,13 @@ public final class LightChaseApp extends ApplicationAdapter {
             }
             case MATCH: {
                 float w = ui.getWorldWidth();
+                float progress = feed.interpolator().markProgress();
+                if (progress > 0f) {
+                    float barWidth = 220f;
+                    float barX = (w - barWidth) / 2f;
+                    lobbyCapsule(shapes, barX, 76f, barWidth, 12f, LOBBY_UNDER);
+                    lobbyCapsule(shapes, barX, 76f, barWidth * progress, 12f, UiTheme.ACCENT);
+                }
                 // Stick: a hollow ring so the map shows through, plus a dot for the thumb.
                 ShapeKit.ring(shapes, TouchController.JOY_X, TouchController.JOY_Y,
                         TouchController.JOY_R, 7.5f, new Color(1f, 1f, 1f, 0.55f));
@@ -1293,6 +1344,17 @@ public final class LightChaseApp extends ApplicationAdapter {
                 if (lobby.selectedRole == Role.THIEF) {
                     actionButton.drawShapes(shapes, touch.actionX(), touch.actionY(),
                             TouchController.HOLD_R);
+                } else if (lobby.selectedRole == Role.POLICE) {
+                    float aimX = touch.actionX();
+                    float aimY = touch.actionY();
+                    ShapeKit.ring(shapes, aimX, aimY, TouchController.HOLD_R, 7.5f,
+                            new Color(1f, 1f, 1f, 0.55f));
+                    if (feed.current() != null) {
+                        double direction = feed.interpolator().policeAim();
+                        shapes.setColor(Color.WHITE);
+                        shapes.circle(aimX + (float) Math.cos(direction) * 55f,
+                                aimY + (float) Math.sin(direction) * 55f, 9f, 20);
+                    }
                 }
                 // Same rounded navy slab as the menu's primary action, washed on press.
                 scratchColor.set(READY_BLUE);
@@ -1317,13 +1379,6 @@ public final class LightChaseApp extends ApplicationAdapter {
         return view != null && view.thief != null && view.thief.carriedMaterialId != null;
     }
 
-    private float interactionProgress() {
-        if (view == null || view.thief == null) return 0f;
-        int total = data.rules.interactTicks;
-        if (total <= 0) return 0f;
-        return Math.min(1f, view.thief.interaction.progressTicks / (float) total);
-    }
-
     /** Tick rate comes from {@code RuleConfig}; hardcoding it would be a second source of truth. */
     private double ticksPerSecond() { return data.rules.tickRate; }
 
@@ -1339,12 +1394,15 @@ public final class LightChaseApp extends ApplicationAdapter {
         switch (page) {
             case CONNECT: ConnectView.draw(pageContext(), connectFrame()); break;
             case LOBBY:
-                if (room != null) lobbyView.draw(pageContext(), lobbyFrame(ui.getWorldWidth()));
+                if (fieldMode ? fieldRoom != null : room != null) {
+                    lobbyView.draw(pageContext(), lobbyFrame(ui.getWorldWidth()));
+                }
                 break;
             case COUNTDOWN: MatchViews.drawCountdown(pageContext(), countFade); break;
             case MATCH:
                 MatchViews.drawHud(pageContext(), view, lobby.selectedRole, actionButton, touch,
                         marksFade, deliveredFade, exitsFade, quit, (float) ticksPerSecond(),
+                        feed.interpolator().markProgress(),
                         quitX(ui.getWorldWidth()), QUIT_TOP, QUIT_W, QUIT_H);
                 break;
             case RESULT: ResultView.draw(pageContext(), resultFrame()); break;
@@ -1374,10 +1432,6 @@ public final class LightChaseApp extends ApplicationAdapter {
             scratchColor.a = cover;
             uiRound.rect(batch, scratchColor, 0f, 0f,
                     ui.getWorldWidth(), UiTheme.H);
-        }
-        if (editorFade > 0.01f) {
-            FieldEditor.draw(pageContext(), editorTitle(), editText.toString(), washOf(7),
-                    washOf(8), editorFade);
         }
         batch.end();
     }
@@ -1515,6 +1569,19 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     /** The lobby footer's current wording, before it is faded onto the screen. */
     private String lobbyStatusText() {
+        if (fieldMode) {
+            if (fieldRoom == null) return "";
+            int ready = 0;
+            int total = 0;
+            for (com.lightchase.contracts.field.ModeRoomPlayer p : fieldRoom.players()) {
+                total++;
+                if (p.ready()) ready++;
+            }
+            if (total <= 1) return "WAITING FOR A SECOND PLAYER";
+            if (ready >= total) return "STARTING...";
+            if (ready == 0) return "0 / " + total + " READY \u00b7 BOTH MUST READY";
+            return ready + " / " + total + " READY \u00b7 WAITING FOR OPPONENT";
+        }
         if (room == null) return "";
         int ready = 0;
         int total = 0;
@@ -1677,15 +1744,13 @@ public final class LightChaseApp extends ApplicationAdapter {
     private void adoptPage() {
         Page target = page();
         if (target == shownPage) return;
-        // Coming back from a match: the role is not a property of the room any more than it is of
-        // the player, so the lobby asks again, exactly like the first time.
-        if (target == Page.LOBBY) {
-            lobby.selectedRole = null;
-            lobby.suppressRoomRole = true;
-        }
         String summary = quit.takeSummary();
         notice = summary == null ? "" : summary;
         touch.clear();
+        if (shownPage == Page.RESULT) {
+            result = null;
+            fieldResult = null;
+        }
         shownPage = target;
     }
 
@@ -1706,7 +1771,6 @@ public final class LightChaseApp extends ApplicationAdapter {
     private void updateLobby(float dt) {
 
         updateTransition(dt);
-        editorFade = UiAnim.approach(editorFade, editingField >= 0 ? 1f : 0f, dt, 7f);
         errorFade.step(dt, errorText);
         // The two share one slot on screen: while an error is present the notice waits its lobby.turn.
         noticeFade.step(dt, errorFade.shown().isEmpty() ? notice : "");
@@ -1738,7 +1802,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         int settled = wash.takeSettled();
         // The editor opens only after the whole press has played out, so the player sees their tap
         // acknowledged before a panel covers the page.
-        if (settled >= 0 && pendingEditor >= 0 && pendingEditor == settled - 4) {
+        if (pendingEditor >= 0 && pendingEditor == settled - UiHitTest.CHIP_HOST) {
             int field = pendingEditor;
             pendingEditor = -1;
             openEditor(field);
@@ -1794,7 +1858,8 @@ public final class LightChaseApp extends ApplicationAdapter {
             if (lobby.leaveQueued && lobby.leaveT >= 0.34f) {
                 lobby.leaveQueued = false;
                 touch.clear();
-                gateway.leaveRoom();
+                if (fieldMode && modeGateway != null) modeGateway.leaveRoom();
+                else gateway.leaveRoom();
             }
         } else {
             lobby.leaveHot = 0f;
@@ -1869,7 +1934,4 @@ public final class LightChaseApp extends ApplicationAdapter {
         shapes.rect(x, y, w, h);
     }
 
-    private static boolean inside(Vector2 p, float x, float y, float w, float h) {
-        return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
-    }
 }

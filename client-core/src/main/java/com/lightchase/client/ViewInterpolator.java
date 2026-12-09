@@ -1,6 +1,7 @@
 package com.lightchase.client;
 
 import com.lightchase.contracts.PlayerView;
+import com.lightchase.contracts.Role;
 
 /**
  * Interpolates render positions between the two most recent role-filtered snapshots.
@@ -25,6 +26,8 @@ public final class ViewInterpolator {
     private double selfX;
     private double selfY;
     private double selfHeading;
+    private double policeAim;
+    private float markProgress;
     private double opponentX;
     private double opponentY;
     private boolean opponentVisible;
@@ -53,13 +56,15 @@ public final class ViewInterpolator {
         opponentVisible = false;
         opponentCarrying = false;
         selfX = selfY = opponentX = opponentY = 0;
-        selfHeading = 0;
+        selfHeading = policeAim = 0;
+        markProgress = 0f;
     }
 
     /** Compute the positions to draw at {@code nowMs}. Call once per frame before rendering. */
     public void sample(long nowMs) {
         opponentVisible = false;
         opponentCarrying = false;
+        policeAim = 0;
         if (current == null) return;
 
         double alpha = 1.0;
@@ -69,16 +74,20 @@ public final class ViewInterpolator {
             if (alpha > 1) alpha = 1;
         }
 
+        double lastProgress = previous == null || current.marks != previous.marks
+                ? current.markProgress : previous.markProgress;
+        markProgress = (float) (lastProgress + (current.markProgress - lastProgress) * alpha);
+
         double px = previous == null ? current.self.x : previous.self.x;
         double py = previous == null ? current.self.y : previous.self.y;
         selfX = px + (current.self.x - px) * alpha;
         selfY = py + (current.self.y - py) * alpha;
-        // Heading is interpolated along the short arc, otherwise the beam snaps between snapshots.
-        double ph = previous == null ? current.self.headingRad : previous.self.headingRad;
-        double dh = current.self.headingRad - ph;
-        while (dh > Math.PI) dh -= Math.PI * 2.0;
-        while (dh < -Math.PI) dh += Math.PI * 2.0;
-        selfHeading = ph + dh * alpha;
+        double previousHeading = previous == null ? current.self.headingRad : previous.self.headingRad;
+        selfHeading = interpolateAngle(previousHeading, current.self.headingRad, alpha);
+        if (current.role == Role.POLICE) {
+            policeAim = sampleAim(previous == null ? null : previous.self.aimRad,
+                    current.self.aimRad, selfHeading, alpha);
+        }
 
         if (current.opponent != null) {
             opponentVisible = true;
@@ -89,7 +98,23 @@ public final class ViewInterpolator {
             opponentY = oy + (current.opponent.y - oy) * alpha;
             // A boolean cannot be interpolated: always follow the newest snapshot.
             opponentCarrying = current.opponent.carrying;
+            if (current.opponent.role == Role.POLICE) {
+                policeAim = sampleAim(hadOpponent ? previous.opponent.aimRad : null,
+                        current.opponent.aimRad, current.opponent.headingRad, alpha);
+            }
         }
+    }
+
+    private static double sampleAim(Double from, Double to, double heading, double alpha) {
+        if (to == null) return heading;
+        return from == null ? to : interpolateAngle(from, to, alpha);
+    }
+
+    private static double interpolateAngle(double from, double to, double alpha) {
+        double delta = to - from;
+        while (delta > Math.PI) delta -= Math.PI * 2.0;
+        while (delta < -Math.PI) delta += Math.PI * 2.0;
+        return from + delta * alpha;
     }
 
     public boolean hasCurrent() { return current != null; }
@@ -98,6 +123,8 @@ public final class ViewInterpolator {
     public double selfX() { return selfX; }
     public double selfY() { return selfY; }
     public double selfHeading() { return selfHeading; }
+    public double policeAim() { return policeAim; }
+    public float markProgress() { return markProgress; }
     public double opponentX() { return opponentX; }
     public double opponentY() { return opponentY; }
 }

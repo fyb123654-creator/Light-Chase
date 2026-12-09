@@ -6,7 +6,7 @@ package com.lightchase.client;
  * running actions itself.
  *
  * <p>Ten slots, numbered by the caller: 0 CONNECT, 1 BACK TO LOBBY, 2 SCENARIO, 3 MODE, 4..6 the
- * connection fields, 7 the editor's OK, 8 its CANCEL, 9 QUIT.
+ * connection fields, and 9 QUIT.
  */
 final class PressWash {
 

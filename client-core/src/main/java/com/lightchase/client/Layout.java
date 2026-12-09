@@ -44,12 +44,6 @@ final class Layout {
     // ---- inline editor ------------------------------------------------------------------
     // The on-screen keyboard eats the bottom half of a landscape phone, so the whole modal lives
     // in the top band: title, field and buttons stacked in ~165 units.
-    static final float EDITOR_W = 780f;
-    static final float EDITOR_H = 164f;
-    static final float EDITOR_TOP = 8f;
-    static final float EDITOR_BTN_W = 150f;
-    static final float EDITOR_BTN_H = 44f;
-    static final float EDITOR_BTN_TOP = 108f;
 
     // ---- match and result ---------------------------------------------------------------
     static final float MATCH_RULE = 96f;

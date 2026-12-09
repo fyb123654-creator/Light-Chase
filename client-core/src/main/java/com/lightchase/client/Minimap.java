@@ -9,6 +9,7 @@ import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.contracts.GroundMaterial;
 import com.lightchase.contracts.MapPoint;
 import com.lightchase.contracts.PlayerView;
+import com.lightchase.contracts.Role;
 import com.lightchase.contracts.WallCell;
 import com.lightchase.data.DataFiles;
 
@@ -32,6 +33,7 @@ final class Minimap {
     private static final Color WALL_FACE = new Color(0.106f, 0.137f, 0.173f, 1f);
     private static final Color MATERIAL = new Color(0.949f, 0.741f, 0.239f, 1f);
     private static final Color FOE = new Color(0.882f, 0.278f, 0.278f, 1f);
+    private static final Color POLICE = new Color(0.42f, 0.83f, 1f, 1f);
     private static final Color LIVE = new Color(0.36f, 0.92f, 0.70f, 1f);
     private static final Color DROP_BLUE = new Color(0.42f, 0.62f, 1f, 1f);
     private static final Color EXIT_RED = new Color(0.86f, 0.26f, 0.22f, 1f);
@@ -126,10 +128,18 @@ final class Minimap {
                         Math.max(1.8f, scale * 0.18f), 10);
             }
         }
-        if (interpolator.opponentVisible()) {
-            shapes.setColor(FOE);
-            shapes.circle(x0 + (float) interpolator.opponentX() * scale,
-                    y0 + (float) interpolator.opponentY() * scale, 3.2f, 12);
+        if (view != null && interpolator.opponentVisible()) {
+            float x = x0 + (float) interpolator.opponentX() * scale;
+            float y = y0 + (float) interpolator.opponentY() * scale;
+            if (view.opponent.role == Role.POLICE) {
+                float r = 5f;
+                shapes.setColor(POLICE);
+                shapes.triangle(x - r, y, x + r, y, x, y + r);
+                shapes.triangle(x - r, y, x, y - r, x + r, y);
+            } else {
+                shapes.setColor(FOE);
+                shapes.circle(x, y, 3.2f, 12);
+            }
         }
         if (view != null) {
             float dx = x0 + (float) interpolator.selfX() * scale;

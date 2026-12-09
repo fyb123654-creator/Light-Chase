@@ -87,6 +87,8 @@ final class BodyValidator {
         if (!o.keySet().equals(names)) bad();
         if (c.getSimpleName().equals("RoomPlayer")) oneOf(o, "connection", "CONNECTED", "SUSPECT");
         if (c.getSimpleName().equals("PlayerView")) {
+            double markProgress = o.get("markProgress").getAsDouble();
+            if (markProgress < 0.0 || markProgress > 1.0) bad();
             boolean police = o.get("role").getAsString().equals("POLICE");
             if (police != o.get("thief").isJsonNull()) bad();
             JsonObject self = o.getAsJsonObject("self");

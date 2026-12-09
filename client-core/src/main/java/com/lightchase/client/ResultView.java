@@ -25,6 +25,7 @@ final class ResultView {
         float ticksPerSecond;
         float bottomShift;
         boolean canLeave;
+        boolean waitingForOpponent;
         float leaveWash;
         float margin;
         float boxH;
@@ -75,8 +76,13 @@ final class ResultView {
         fact(ctx, m + 3f * (col4 + f.gap), 402f, "ELAPSED",
                 String.format(Locale.ROOT, "%.1fs", result.elapsedTicks / f.ticksPerSecond));
 
-        ctx.widgets.primaryButton(m, f.actionTop + bs, f.actionW, f.actionH, "BACK TO LOBBY",
-                f.canLeave, f.leaveWash);
+        if (f.waitingForOpponent) {
+            UiDraw.text(ctx.batch, ctx.fonts.mono, "WAITING FOR OPPONENT TO RETURN", m,
+                    f.actionTop + bs + 12f, UiTheme.TEXT, 1.5f);
+        } else {
+            ctx.widgets.primaryButton(m, f.actionTop + bs, f.actionW, f.actionH, "BACK TO LOBBY",
+                    f.canLeave, f.leaveWash);
+        }
 
         UiDraw.text(ctx.batch, ctx.fonts.mono,
                 "RESULT " + result.resultId + "   MATCH " + result.matchId,

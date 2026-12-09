@@ -105,7 +105,7 @@ final class ViewProjector {
                 remaining, state.marks, state.delivered.size(), state.exitsOpen,
                 self, opponent, origins, thief, inventory, effects, interaction,
                 state.groundItemsSorted(), state.groundCardsSorted(),
-                state.portalStates(), state.transitViews());
+                state.portalStates(), state.transitViews(), state.beamProgress / (double) rules.markTicks);
     }
 
     private List<EffectView> effects(ActorState actor) {

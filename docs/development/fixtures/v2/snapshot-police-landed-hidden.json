@@ -12,6 +12,7 @@
     "role": "POLICE",
     "remainingTicks": 4970,
     "marks": 1,
+    "markProgress": 0.0,
     "deliveredCount": 0,
     "exitsOpen": false,
     "self": {

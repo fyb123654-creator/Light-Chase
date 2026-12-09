@@ -38,10 +38,12 @@ final class OfflineScript {
         double t = g.matchSeconds;
         if (t >= POLICE_CAPTURE_AT) {
             g.marks = 3;
+            g.markProgress = 0.0;
             g.finish(ResultReason.CAPTURED);
             return true;
         }
         g.marks = t >= 6.0 ? 2 : t >= 2.0 ? 1 : 0;
+        g.markProgress = scriptedMarkProgress(t);
         double since = t - (g.marks == 2 ? 6.0 : g.marks == 1 ? 2.0 : 0.0);
         g.protection = Protection.NORMAL;
         g.protectionTicks = 0;
@@ -79,6 +81,7 @@ final class OfflineScript {
         g.interactionProgress = 0;
         g.protection = Protection.NORMAL;
         g.protectionTicks = 0;
+        g.markProgress = 0.0;
 
         int ticks = g.data.rules.interactTicks;
         int rate = g.data.rules.tickRate;
@@ -120,5 +123,15 @@ final class OfflineScript {
     private static int progressWithin(double elapsedInPhase, int interactTicks, int tickRate) {
         double hold = Math.max(0.0, Math.min(1.0, elapsedInPhase / HOLD_SECONDS));
         return (int) Math.round(hold * interactTicks);
+    }
+
+    /** Scripted beam progress leading into marks at 2s, 6s, 10s, including a brief decay. */
+    private static double scriptedMarkProgress(double t) {
+        if (t >= 0.4 && t < 0.9) return (t - 0.4) / 0.8;
+        if (t >= 0.9 && t < 1.2) return Math.max(0.0, 0.625 - (t - 0.9) / 0.8);
+        if (t >= 1.2 && t < 2.0) return Math.min(1.0, 0.25 + (t - 1.2) / 0.8 * 0.75);
+        if (t >= 5.2 && t < 6.0) return (t - 5.2) / 0.8;
+        if (t >= 9.2 && t < 10.0) return (t - 9.2) / 0.8;
+        return 0.0;
     }
 }

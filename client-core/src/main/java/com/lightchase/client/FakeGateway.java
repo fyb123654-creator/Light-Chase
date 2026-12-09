@@ -3,9 +3,7 @@ package com.lightchase.client;
 import com.lightchase.contracts.*;
 import com.lightchase.data.DataFiles;
 import com.lightchase.contracts.geometry.WorldGeometry;
-import com.lightchase.game.V1EngineFactory;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -62,7 +60,6 @@ public final class FakeGateway implements ClientGateway {
     private double x;
     private double y;
     private double opponentX;
-    private boolean opponentVisibleState;
     private double opponentY;
     private long tick;
     private long revision;
@@ -82,7 +79,7 @@ public final class FakeGateway implements ClientGateway {
     /** Materials the thief put down again: id -> where it lies now. */
     private final java.util.Map<String, double[]> dropped = new java.util.HashMap<>();
     final java.util.Set<String> deliveredIds = new java.util.HashSet<>();
-    private int markProgressTicks;
+    double markProgress;
     boolean exitsOpen;
 
     public void configure(DataFiles data) { this.data = data; }
@@ -240,22 +237,11 @@ public final class FakeGateway implements ClientGateway {
             opponentReadyInSec -= (float) elapsed;
             if (opponentReadyInSec > 0f) return;
             opponentReady = true;
-            phase = RoomPhase.COUNTDOWN;
-            countdownMs = countdownTotalMs();
             emitRoom();
-            return;
-        }
-
-        if (phase == RoomPhase.LOBBY && ready && !opponentReady && opponentReadyInSec > 0f) {
-            opponentReadyInSec -= (float) elapsed;
-            if (opponentReadyInSec <= 0f) {
-                opponentReady = true;
+            if (ready) {
+                phase = RoomPhase.COUNTDOWN;
+                countdownMs = countdownTotalMs();
                 emitRoom();
-                if (ready) {
-                    phase = RoomPhase.COUNTDOWN;
-                    countdownMs = countdownTotalMs();
-                    emitRoom();
-                }
             }
             return;
         }
@@ -328,7 +314,9 @@ public final class FakeGateway implements ClientGateway {
         matchSeconds = 0;
         tick = 0;
         marks = 0;
+        markProgress = 0.0;
         delivered = 0;
+        lastResult = null;
         deliveredIds.clear();
         carrying = null;
         protection = Protection.NORMAL;
@@ -366,17 +354,10 @@ public final class FakeGateway implements ClientGateway {
         carrying = v.thief == null ? null : v.thief.carriedMaterialId;
         protection = v.thief == null ? Protection.NORMAL : v.thief.protection;
         protectionTicks = v.thief == null ? 0 : v.thief.protectionRemainingTicks;
-        if (v.thief != null && v.thief.interaction != null) {
-            interactionTarget = v.thief.interaction.candidate;
-            interactionProgress = v.thief.interaction.progressTicks;
-            interactionLocked = v.thief.interaction.requiresRelease;
-        }
-        if (v.opponent != null) {
-            opponentX = v.opponent.x;
-            opponentY = v.opponent.y;
-            opponentVisibleState = true;
-        } else {
-            opponentVisibleState = false;
+        if (v.thief != null && v.interaction != null) {
+            interactionTarget = v.interaction.candidate;
+            interactionProgress = v.interaction.progressTicks;
+            interactionLocked = v.interaction.requiresRelease;
         }
         deliveredIds.clear();
         if (v.thief != null && v.thief.deliveredMaterialIds != null) {
@@ -432,6 +413,8 @@ public final class FakeGateway implements ClientGateway {
         countdownMs = 0;
         matchSeconds = 0;
         tick = 0;
+        markProgress = 0.0;
+        lastResult = null;
         input = InputFrame.ZERO;
         emitRoom();
     }
@@ -450,10 +433,17 @@ public final class FakeGateway implements ClientGateway {
     }
 
     private void emitView() {
+        // Keep the shortened demo clock while rendering the engine's filtered snapshot.
+        int remaining = (int) Math.max(0,
+                Math.round((demoLength - matchSeconds) * data.rules.tickRate));
+        if (scenario == Scenario.NORMAL) {
+            PlayerView engineView = match.view(SELF_ID);
+            listener.onView(engineView.withTiming(tick * 33L, engineView.ackInputSeq, remaining));
+            return;
+        }
         List<OriginStatus> origins = new ArrayList<>();
         List<GroundMaterial> ground = new ArrayList<>();
         List<String> deliveredList = new ArrayList<>();
-        int index = 0;
         for (MaterialPoint point : data.map.materials) {
             boolean alreadyDelivered = deliveredIds.contains(point.id);
             if (alreadyDelivered) deliveredList.add(point.id);
@@ -465,18 +455,27 @@ public final class FakeGateway implements ClientGateway {
                 ground.add(new GroundMaterial(point.id, at == null ? point.x : at[0],
                         at == null ? point.y : at[1]));
             }
-            index++;
         }
         ThiefPrivate thief = selfRole == Role.THIEF
                 ? new ThiefPrivate(carrying, protection, protectionTicks, ground, deliveredList, interactionView())
                 : null;
 
-        // The demo ends at DEMO_MATCH_SECONDS, so that is the clock the HUD must show. Reporting
-        // the rule's durationTicks here would promise 180 s and then finish at 12.
-        int remaining = (int) Math.max(0,
-                Math.round((demoLength - matchSeconds) * data.rules.tickRate));
+        BeamView beam = new BeamView(data.rules.beamRange, Math.toRadians(data.rules.beamAngleDeg) / 2.0);
+        Double aim = null;
+        if (selfRole == Role.POLICE) {
+            aim = input.aimRad != null ? input.aimRad : data.map.spawns.get(Role.POLICE).headingRad;
+        }
+        ActorPose self = new ActorPose(SELF_ID, x, y, headingRad, aim,
+                selfRole == Role.POLICE ? beam : null, Motion.GROUND);
+        VisibleOpponent opponent = scriptedOpponent(self, beam);
+        InteractionView interaction = thief != null ? thief.interaction
+                : new InteractionView(null, null, 0, 0, false, InteractionBlock.NO_TARGET);
+        List<ItemInstance> emptyInventory = java.util.Arrays.asList(null, null);
         listener.onView(new PlayerView(matchId, tick, tick * 33L, 0, selfRole, remaining, marks, delivered,
-                exitsOpen, new ActorPose(SELF_ID, x, y, headingRad), visibleOpponent(), origins, thief));
+                exitsOpen, self, opponent, origins, thief, emptyInventory, java.util.Collections.emptyList(),
+                interaction, java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                Math.max(0.0, Math.min(1.0, markProgress))));
     }
 
     /** Protection only runs after a delivery: 1.5 s invisible, then 1 s immune (rules §). */
@@ -512,18 +511,20 @@ public final class FakeGateway implements ClientGateway {
     }
 
     /**
-     * The thief sees the police by the view rectangle only. The police view is modelled solely by
-     * the POLICE_WIN script, and an invisible player is not visible to the other side at all
-     * (contract §7).
+     * Scripted matches stage their opponent views. Normal play uses the engine's projection.
      */
-    private VisibleOpponent visibleOpponent() {
+    private VisibleOpponent scriptedOpponent(ActorPose self, BeamView beam) {
         if (selfRole == Role.THIEF) {
             double halfHeight = data.rules.viewHeight / 2.0;
             double halfWidth = halfHeight * data.rules.viewAspect;
             if (!WorldGeometry.inViewRect(x, y, opponentX, opponentY, halfWidth, halfHeight)) return null;
-            return new VisibleOpponent(OPPONENT_ID, Role.POLICE, opponentX, opponentY, headingRad, false);
+            double orbitHeading = (matchSeconds * 0.9 + Math.PI / 2.0) % (2.0 * Math.PI);
+            return new VisibleOpponent(OPPONENT_ID, Role.POLICE, opponentX, opponentY, orbitHeading,
+                    orbitHeading, beam, false);
         }
-        if (scenario != Scenario.POLICE_WIN || protection == Protection.INVISIBLE) return null;
+        if (scenario != Scenario.POLICE_WIN || protection != Protection.NORMAL) return null;
+        if (!WorldGeometry.inBeam(data.map, self.x, self.y, self.aimRad,
+                opponentX, opponentY, beam.range, beam.halfAngleRad)) return null;
         return new VisibleOpponent(OPPONENT_ID, Role.THIEF, opponentX, opponentY, headingRad, carrying != null);
     }
 
@@ -553,6 +554,7 @@ public final class FakeGateway implements ClientGateway {
         matchSeconds = 0;
         tick = 0;
         marks = 0;
+        markProgress = 0.0;
         delivered = 0;
         headingRad = 0;
         input = InputFrame.ZERO;

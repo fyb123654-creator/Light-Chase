@@ -35,12 +35,17 @@ final class MatchViews {
      */
     static void drawHud(PageContext ctx, PlayerView view, Role selfRole, ActionButton button,
                         TouchController touch, TextFade marks, TextFade delivered, TextFade exits,
-                        MatchQuit quit, float ticksPerSecond,
+                        MatchQuit quit, float ticksPerSecond, float markProgress,
                         float quitX, float quitTop, float quitW, float quitH) {
         float w = ctx.worldWidth;
         String time = view == null ? "--" : String.format(Locale.ROOT, "%.1f",
                 view.remainingTicks / ticksPerSecond);
         ctx.widgets.centered(ctx.fonts.displayMid, time, w / 2f, 24f, UiTheme.TEXT, 1f);
+        if (markProgress > 0f) {
+            int pct = Math.max(1, Math.min(100, Math.round(markProgress * 100f)));
+            String label = (selfRole == Role.THIEF ? "EXPOSED  " : "MARKING  ") + pct + "%";
+            ctx.widgets.centered(ctx.fonts.mono, label, w / 2f, 94f, UiTheme.ACCENT, 1.2f);
+        }
 
         ctx.widgets.readout("MARKS", marks, 206f);
         ctx.widgets.readout("DELIVERED", delivered, 234f);
@@ -49,6 +54,9 @@ final class MatchViews {
         if (selfRole == Role.THIEF) {
             float capTop = UiTheme.H - (touch.actionY() - TouchController.HOLD_R) + 12f;
             button.drawCaption(ctx.batch, ctx.fonts.mono, touch.actionX(), capTop, UiTheme.MUTED);
+        } else if (selfRole == Role.POLICE) {
+            float top = UiTheme.H - touch.actionY() - UiDraw.capHeight(ctx.fonts.mono) / 2f;
+            ctx.widgets.centered(ctx.fonts.mono, "AIM", touch.actionX(), top, Color.WHITE, 1.5f);
         }
 
         String quitLabel = quit.active() ? "LEAVING..." : "QUIT MATCH";

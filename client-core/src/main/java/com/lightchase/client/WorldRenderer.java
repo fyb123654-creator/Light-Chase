@@ -103,6 +103,14 @@ final class WorldRenderer {
         return wallCells.contains(key(col, row));
     }
 
+    void reset() {
+        gemCarry = 0f;
+        sackCarry = 0f;
+        dropOpen.clear();
+        exitOpen.clear();
+        lootFade.clear();
+    }
+
     void renderWorld(PlayerView view, ViewInterpolator interpolator) {
         worldViewport.apply();
         double cx = view == null ? data.map.width / 2.0 : interpolator.selfX();
@@ -389,7 +397,7 @@ final class WorldRenderer {
                 actors.thiefActor(shapes, ox, oy, clock, 0.30f,
                         interpolator.opponentCarrying() ? 1f : 0f, exitsOpen ? 1f : 0f);
             } else {
-                drawBadge(ox, oy, theirs, Math.PI / 2.0, 0.22f);
+                drawBadge(ox, oy, theirs, interpolator.policeAim(), 0.22f);
             }
         }
         if (selfThief) {
@@ -397,14 +405,14 @@ final class WorldRenderer {
                     clock, 0.30f, gemCarry, sackCarry);
         } else {
             drawBadge((float) interpolator.selfX(), (float) interpolator.selfY(), view.role,
-                    interpolator.selfHeading(), 0.20f);
+                    interpolator.policeAim(), 0.20f);
         }
     }
 
     /**
      * One actor, drawn as a small version of the lobby icon: the police is a cap with a lens, the
      * thief is a dark hood with a bright rim, a headband, and two scarf tails. Both point along
-     * {@code heading} so movement direction is readable at a glance.
+     * {@code heading} so the direction is readable at a glance.
      */
     private void drawBadge(float x, float y, Role role, double heading, float halo) {
         float c = (float) Math.cos(heading);

@@ -35,6 +35,8 @@ public final class TouchController {
 
     private int joystickPointer = -1;
     private int holdPointer = -1;
+    private int aimPointer = -1;
+    private final DualStick aim = new DualStick();
     private double moveX;
     private double moveY;
     private boolean interact;
@@ -57,6 +59,11 @@ public final class TouchController {
             updateJoystick(x, y);
             return true;
         }
+        if (!thiefRole && aimPointer == -1 && distance(x, y, actionX(), actionY()) <= HOLD_R) {
+            aimPointer = pointer;
+            updateAim(x, y);
+            return true;
+        }
         if (thiefRole && holdPointer == -1 && distance(x, y, actionX(), actionY()) <= HOLD_R) {
             // The button is always a hold: the server decides pickup, deliver or escape from
             // context. A short tap while carrying drops the material on the floor instead.
@@ -70,6 +77,10 @@ public final class TouchController {
     public boolean drag(int pointer, float x, float y) {
         if (pointer == joystickPointer) {
             updateJoystick(x, y);
+            return true;
+        }
+        if (pointer == aimPointer) {
+            updateAim(x, y);
             return true;
         }
         if (pointer == holdPointer) {
@@ -95,12 +106,18 @@ public final class TouchController {
             holdPointer = -1;
             interact = false;
         }
+        if (pointer == aimPointer) {
+            aimPointer = -1;
+            aim.releaseAim();
+        }
     }
 
     /** Called on page change, background, disconnect and match reset. */
     public void clear() {
         joystickPointer = -1;
         holdPointer = -1;
+        aimPointer = -1;
+        aim.resetAim();
         moveX = 0;
         moveY = 0;
         interact = false;
@@ -109,7 +126,7 @@ public final class TouchController {
 
     /** Builds the frame to submit and consumes the one-shot drop pulse. */
     public InputFrame frame() {
-        InputFrame frame = new InputFrame(moveX, moveY, interact, dropPulse);
+        InputFrame frame = new InputFrame(moveX, moveY, aim.aimRad(), interact, dropPulse);
         dropPulse = false;
         return frame;
     }
@@ -124,7 +141,7 @@ public final class TouchController {
         if (width > 0f) worldWidth = width;
     }
 
-    /** Centre of the single action button: the bottom-right corner, same margin as the stick. */
+    /** Centre of the role's right-hand control. */
     public float actionX() {
         return worldWidth - 72f - HOLD_R;
     }
@@ -133,12 +150,16 @@ public final class TouchController {
         return 72f + HOLD_R;
     }
 
-    public boolean hasPointers() { return joystickPointer != -1 || holdPointer != -1; }
+    public boolean hasPointers() { return joystickPointer != -1 || holdPointer != -1 || aimPointer != -1; }
     public int joystickPointer() { return joystickPointer; }
     public int holdPointer() { return holdPointer; }
     public double moveX() { return moveX; }
     public double moveY() { return moveY; }
     public boolean interacting() { return interact; }
+
+    private void updateAim(float x, float y) {
+        aim.aimTo((x - actionX()) / HOLD_R, (y - actionY()) / HOLD_R);
+    }
 
     private void updateJoystick(float x, float y) {
         double dx = (x - JOY_X) / JOY_R;

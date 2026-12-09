@@ -5,6 +5,7 @@ import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.lightchase.contracts.InteractionType;
+import com.lightchase.contracts.InteractionView;
 import com.lightchase.contracts.PlayerView;
 
 /**
@@ -93,20 +94,23 @@ final class ActionButton {
     void update(float dt, PlayerView view, boolean pressed, int interactTicks, int tickRate) {
         boolean carried = view != null && view.thief != null
                 && view.thief.carriedMaterialId != null;
-        boolean hasTarget = view != null && view.thief != null
-                && view.thief.interaction.candidate != null;
-        InteractionType targetType = hasTarget ? view.thief.interaction.candidate.type : null;
+        InteractionView interaction = view != null && view.thief != null ? view.interaction : null;
+        boolean hasTarget = interaction != null && interaction.candidate != null;
+        InteractionType targetType = hasTarget ? interaction.candidate.type : null;
         boolean canPickUp = view != null && view.thief != null && !carried && hasTarget
                 && targetType == InteractionType.PICKUP;
         boolean canDeliver = carried && hasTarget && targetType == InteractionType.DELIVER;
         boolean canEscape = hasTarget && targetType == InteractionType.ESCAPE;
-        float fillPerSecond = tickRate / (float) Math.max(1, interactTicks);
+        int duration = Math.max(1, interactTicks);
+        float fillPerSecond = tickRate / (float) duration;
+        int progressTicks = interaction == null ? 0 : interaction.progressTicks;
+        float progress = Math.min(1f, progressTicks / (float) duration);
 
         // ---- success detection ---------------------------------------------------------
         int deliveredNow = view == null ? 0 : view.deliveredCount;
         boolean justPicked = carried && !lastCarrying;
         boolean justDelivered = deliveredNow > lastDelivered;
-        boolean escaping = canEscape && view.thief.interaction.progressTicks >= interactTicks - 1;
+        boolean escaping = canEscape && progressTicks >= interactTicks - 1;
         if (escaping) {
             justDelivered = true;        // the escape ends the match the same way a delivery counts
             escapeDone = true;
@@ -126,7 +130,7 @@ final class ActionButton {
         successLift = UiAnim.approach(successLift, checkT >= 0f ? 1f : 0f, dt, 7f);
         liftCarry = UiAnim.approach(liftCarry, checkT >= 0f ? 0f : 1f, dt, 5f);
         boolean barRunning = held && hasTarget
-                && (holdFill > 0.02f || progress(view, interactTicks) > 0.01f);
+                && (holdFill > 0.02f || progress > 0.01f);
         captionDoing = UiAnim.approach(captionDoing, barRunning ? 1f : 0f, dt, 9f);
         captionTick = UiAnim.approach(captionTick, checkT >= 0f ? 1f : 0f, dt, 9f);
         winFade = UiAnim.approach(winFade, escapeDone ? 1f : 0f, dt, 6f);
@@ -147,7 +151,7 @@ final class ActionButton {
         } else if (held && hasTarget) {
             // Local smoothing, but the server's own progress is the floor.
             holdFill = Math.max(Math.min(1f, holdFill + dt * fillPerSecond),
-                    progress(view, interactTicks));
+                    progress);
             fillAlpha = 1f;
         } else if (holdFill > 0f) {
             // Winding back is only the level dropping: the fill keeps full opacity all the way.
@@ -175,12 +179,6 @@ final class ActionButton {
             deliverFade = UiAnim.approach(deliverFade, canDeliver ? 1f : 0f, dt, 6f);
             morph = UiAnim.approach(morph, showDropLook ? 1f : 0f, dt, 3.2f);
         }
-    }
-
-    /** Server-side long-press progress, 0..1. */
-    private static float progress(PlayerView view, int interactTicks) {
-        if (view == null || view.thief == null) return 0f;
-        return Math.min(1f, view.thief.interaction.progressTicks / (float) Math.max(1, interactTicks));
     }
 
     // ================================================================= draw =================

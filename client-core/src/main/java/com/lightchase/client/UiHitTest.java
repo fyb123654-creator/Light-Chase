@@ -99,7 +99,7 @@ final class UiHitTest {
                 UiTheme.yFromTop(Layout.ROLE2_TOP - 8f, 108f), 420f, 108f)) {
             return ROLE_THIEF;
         }
-        float rowY = UiTheme.yFromTop(Layout.CTA_TOP, Layout.CTA_H);
+        float rowY = UiTheme.yFromTop(Layout.CTA_TOP + g.bottomShift(), Layout.CTA_H);
         if (inside(px, py, UiTheme.MARGIN, rowY, Layout.CTA_W, Layout.CTA_H)) {
             return READY;
         }

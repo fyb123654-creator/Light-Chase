@@ -219,17 +219,18 @@ public class VisibilityMarkingTest {
         assertEquals(1, engine.viewFor("p").marks);
         assertEquals(Protection.IMMUNE, thiefView(engine).protection);
         assertEquals(30, thiefView(engine).protectionRemainingTicks);
-        assertNotNull(engine.viewFor("p").opponent);
+        assertNull(engine.viewFor("p").opponent);
 
         run(engine, 25, 29); // 25..53
         assertEquals(Protection.IMMUNE, thiefView(engine).protection);
         assertEquals(1, thiefView(engine).protectionRemainingTicks);
         assertEquals(1, engine.viewFor("p").marks);
 
-        engine.step(empty(54));
+        assertTrue(engine.step(empty(54)).visibilityChanged);
         assertEquals(Protection.NORMAL, thiefView(engine).protection);
         assertEquals(0, thiefView(engine).protectionRemainingTicks);
         assertEquals(1, engine.viewFor("p").marks);
+        assertNotNull(engine.viewFor("p").opponent);
     }
 
     @Test
@@ -282,17 +283,19 @@ public class VisibilityMarkingTest {
         assertEquals(Protection.IMMUNE, thiefView(engine).protection);
         assertEquals(30, thiefView(engine).protectionRemainingTicks);
         assertEquals(1, engine.viewFor("p").marks);
-        assertNotNull(engine.viewFor("p").opponent);
+        assertNull(engine.viewFor("p").opponent);
 
         run(engine, 70, 29); // ticks 70..98
         assertEquals(Protection.IMMUNE, thiefView(engine).protection);
         assertEquals(1, thiefView(engine).protectionRemainingTicks);
         assertEquals(1, engine.viewFor("p").marks);
+        assertNull(engine.viewFor("p").opponent);
 
         engine.step(empty(99)); // k+75
         assertEquals(Protection.NORMAL, thiefView(engine).protection);
         assertEquals(0, thiefView(engine).protectionRemainingTicks);
         assertEquals(1, engine.viewFor("p").marks);
+        assertNotNull(engine.viewFor("p").opponent);
 
         // Normal accumulation after protection: second mark at tick 122.
         run(engine, 100, 23); // 100..122
@@ -317,26 +320,39 @@ public class VisibilityMarkingTest {
     }
 
     @Test
-    public void markProgressResetsAfterLeavingBeam() {
+    public void markProgressDecaysOutsideBeamAndResumesFromTheRemainder() {
         MatchEngine engine = openEngine();
-        run(engine, 1, 23);
-        assertEquals(0, engine.viewFor("p").marks);
+        run(engine, 1, 20);
+        assertEquals(20 / 24.0, engine.viewFor("t").markProgress, 1e-9);
 
-        // Turn police north: beam leaves the thief and the 23-step progress resets.
-        engine.step(one(24, "p", 0, 1));
-        engine.step(one(25, "p", 0, 0)); // stop moving north
-        run(engine, 26, 22); // 26..47, still out of beam
-        assertEquals(0, engine.viewFor("p").marks);
+        engine.step(one(21, "p", 0, 1));
+        engine.step(one(22, "p", 0, 0));
+        assertNull(engine.viewFor("p").opponent);
+        assertEquals(18 / 24.0, engine.viewFor("p").markProgress, 1e-9);
+        assertEquals(18 / 24.0, engine.viewFor("t").markProgress, 1e-9);
 
-        // Turn east again; this step starts a fresh 24-step accumulation.
-        engine.step(one(48, "p", 1, 0));
-        engine.step(one(49, "p", 0, 0)); // stop moving east
-        run(engine, 50, 21); // 50..70, progress 23
+        engine.step(one(23, "p", 1, 0));
+        engine.step(one(24, "p", 0, 0));
+        run(engine, 25, 3);
+        assertEquals(23 / 24.0, engine.viewFor("p").markProgress, 1e-9);
         assertEquals(0, engine.viewFor("p").marks);
-
-        StepResult result = engine.step(empty(71)); // 24th step of the new run
+        StepResult result = engine.step(empty(28));
         assertTrue(result.visibilityChanged);
         assertEquals(1, engine.viewFor("p").marks);
+        assertEquals(0.0, engine.viewFor("p").markProgress, 0.0);
+        assertEquals(0.0, engine.viewFor("t").markProgress, 0.0);
+    }
+
+    @Test
+    public void markProgressStopsDecayingAtZero() {
+        MatchEngine engine = openEngine();
+        run(engine, 1, 3);
+        engine.step(one(4, "p", 0, 1));
+        assertEquals(2 / 24.0, engine.viewFor("p").markProgress, 1e-9);
+        engine.step(one(5, "p", 0, 0));
+        run(engine, 6, 4);
+        assertEquals(0.0, engine.viewFor("p").markProgress, 0.0);
+        assertEquals(0, engine.viewFor("p").marks);
     }
 
     @Test
@@ -348,9 +364,9 @@ public class VisibilityMarkingTest {
         assertTrue(engine.step(empty(24)).visibilityChanged); // visible -> invisible
 
         run(engine, 25, 44); // 25..68: invisible, no flip
-        assertTrue(engine.step(empty(69)).visibilityChanged); // invisible -> immune visible
+        assertTrue(engine.step(empty(69)).visibilityChanged); // invisible -> immune
 
-        run(engine, 70, 29); // 70..98: immune visible, no flip
+        run(engine, 70, 29); // 70..98: immune and hidden
         assertTrue(engine.step(empty(99)).visibilityChanged); // immune -> normal protection change
     }
 

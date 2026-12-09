@@ -31,6 +31,7 @@ public class NaturalMatchNetworkTest {
         String id, match;
         long seq, inputSeq, dropId;
         double x, y;
+        Double aimRad;
         boolean held;
         Peer() { super(URI.create("ws://127.0.0.1:" + server.getPort() + "/game")); }
         public void onOpen(ServerHandshake h) {}
@@ -69,14 +70,18 @@ public class NaturalMatchNetworkTest {
         void input(boolean drop) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("inputSeq", ++inputSeq); body.put("moveX", x); body.put("moveY", y);
-            body.put("aimRad", null); body.put("interactHeld", held); body.put("dropId", drop ? ++dropId : null);
+            body.put("aimRad", aimRad); body.put("interactHeld", held); body.put("dropId", drop ? ++dropId : null);
             sendMessage("INPUT", null, match, body);
         }
     }
 
     private void await(BooleanSupplier condition) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
-        while (!condition.getAsBoolean() && System.nanoTime() < end) Thread.sleep(1);
+        while (!condition.getAsBoolean() && System.nanoTime() < end) {
+            // Drain coalesced snapshots after the socket becomes writable, at the same fake time.
+            server.checkTimeouts().get(3, TimeUnit.SECONDS);
+            Thread.sleep(1);
+        }
         assertTrue("Timed out; police=" + police.errors + ", thief=" + thief.errors, condition.getAsBoolean());
     }
     private void join(Peer p, Role role) throws Exception {
@@ -89,6 +94,7 @@ public class NaturalMatchNetworkTest {
         police.view = thief.view = null; police.result = thief.result = null;
         police.inputSeq = thief.inputSeq = police.dropId = thief.dropId = 0;
         police.x = police.y = thief.x = thief.y = 0; police.held = thief.held = false;
+        police.aimRad = thief.aimRad = null;
         police.control("SET_READY", Map.of("ready", true)); thief.control("SET_READY", Map.of("ready", true));
         await(() -> thief.room.phase == RoomPhase.COUNTDOWN);
         now.addAndGet(3000); server.checkTimeouts().get(3, TimeUnit.SECONDS);
@@ -96,6 +102,8 @@ public class NaturalMatchNetworkTest {
         police.match = police.view.matchId; thief.match = thief.view.matchId; elapsed = 0;
         assertEquals(police.match, thief.match); assertEquals(0, thief.view.tick);
         assertEquals(0, thief.view.marks); assertEquals(0, thief.view.deliveredCount);
+        assertEquals(0.0, police.view.markProgress, 0.0);
+        assertEquals(0.0, thief.view.markProgress, 0.0);
         assertEquals(5400, thief.view.remainingTicks); assertNull(thief.view.thief.carriedMaterialId);
         assertEquals(3, thief.view.thief.groundMaterials.size()); assertEquals(Protection.NORMAL, thief.view.thief.protection);
         assertFalse(thief.view.exitsOpen); assertNull(police.view.thief);
@@ -141,11 +149,21 @@ public class NaturalMatchNetworkTest {
         assertEquals(codec.encode("GAME_OVER", 1, null, a.matchId, a), codec.encode("GAME_OVER", 1, null, b.matchId, b));
     }
     private void returnBoth() throws Exception {
-        for (Peer p : List.of(police, thief)) {
-            p.sendMessage("RETURN_LOBBY", "return-" + p.seq, p.match, Map.of("resultId", p.result.resultId)); p.take("ACK");
-        }
+        police.sendMessage("RETURN_LOBBY", "return-" + police.seq, police.match,
+                Map.of("resultId", police.result.resultId));
+        police.take("ACK");
+        await(() -> police.room.players.stream().anyMatch(p -> p.playerId.equals(police.id) && p.returned));
+        assertEquals(RoomPhase.FINISHED, police.room.phase);
+
+        thief.sendMessage("RETURN_LOBBY", "return-" + thief.seq, thief.match,
+                Map.of("resultId", thief.result.resultId));
+        thief.take("ACK");
         await(() -> police.room.phase == RoomPhase.LOBBY && thief.room.phase == RoomPhase.LOBBY);
-        for (RoomPlayer p : police.room.players) { assertFalse(p.ready); assertFalse(p.returned); }
+        for (RoomPlayer p : police.room.players) {
+            assertEquals(p.playerId.equals(police.id) ? Role.POLICE : Role.THIEF, p.role);
+            assertFalse(p.ready);
+            assertFalse(p.returned);
+        }
     }
 
     @Test public void bundledV1CompletesBothNaturalWinsAndResetsAcrossThreeRounds() throws Exception {
@@ -154,7 +172,44 @@ public class NaturalMatchNetworkTest {
         try {
             join(police, Role.POLICE); join(thief, Role.THIEF);
             String first = startRound();
+            police.aimRad = Math.PI;
             travel(police, 17.2, 8.5);
+            assertNull(police.view.opponent);
+            assertNotNull(thief.view.opponent);
+            assertEquals(Math.PI, thief.view.opponent.aimRad, 1e-9);
+            assertEquals(data.rules.beamRange, thief.view.opponent.beam.range, 1e-9);
+
+            police.aimRad = 0.0;
+            advance();
+            assertEquals(0.0, thief.view.opponent.aimRad, 1e-9);
+            assertNotNull(police.view.opponent);
+            advance();
+            await(() -> police.view.tick == thief.view.tick);
+            double litProgress = police.view.markProgress;
+            assertTrue(litProgress > 0.0);
+            assertEquals(litProgress, thief.view.markProgress, 0.0);
+
+            police.aimRad = Math.PI;
+            advance();
+            await(() -> police.view.tick == thief.view.tick);
+            assertNull(police.view.opponent);
+            assertTrue(police.view.markProgress > 0.0 && police.view.markProgress < litProgress);
+            assertEquals(police.view.markProgress, thief.view.markProgress, 0.0);
+
+            police.aimRad = 0.0;
+            for (int i = 0; i < 12 && thief.view.thief.protection == Protection.NORMAL; i++) advance();
+            assertEquals(Protection.INVISIBLE, thief.view.thief.protection);
+            await(() -> police.view.tick >= thief.view.tick);
+            assertNull(police.view.opponent);
+            for (int i = 0; i < 18 && thief.view.thief.protection == Protection.INVISIBLE; i++) advance();
+            assertEquals(Protection.IMMUNE, thief.view.thief.protection);
+            await(() -> police.view.tick >= thief.view.tick);
+            assertNull(police.view.opponent);
+            for (int i = 0; i < 12 && thief.view.thief.protection == Protection.IMMUNE; i++) advance();
+            assertEquals(Protection.NORMAL, thief.view.thief.protection);
+            await(() -> police.view.tick >= thief.view.tick);
+            assertNotNull(police.view.opponent);
+
             for (int i = 0; i < 120 && thief.result == null; i++) advance();
             sameResult(ResultReason.CAPTURED, Role.POLICE); assertEquals(3, thief.result.marks);
             returnBoth();

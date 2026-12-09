@@ -302,41 +302,27 @@ final class MatchState {
 
     void updateLight() {
         markedThisStep = false;
-        thiefSeesPolice = computeThiefSeesPolice();
-        boolean surface = !isInTransit(thief);
-        boolean inBeam = computePoliceBeam();
-        boolean visible = surface && protection() != Protection.INVISIBLE && inBeam;
-        policeSeesThief = visible;
+        refreshVisibility();
+        if (!policeSeesThief) {
+            beamProgress = Math.max(0, beamProgress - 1);
+            return;
+        }
 
-        if (visible && protection() == Protection.NORMAL) {
-            beamProgress++;
-            if (beamProgress >= rules.markTicks) {
-                beamProgress = 0;
-                marks++;
-                markedThisStep = true;
-                shieldEffectUntilTick = 0;
-                if (marks >= rules.maxMarks) {
-                    captured = true;
-                    invisibleUntilTick = 0;
-                    immuneUntilTick = 0;
-                    beamProgress = 0;
-                    policeSeesThief = inBeam;
-                } else if (rules.invisibleTicks > 0) {
-                    invisibleUntilTick = tick + rules.invisibleTicks;
-                    immuneUntilTick = invisibleUntilTick + rules.immuneTicks;
-                    policeSeesThief = protection() != Protection.INVISIBLE && inBeam;
-                } else if (rules.immuneTicks > 0) {
-                    invisibleUntilTick = tick;
-                    immuneUntilTick = tick + rules.immuneTicks;
-                    policeSeesThief = protection() != Protection.INVISIBLE && inBeam;
-                } else {
-                    invisibleUntilTick = 0;
-                    immuneUntilTick = 0;
-                    policeSeesThief = inBeam;
-                }
-            }
-        } else {
-            beamProgress = 0;
+        beamProgress++;
+        if (beamProgress < rules.markTicks) return;
+
+        beamProgress = 0;
+        marks++;
+        markedThisStep = true;
+        shieldEffectUntilTick = 0;
+        if (marks >= rules.maxMarks) {
+            captured = true;
+            invisibleUntilTick = 0;
+            immuneUntilTick = 0;
+        } else if (rules.invisibleTicks > 0 || rules.immuneTicks > 0) {
+            invisibleUntilTick = tick + rules.invisibleTicks;
+            immuneUntilTick = invisibleUntilTick + rules.immuneTicks;
+            policeSeesThief = false;
         }
     }
 
@@ -353,7 +339,7 @@ final class MatchState {
 
     private void refreshVisibility() {
         thiefSeesPolice = computeThiefSeesPolice();
-        policeSeesThief = protection() != Protection.INVISIBLE && computePoliceBeam();
+        policeSeesThief = protection() == Protection.NORMAL && computePoliceBeam();
     }
 
     boolean applyDrop(InputMerger.Plan plan) {
@@ -747,6 +733,7 @@ final class MatchState {
         events.add(new PublicEvent(transitId, PublicEventType.PORTAL_STARTED,
                 init.matchId, tick, portal.definition.portalId, transitId));
         policeSeesThief = false;
+        beamProgress = 0;
         thiefSeesPolice = computeThiefSeesPolice();
     }
 
@@ -1064,6 +1051,7 @@ final class MatchState {
 
     private void end(Role winner, ResultReason reason, String departedPlayerId) {
         if (result != null) return;
+        beamProgress = 0;
         for (ActorState actor : actors.values()) actor.interaction.reset();
         transit = null;
         events.clear();

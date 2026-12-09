@@ -2,9 +2,9 @@ package com.lightchase.client;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.lightchase.contracts.BeamView;
 import com.lightchase.contracts.PlayerView;
 import com.lightchase.contracts.Role;
-import com.lightchase.contracts.RuleConfig;
 import com.lightchase.contracts.geometry.WorldGeometry;
 import com.lightchase.data.DataFiles;
 
@@ -34,21 +34,21 @@ final class BeamLayer {
     }
 
     /**
-     * Draws the cone for a police view.
+     * Draws the local police cone or the cone of a visible police opponent.
      *
      * @param interpolator the smoothed poses; when present the cone comes out of the drawn body
      *                     rather than the raw snapshot, which used to make it step once per tick
      */
     void draw(PlayerView view, ViewInterpolator interpolator) {
-        if (view == null || view.role != Role.POLICE) return;
-        boolean live = interpolator != null && interpolator.hasCurrent();
-        double cx = live ? interpolator.selfX() : view.self.x;
-        double cy = live ? interpolator.selfY() : view.self.y;
-        double heading = live ? interpolator.selfHeading() : view.self.headingRad;
-
-        RuleConfig rules = data.rules;
-        double half = Math.toRadians(rules.beamAngleDeg) / 2.0;
-        double range = rules.beamRange;
+        boolean localPolice = view.role == Role.POLICE;
+        if (!localPolice && !interpolator.opponentVisible()) return;
+        BeamView beam = localPolice ? view.self.beam : view.opponent.beam;
+        if (beam == null) return;
+        double cx = localPolice ? interpolator.selfX() : interpolator.opponentX();
+        double cy = localPolice ? interpolator.selfY() : interpolator.opponentY();
+        double heading = interpolator.policeAim();
+        double half = beam.halfAngleRad;
+        double range = beam.range;
 
         float[] innerX = new float[RAYS];
         float[] innerY = new float[RAYS];

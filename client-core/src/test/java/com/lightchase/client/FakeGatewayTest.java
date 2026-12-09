@@ -292,7 +292,7 @@ public class FakeGatewayTest {
 
         assertNotNull(l.view);
         assertNull("police must not receive thief private state", l.view.thief);
-        assertNull("fixture does not model police visibility", l.view.opponent);
+        assertNull("the thief starts outside the flashlight's range", l.view.opponent);
     }
 
     @Test public void thiefFixtureReportsOnlyGroundMaterialsAsGroundTruth() {
@@ -316,15 +316,33 @@ public class FakeGatewayTest {
 
         g.setReady(true);
         g.advance(3.2f);
-        boolean sawOpponent = l.view.opponent != null;
+        assertNull("the police starts outside the thief's view", l.view.opponent);
 
-        // Walk into the far corner: the fixture keeps the police near the map centre, so the
-        // opponent must leave the view rectangle and be delivered as null.
-        g.submitInput(new InputFrame(1, 1, false, false));
-        for (int i = 0; i < 120; i++) g.advance(0.1f);
+        walkTo(g, l, d, 9.5, 8.5);
+        assertNotNull("the police appears inside the rectangle", l.view.opponent);
+        assertNotNull(l.view.opponent.beam);
 
-        assertTrue("the fixture should have shown the police at least once", sawOpponent);
+        walkTo(g, l, d, 14.5, 8.5);
         assertNull("outside the rectangle the opponent must be null, not a stale position", l.view.opponent);
+    }
+
+    @Test public void offlinePoliceCanAimWithoutMoving() {
+        DataFiles d = DataFiles.bundled();
+        Listener l = new Listener();
+        FakeGateway g = fixture(d, l);
+        g.selectRole(Role.POLICE);
+        g.setReady(true);
+        g.advance(3.2f);
+        double x = l.view.self.x;
+        double y = l.view.self.y;
+
+        g.submitInput(new InputFrame(0, 0, Math.PI / 2.0, false, false));
+        g.advance(0.1f);
+
+        assertEquals(x, l.view.self.x, 1e-9);
+        assertEquals(y, l.view.self.y, 1e-9);
+        assertEquals(Math.PI / 2.0, l.view.self.aimRad, 1e-9);
+        assertEquals(d.rules.beamRange, l.view.self.beam.range, 1e-9);
     }
 
     private static void advanceFor(FakeGateway g, double seconds) {
@@ -407,7 +425,7 @@ public class FakeGatewayTest {
         assertEquals(Role.THIEF, l.result.winner);
     }
 
-    @Test public void invisibleThiefIsHiddenFromThePoliceRole() {
+    @Test public void protectedThiefIsHiddenFromThePoliceRole() {
         DataFiles d = DataFiles.bundled();
         Listener l = new Listener();
         FakeGateway g = fixture(d, l);
@@ -422,7 +440,7 @@ public class FakeGatewayTest {
 
         advanceFor(g, 1.2);
         assertEquals(Protection.IMMUNE, g.protection());
-        assertNotNull("the immune thief is visible but cannot be marked again", l.view.opponent);
+        assertNull("the immune thief is still hidden", l.view.opponent);
         assertNull("police never receives thief private state", l.view.thief);
     }
 
@@ -448,6 +466,34 @@ public class FakeGatewayTest {
         assertEquals(RoomPhase.LOBBY, g.phase());
         assertEquals(0, l.room.countdownRemainingMs);
         assertNull("a new lobby must not carry the previous match id", l.room.matchId);
+        assertFalse(l.room.players.get(0).ready);
+
+        g.setReady(true);
+        g.advance(3.2f);
+        assertEquals(RoomPhase.RUNNING, g.phase());
+        assertEquals(0, l.view.tick);
+        assertEquals(0, l.view.marks);
+        assertEquals(0.0, l.view.markProgress, 0.0);
+    }
+
+    @Test public void policeWinScriptEmitsRisingAndDecayingMarkProgress() {
+        DataFiles d = DataFiles.bundled();
+        Listener l = new Listener();
+        FakeGateway g = fixture(d, l);
+        g.useScenario(FakeGateway.Scenario.POLICE_WIN);
+
+        g.setReady(true);
+        g.advance(3.2f);
+        assertEquals(RoomPhase.RUNNING, g.phase());
+
+        for (int i = 0; i < 8; i++) g.advance(0.1f); // t = 0.8s
+        double rising = l.view.markProgress;
+        assertTrue("scripted police win should expose rising markProgress", rising > 0.3);
+
+        for (int i = 0; i < 3; i++) g.advance(0.1f); // t = 1.1s (decay phase)
+        double decayed = l.view.markProgress;
+        assertTrue("scripted decay should lower markProgress without dropping straight to zero",
+                decayed > 0.0 && decayed < rising);
     }
 
     @Test public void theThiefCanPickUpAndDeliverByHoldingTheActionButton() {

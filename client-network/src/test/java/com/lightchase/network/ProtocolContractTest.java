@@ -207,6 +207,21 @@ public class ProtocolContractTest {
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(thiefWithAim.toString()));
     }
 
+    @Test public void snapshotsRequireNormalizedMarkProgress() throws Exception {
+        JsonObject snapshot = JsonParser.parseString(fixture("/protocol/police-hidden.json")).getAsJsonObject();
+        JsonObject body = snapshot.getAsJsonObject("body");
+        body.remove("markProgress");
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
+        body.addProperty("markProgress", 1.01);
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
+        body.addProperty("markProgress", -0.01);
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
+        body.addProperty("markProgress", 0.5);
+        PlayerView view = codec.body(codec.decodeServer(snapshot.toString()), PlayerView.class);
+        assertEquals(0.5, view.markProgress, 0.0);
+        assertNull(view.opponent);
+    }
+
     @Test public void nestedPrivateTyposAndInvalidArrayElementsAreRejected() throws Exception {
         JsonObject thief = JsonParser.parseString(fixture("/protocol/thief-interacting.json")).getAsJsonObject();
         thief.getAsJsonObject("body").getAsJsonObject("thief").getAsJsonArray("groundMaterials").add(JsonNull.INSTANCE);

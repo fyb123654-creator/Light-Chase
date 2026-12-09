@@ -197,11 +197,7 @@ final class MatchRuntime {
 
     PlayerView viewFor(String playerId, long now) {
         PlayerView view = engine.viewFor(playerId);
-        return new PlayerView(view.matchId, view.tick, now, players.get(playerId).consumedSeq, view.role,
-                view.remainingTicks, view.marks, view.deliveredCount, view.exitsOpen,
-                view.self, view.opponent, view.originStatus, view.thief,
-                view.inventory, view.effects, view.interaction,
-                view.groundItems, view.groundCards, view.portals, view.transits);
+        return view.withTiming(now, players.get(playerId).consumedSeq, view.remainingTicks);
     }
 
     MatchResult abort() {
