@@ -1,7 +1,6 @@
 package com.lightchase.game;
 
 import com.lightchase.contracts.Departure;
-import com.lightchase.contracts.DepartureReason;
 import com.lightchase.contracts.InteractionTarget;
 import com.lightchase.contracts.InteractionType;
 import com.lightchase.contracts.MapDefinition;
@@ -15,6 +14,8 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RuleConfig;
 import com.lightchase.contracts.SpawnPose;
 import com.lightchase.contracts.geometry.WorldGeometry;
+import com.lightchase.game.core.MatchOutcomeResolver;
+import com.lightchase.game.core.ProtectionTracker;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,15 +33,13 @@ final class MatchState {
     final Map<String, MapPoint> exitPoints = new LinkedHashMap<>();
     final List<MaterialState> delivered = new ArrayList<>();
     final InteractionState interaction = new InteractionState();
+    final ProtectionTracker protectionTracker = new ProtectionTracker();
     ActorState police;
     ActorState thief;
     MaterialState carrying;
     long tick;
     MatchResult result;
     int marks;
-    Protection protection = Protection.NORMAL;
-    long invisibleUntilTick;
-    long immuneUntilTick;
     int beamProgress;
     boolean captured;
     boolean escaped;
@@ -208,16 +207,8 @@ final class MatchState {
 
     /** Called at the start of a step, before movement. */
     void refreshProtection(long atTick) {
-        if (protection == Protection.NORMAL) {
-            return;
-        }
-        if (atTick >= immuneUntilTick) {
-            protection = Protection.NORMAL;
-            invisibleUntilTick = 0;
-            immuneUntilTick = 0;
+        if (protectionTracker.refresh(atTick)) {
             beamProgress = 0;
-        } else if (atTick >= invisibleUntilTick) {
-            protection = Protection.IMMUNE;
         }
     }
 
@@ -226,10 +217,10 @@ final class MatchState {
         markedThisStep = false;
         thiefSeesPolice = computeThiefSeesPolice();
         boolean inBeam = computePoliceBeam();
-        boolean visible = protection != Protection.INVISIBLE && inBeam;
+        boolean visible = protectionTracker.protection() != Protection.INVISIBLE && inBeam;
         policeSeesThief = visible;
 
-        if (visible && protection == Protection.NORMAL) {
+        if (visible && protectionTracker.protection() == Protection.NORMAL) {
             beamProgress++;
             if (beamProgress >= rules.markTicks) {
                 beamProgress = 0;
@@ -237,27 +228,13 @@ final class MatchState {
                 markedThisStep = true;
                 if (marks >= rules.maxMarks) {
                     captured = true;
-                    protection = Protection.NORMAL;
-                    invisibleUntilTick = 0;
-                    immuneUntilTick = 0;
+                    protectionTracker.reset();
                     interaction.clearActive();
-                } else if (rules.invisibleTicks > 0) {
-                    protection = Protection.INVISIBLE;
-                    invisibleUntilTick = tick + rules.invisibleTicks;
-                    immuneUntilTick = invisibleUntilTick + rules.immuneTicks;
-                } else if (rules.immuneTicks > 0) {
-                    // Zero-length invisibility still means the mark is followed by immunity.
-                    protection = Protection.IMMUNE;
-                    invisibleUntilTick = tick;
-                    immuneUntilTick = tick + rules.immuneTicks;
                 } else {
-                    // Both phases are zero-length: remain ordinary and do not mark twice this step.
-                    protection = Protection.NORMAL;
-                    invisibleUntilTick = 0;
-                    immuneUntilTick = 0;
+                    protectionTracker.afterMark(tick, rules.invisibleTicks, rules.immuneTicks);
                 }
                 // A mark takes effect in the same step's view.
-                policeSeesThief = protection != Protection.INVISIBLE && inBeam;
+                policeSeesThief = protectionTracker.protection() != Protection.INVISIBLE && inBeam;
             }
         } else {
             beamProgress = 0;
@@ -265,18 +242,12 @@ final class MatchState {
     }
 
     int protectionRemainingTicks() {
-        if (protection == Protection.INVISIBLE) {
-            return (int) Math.max(0L, invisibleUntilTick - tick);
-        }
-        if (protection == Protection.IMMUNE) {
-            return (int) Math.max(0L, immuneUntilTick - tick);
-        }
-        return 0;
+        return protectionTracker.remainingTicks(tick);
     }
 
     private void refreshVisibility() {
         thiefSeesPolice = computeThiefSeesPolice();
-        policeSeesThief = protection != Protection.INVISIBLE && computePoliceBeam();
+        policeSeesThief = protectionTracker.protection() != Protection.INVISIBLE && computePoliceBeam();
     }
 
     private boolean computePoliceBeam() {
@@ -330,7 +301,7 @@ final class MatchState {
      * Movement attempt, mark, drop and invisibility cancel and require a fresh press.
      */
     void updateInteraction(InputMerger.PlayerStep step, boolean marked, boolean dropPulse) {
-        boolean invisible = protection == Protection.INVISIBLE;
+        boolean invisible = protectionTracker.protection() == Protection.INVISIBLE;
         boolean moved = step.anyNonZeroMove;
         boolean cancel = invisible || marked || dropPulse || moved;
 
@@ -396,7 +367,7 @@ final class MatchState {
     }
 
     private boolean targetValid(InteractionTarget target) {
-        if (target == null || protection == Protection.INVISIBLE) {
+        if (target == null || protectionTracker.protection() == Protection.INVISIBLE) {
             return false;
         }
         switch (target.type) {
@@ -423,7 +394,7 @@ final class MatchState {
     }
 
     private InteractionTarget selectCandidate() {
-        if (protection == Protection.INVISIBLE) {
+        if (protectionTracker.protection() == Protection.INVISIBLE) {
             return null;
         }
         if (carrying != null) {
@@ -525,28 +496,11 @@ final class MatchState {
         if (result != null) {
             return;
         }
-        if (tick >= rules.durationTicks) {
-            end(Role.POLICE, ResultReason.TIMEOUT, null);
-            return;
+        MatchOutcomeResolver.Outcome outcome = MatchOutcomeResolver.resolve(
+                tick, rules.durationTicks, captured, escaped, departures, init.policePlayerId);
+        if (outcome != null) {
+            end(outcome.winner(), outcome.reason(), outcome.departedPlayerId());
         }
-        if (captured) {
-            end(Role.POLICE, ResultReason.CAPTURED, null);
-            return;
-        }
-        if (escaped) {
-            end(Role.THIEF, ResultReason.ESCAPED, null);
-            return;
-        }
-        if (departures == null || departures.isEmpty()) {
-            return;
-        }
-        if (departures.size() >= 2) {
-            end(null, ResultReason.BOTH_LEFT, null);
-            return;
-        }
-        Departure departure = departures.get(0);
-        Role winner = departure.playerId.equals(init.policePlayerId) ? Role.THIEF : Role.POLICE;
-        end(winner, reasonOf(departure.reason), departure.playerId);
     }
 
     MatchResult abort() {
@@ -564,18 +518,5 @@ final class MatchState {
         interaction.reset();
         result = new MatchResult(init.matchId + ":result", init.matchId, winner, reason,
                 departedPlayerId, (int) tick, marks, delivered.size(), tick);
-    }
-
-    private static ResultReason reasonOf(DepartureReason reason) {
-        switch (reason) {
-            case QUIT:
-                return ResultReason.QUIT;
-            case BACKGROUND:
-                return ResultReason.BACKGROUND;
-            case DISCONNECT:
-                return ResultReason.DISCONNECT;
-            default:
-                throw new IllegalArgumentException("Unknown departure reason: " + reason);
-        }
     }
 }
