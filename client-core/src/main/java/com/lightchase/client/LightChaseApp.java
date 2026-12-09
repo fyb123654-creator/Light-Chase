@@ -126,8 +126,6 @@ public final class LightChaseApp extends ApplicationAdapter {
     private long lastFieldPoseSentAtMs;
     /** The last field room the server reported; the field page reads its host and floor from it. */
     private com.lightchase.contracts.field.ModeRoomState fieldRoom;
-    /** Snapshot counter, so a late frame from a previous match can be recognised and dropped. */
-    private String fieldMatchSeen;
     /** The field result, handed to the same result page the classic game uses. */
     private com.lightchase.contracts.MatchResult fieldResult;
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();

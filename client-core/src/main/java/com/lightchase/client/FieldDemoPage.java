@@ -50,7 +50,6 @@ final class FieldDemoPage {
     private static final float MINIMAP_MAX = 200f;
 
     private com.lightchase.client.field.FieldPoseSource externalPose;
-    private boolean networkSetup;
     private String roomSetupDrawerId;
     private String selfPlayerId;
     private com.lightchase.contracts.field.FieldSetupStage lastServerSetupStage =
@@ -585,29 +584,7 @@ final class FieldDemoPage {
         return;
     }
 
-    /** Kept for the old flow shape: the body above replaces it. */
-    private void toggleMatchLegacy() {
-        String problem = editor.firstProblem(rules);
-        if (problem != null || !editor.boundaryClosed()) {
-            hint = problem == null ? "CLOSE THE RING FIRST" : problem;
-            return;
-        }
-        matchView = !matchView;
-        if (matchView) {
-            activePose().start("LC_FIELD_REF_1");
-            activePose().setRole(Role.THIEF);
-            activePose().requestAlignment();
-            if (externalPose == null) {
-                pose.placeAt(2.0, 2.0);
-            }
-            blip = null;
-            hint = "TAP TO WALK";
-        } else {
-            activePose().stop();
-            blip = null;
-            hint = "BACK TO EDITING";
-        }
-    }
+
 
     private com.lightchase.client.field.FieldPoseSource activePose() {
         return externalPose != null ? externalPose : pose;
@@ -626,8 +603,6 @@ final class FieldDemoPage {
             String setupDrawerId,
             String selfId,
             Role selfRole) {
-        this.networkSetup = serverStage != null
-                && (serverStage != com.lightchase.contracts.field.FieldSetupStage.NONE || setupDrawerId != null);
         this.roomSetupDrawerId = setupDrawerId;
         this.selfPlayerId = selfId;
         if (selfRole != null) {
@@ -636,6 +611,11 @@ final class FieldDemoPage {
         if (serverStage != null && serverStage != lastServerSetupStage) {
             lastServerSetupStage = serverStage;
             drawStage = mapServerSetupStage(serverStage);
+            passFinished = false;          // a new stage starts a new pass
+            wallWalking = false;
+            pendingWallStart = null;
+            pendingWallEnd = null;
+            selectedWallId = null;
             trail.clear();
             previewTrail = null;
             previewDirty = false;
@@ -702,6 +682,9 @@ final class FieldDemoPage {
 
     private void pollActivePose() {
         if (externalPose == null) return;
+        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && !wallWalking) {
+            return;                      // standing on the wall page is not drawing a wall
+        }
         if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING
                 && drawStage != FieldDrawFlow.Stage.WALL_DRAWING) {
             return;
