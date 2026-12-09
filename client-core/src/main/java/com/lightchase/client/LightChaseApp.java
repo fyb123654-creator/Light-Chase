@@ -439,6 +439,9 @@ public final class LightChaseApp extends ApplicationAdapter {
 
                 @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
                     fieldRoom = room;
+                    // The lobby view speaks the classic RoomState. Keep one mirrored copy so the
+                    // shared role/ready page has data in field mode instead of drawing blanks.
+                    LightChaseApp.this.room = toClassicRoom(room);
                     // The socket has to be welcomed and joined before a control can be sent.
                     if (fieldMode && !fieldModeRequested && modeGateway != null && room != null
                             && room.mode() == com.lightchase.contracts.field.GameMode.CLASSIC
@@ -883,13 +886,25 @@ public final class LightChaseApp extends ApplicationAdapter {
         gateway.returnToLobby();
     }
 
+    private static RoomState toClassicRoom(com.lightchase.contracts.field.ModeRoomState source) {
+        if (source == null) return null;
+        java.util.List<RoomPlayer> players = new java.util.ArrayList<>();
+        for (com.lightchase.contracts.field.ModeRoomPlayer p : source.players()) {
+            players.add(new RoomPlayer(p.playerId(), p.role(), p.ready(), p.connection(), p.returned()));
+        }
+        return new RoomState(source.roomId(), source.revision(), source.phase(),
+                source.classicMapId(), source.classicMapHash(), source.classicConfigHash(),
+                source.matchId(), source.countdownRemainingMs(), players);
+    }
+
     private Page page() {
         if (fieldMode) {
             // A field session has no classic RoomState, so the classic guards below would answer
             // CONNECT forever. The field room is the only thing that knows the phase here.
             if (fieldRoom == null) return Page.CONNECT;
             switch (fieldRoom.phase()) {
-                case LOBBY: return Page.LOBBY;
+                case LOBBY: return fieldRoom.setupStage() == com.lightchase.contracts.field.FieldSetupStage.NONE
+                        ? Page.LOBBY : Page.FIELD;
                 case COUNTDOWN:
                 case RUNNING: return Page.FIELD;
                 case FINISHED: return Page.RESULT;
