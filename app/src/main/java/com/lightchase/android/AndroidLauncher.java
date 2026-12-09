@@ -24,6 +24,7 @@ import com.lightchase.network.WebSocketClientGateway;
  * which Android 17 / targetSdk 37 requires before a LAN socket may be opened.
  */
 public final class AndroidLauncher extends AndroidApplication {
+
     private AndroidFieldPoseSource poseSource;
     private boolean cameraPermissionAsked;
 

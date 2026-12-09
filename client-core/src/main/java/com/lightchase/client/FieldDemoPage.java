@@ -103,6 +103,9 @@ final class FieldDemoPage {
     private final HoldBar[] holdBars = {new HoldBar(900), new HoldBar(900)};
     private float uiWidth = 1600f;
     private float uiHeight = 900f;
+    /** The viewport actually in use; the design size is only the layout grid. */
+    private float worldW = UiTheme.W;
+    private float worldH = UiTheme.H;
     /** The walk being recorded while the boundary pass is open. */
     private final FieldTrailRecorder trail = new FieldTrailRecorder(100);
     /** What the other player is drawing right now, as last reported by the server. */
@@ -171,6 +174,10 @@ final class FieldDemoPage {
 
     // ---- input ---------------------------------------------------------------------------
 
+
+
+
+
     void handleInput(Viewport ui, float deltaSeconds) {
         holdLogic(deltaSeconds);
         if (Gdx.input.isKeyJustPressed(Input.Keys.F4)) {
@@ -201,6 +208,9 @@ final class FieldDemoPage {
         if (Gdx.input.isKeyJustPressed(Input.Keys.F3)) {
             editor.undo();
             hint = "UNDONE";
+        }
+        if (Gdx.input.isKeyJustPressed(Input.Keys.F12)) {
+            runHold(0);                          // same as tapping the left hold
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
             finishPass();
@@ -298,9 +308,10 @@ final class FieldDemoPage {
         String[] labels = holdLabels();
         for (int i = 0; i < 2; i++) {
             HoldBar bar = holdBars[i];
+            float touchX = Gdx.input.getX() / Math.max(1f, uiWidth) * worldW;
+            float touchY = (1f - Gdx.input.getY() / Math.max(1f, uiHeight)) * worldH;
             boolean onButton = labels[i] != null && Gdx.input.isTouched()
-                    && Math.hypot(Gdx.input.getX() / Math.max(1f, uiWidth) * UiTheme.W - holdX(i),
-                    Gdx.input.getY() / Math.max(1f, uiHeight) * UiTheme.H - (UiTheme.H - holdY())) < 60f;
+                    && Math.hypot(touchX - holdX(i), touchY - holdY()) < 70f;
             if (onButton) {
                 bar.press(step);
                 if (bar.consumeFired()) {
@@ -366,7 +377,9 @@ final class FieldDemoPage {
         float uiY = (1f - Gdx.input.getY() / Math.max(1f, ui.getScreenHeight())) * ui.getWorldHeight();
         PointM metres = metresOf(lastFit, uiX, uiY);
 
-        if (touched && !touchedLastFrame) {
+        // justTouched() catches a tap that went down and up between two frames, which is
+        // exactly what a quick click on a phone-sized screen is.
+        if ((touched && !touchedLastFrame) || Gdx.input.justTouched()) {
             drag = null;
             if (matchView) {
                 pose.placeAt(metres.x(), metres.y());
@@ -771,6 +784,8 @@ final class FieldDemoPage {
         float w = ui.getWorldWidth();
         uiWidth = ui.getScreenWidth();
         uiHeight = ui.getScreenHeight();
+        worldW = ui.getWorldWidth();
+        worldH = ui.getWorldHeight();
         PageChrome.Spec spec = spec();
 
         Gdx.gl.glEnable(GL20.GL_BLEND);
@@ -896,11 +911,12 @@ final class FieldDemoPage {
         // Once the room carries a floor, that floor is the truth; the draft is only for drawing it.
         List<PointMm> ring = remoteRing != null && remoteRing.size() >= 3
                 ? remoteRing : editor.boundary();
-        if (ring.size() < 2) {
-            return;
-        }
         float bandH = BAND_BOTTOM - BAND_TOP;
-        FieldCoordinates.Fit fit = FieldCoordinates.fit(ring, w, bandH, 48f);
+        // An empty floor still needs a coordinate frame, otherwise the first tap has nowhere to go
+        // and the walk being recorded cannot be drawn.
+        List<PointMm> frame = ring.size() >= 2 ? ring : java.util.List.of(
+                new PointMm(0, 0), new PointMm(12000, 10000));
+        FieldCoordinates.Fit fit = FieldCoordinates.fit(frame, w, bandH, 48f);
         lastFit = fit;
         float lift = UiTheme.H - BAND_BOTTOM;
 
@@ -915,6 +931,7 @@ final class FieldDemoPage {
             }
         }
         drawProps(shapes, fit, lift);
+        drawWalkedTrail(shapes, fit, lift);
         drawPreview(shapes, fit, lift);
         if (matchView) {
             drawBeam(shapes, fit, lift);
@@ -1001,6 +1018,21 @@ final class FieldDemoPage {
     }
 
     /** The other player's line in progress, faint and thin so it cannot be mistaken for the floor. */
+    /** The line being walked right now: the player must see what they are drawing. */
+    private void drawWalkedTrail(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+        java.util.List<PointMm> walked = trail.trail();
+        if (walked.size() < 2) {
+            return;
+        }
+        shapes.setColor(UiTheme.TEXT);
+        for (int i = 0; i + 1 < walked.size(); i++) {
+            thickLine(shapes, fit, walked.get(i), walked.get(i + 1), 4f, lift);
+        }
+        shapes.setColor(UiTheme.ACCENT);
+        dot(shapes, fit, walked.get(0), 9f, lift);                       // where it started
+        dot(shapes, fit, walked.get(walked.size() - 1), 7f, lift);       // and where we are now
+    }
+
     private void drawPreview(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
         if (previewTrail == null || previewTrail.size() < 2) {
             return;
