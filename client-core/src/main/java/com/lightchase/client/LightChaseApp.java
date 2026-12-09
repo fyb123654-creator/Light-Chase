@@ -116,6 +116,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     private Mode mode = Mode.OFFLINE;
     /** Which game the room is for: the classic phone game, or the field one. */
     private boolean fieldMode;
+    private boolean fieldModeRequested;
     /** Builds the field transport per connection; null when this build has none. */
     private final java.util.function.Supplier<com.lightchase.contracts.field.ModeGateway>
             modeGatewayFactory;
@@ -438,6 +439,14 @@ public final class LightChaseApp extends ApplicationAdapter {
 
                 @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
                     fieldRoom = room;
+                    // The socket has to be welcomed and joined before a control can be sent.
+                    if (fieldMode && !fieldModeRequested && modeGateway != null && room != null
+                            && room.mode() == com.lightchase.contracts.field.GameMode.CLASSIC
+                            && session != null
+                            && session.playerId.equals(room.hostPlayerId())) {
+                        fieldModeRequested = true;
+                        modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
+                    }
                 }
 
                 @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
@@ -614,6 +623,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             notice = "";
             return;
         }
+        fieldModeRequested = false;
         if (roomId.trim().isEmpty()) {
             errorText = "INVALID_ADDRESS - room id must not be empty";
             notice = "";
@@ -678,7 +688,6 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return;
             }
             modeGateway.connect(options, modeListener);
-            modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
             return;
         }
         gateway.connect(options, new GatewayListener() {

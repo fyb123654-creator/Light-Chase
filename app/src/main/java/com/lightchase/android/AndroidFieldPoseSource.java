@@ -46,14 +46,28 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
     private int cameraTextureId;
     private long waitingTrackingSinceNs;
     private Role role;
+    private boolean cameraPermissionAsked;
 
     public AndroidFieldPoseSource(Activity activity) {
         this.activity = Objects.requireNonNull(activity, "activity");
     }
 
-    /** Resumes or initializes ARCore on Android activity resume; falls back cleanly on error. */
+    /** Resumes an existing session; ARCore is only initialized when field tracking actually starts. */
     public synchronized void onResume() {
-        if (activity.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+        if (started) {
+            ensureArCoreStarted();
+        }
+    }
+
+    /** Initializes ARCore once a field pass starts, never on a plain classic app launch. */
+    private synchronized void ensureArCoreStarted() {
+        if (!started || activity.checkSelfPermission(Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED) {
+            if (started && !cameraPermissionAsked) {
+                cameraPermissionAsked = true;
+                activity.runOnUiThread(() -> activity.requestPermissions(
+                        new String[]{Manifest.permission.CAMERA}, 1002));
+            }
             fallbackActive = true;
             return;
         }
@@ -107,6 +121,7 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
         started = true;
         waitingTrackingSinceNs = System.nanoTime();
         manualFallback.start(referenceId);
+        activity.runOnUiThread(this::ensureArCoreStarted);
     }
 
     @Override
