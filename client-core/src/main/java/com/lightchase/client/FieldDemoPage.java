@@ -90,6 +90,13 @@ final class FieldDemoPage {
     private boolean submitRequested;
     /** Which pass of the floor the room is in. */
     private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
+    /** Who the server picked to walk the boundary, and who this phone is. */
+    private String setupDrawerId;
+    private String mePlayerId;
+    /** Actions the server has to hear about; the app drains them each frame. */
+    private boolean confirmPending;
+    private boolean restartPending;
+    private boolean previewPending;
     /** The hold that starts a drawing pass; every irreversible step is a hold. */
     /** Two on-screen holds: the left one acts, the right one throws the pass away. */
     private final HoldBar[] holdBars = {new HoldBar(900), new HoldBar(900)};
@@ -142,13 +149,63 @@ final class FieldDemoPage {
         this.previewTrail = trail == null || trail.isEmpty() ? null
                 : java.util.List.copyOf(trail);
     }
-
     /** Called by the app once per frame with what the room says about this player. */
     void updateRoom(boolean host, boolean floorSubmitted,
-                    java.util.List<com.lightchase.contracts.field.PointMm> ring) {
+                    java.util.List<com.lightchase.contracts.field.PointMm> ring,
+                    com.lightchase.contracts.field.FieldSetupStage roomStage,
+                    String drawerId, String me) {
         this.host = host;
         this.floorSubmitted = floorSubmitted;
         this.remoteRing = ring;
+        this.setupDrawerId = drawerId;
+        this.mePlayerId = me;
+        if (roomStage != null) {
+            this.drawStage = mapStage(roomStage);
+        }
+    }
+
+    /** The room's own stage names, translated into the page's machine. */
+    private static FieldDrawFlow.Stage mapStage(com.lightchase.contracts.field.FieldSetupStage s) {
+        switch (s) {
+            case BOUNDARY_DRAWING: return FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+            case BOUNDARY_REVIEW: return FieldDrawFlow.Stage.BOUNDARY_REVIEW;
+            case BOUNDARY_CONFIRMING: return FieldDrawFlow.Stage.BOUNDARY_CONFIRMING;
+            case WALL_DRAWING: return FieldDrawFlow.Stage.WALL_DRAWING;
+            case WALL_REVIEW: return FieldDrawFlow.Stage.WALL_REVIEW;
+            case WALL_CONFIRMING: return FieldDrawFlow.Stage.WALL_CONFIRMING;
+            case READY: return FieldDrawFlow.Stage.READY;
+            default: return FieldDrawFlow.Stage.NONE;
+        }
+    }
+
+    /** True when this phone is the one the server asked to walk. */
+    private boolean iAmTheDrawer() {
+        return setupDrawerId != null && setupDrawerId.equals(mePlayerId);
+    }
+
+    boolean takeConfirmRequest() {
+        boolean v = confirmPending;
+        confirmPending = false;
+        return v;
+    }
+
+    boolean takeRestartRequest() {
+        boolean v = restartPending;
+        restartPending = false;
+        return v;
+    }
+
+    /** The trail to publish as a preview, drained once per frame. */
+    java.util.List<com.lightchase.contracts.field.PointM> takePreviewTrail() {
+        if (!previewPending || trail.size() < 2) {
+            return null;
+        }
+        previewPending = false;
+        java.util.List<com.lightchase.contracts.field.PointM> out = new java.util.ArrayList<>();
+        for (com.lightchase.contracts.field.PointMm p : trail.trail()) {
+            out.add(new com.lightchase.contracts.field.PointM(p.xMm() / 1000.0, p.yMm() / 1000.0));
+        }
+        return out;
     }
 
     void toggle() {
@@ -298,21 +355,18 @@ final class FieldDemoPage {
                 finishPass();
                 break;
             case BOUNDARY_REVIEW:
-                if (index == 0) {
-                    confirmPass();
-                } else {
-                    restartPass();
-                }
-                break;
             case WALL_REVIEW:
                 if (index == 0) {
+                    confirmPending = true;
                     confirmPass();
                 } else {
+                    restartPending = true;
                     restartPass();
                 }
                 break;
             case BOUNDARY_CONFIRMING:
             case WALL_CONFIRMING:
+                confirmPending = true;
                 confirmPass();
                 break;
             default:
@@ -361,6 +415,7 @@ final class FieldDemoPage {
                 || drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
             // While a pass is open every position is a step of the walk, not a corner.
             if (trail.add(point)) {
+                previewPending = iAmTheDrawer();
                 hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
                         ? "BACK AT THE START - END THE PASS" : "");
             }
@@ -585,11 +640,6 @@ final class FieldDemoPage {
         return s == null ? null : new com.lightchase.contracts.field.ConfirmFieldSetup(s);
     }
 
-    boolean takeRestartRequest() {
-        boolean r = pendingRestart;
-        pendingRestart = false;
-        return r;
-    }
 
     com.lightchase.contracts.field.FieldDrawPreview takePreviewToSend(long nowMs, long fieldRevision) {
         if (previewClearStage != null) {

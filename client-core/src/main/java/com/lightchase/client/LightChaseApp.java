@@ -461,6 +461,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     fieldDemo.acceptSnapshot(snapshot);
                 }
 
+
                 @Override public void onResult(com.lightchase.contracts.MatchResult result) {
                     fieldResult = result;
                 }
@@ -1206,7 +1207,10 @@ public final class LightChaseApp extends ApplicationAdapter {
                             && session.playerId.equals(fieldRoom.hostPlayerId()),
                     fieldRoom != null && fieldRoom.fieldMap() != null,
                     fieldRoom != null && fieldRoom.fieldMap() != null
-                            ? fieldRoom.fieldMap().map().boundary() : null);
+                            ? fieldRoom.fieldMap().map().boundary() : null,
+                    fieldRoom == null ? null : fieldRoom.setupStage(),
+                    fieldRoom == null ? null : fieldRoom.setupDrawerId(),
+                    session == null ? null : session.playerId);
             fieldDemo.handleInput(ui, Gdx.graphics.getDeltaTime());
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;
