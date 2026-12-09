@@ -624,6 +624,10 @@ public final class LightChaseApp extends ApplicationAdapter {
             return;
         }
         fieldModeRequested = false;
+        if (fieldMode) {
+            // Never send a FIELD connection through the offline fixture.
+            mode = Mode.LAN;
+        }
         if (roomId.trim().isEmpty()) {
             errorText = "INVALID_ADDRESS - room id must not be empty";
             notice = "";
@@ -999,6 +1003,11 @@ public final class LightChaseApp extends ApplicationAdapter {
                 break;
             case UiHitTest.CONNECT_GAME:
                 fieldMode = !fieldMode;
+                if (fieldMode) {
+                    // The field game has no offline transport: selecting it always means LAN.
+                    mode = Mode.LAN;
+                    if (permission != null && !permission.granted()) permission.request();
+                }
                 break;
             case UiHitTest.CONNECT_MODE:
                 startWash(3);
