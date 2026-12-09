@@ -224,6 +224,17 @@ public final class FieldEditorState {
         return true;
     }
 
+    /** Removes one wall by id; the doors live inside it, so they go with it. */
+    public boolean removeWall(String wallId) {
+        int index = wallIndex(wallId);
+        if (index < 0) {
+            return false;
+        }
+        pushUndo();
+        walls.remove(index);
+        return true;
+    }
+
     public boolean deleteBoundaryPoint(int index) {
         if (index < 0 || index >= boundary.size() || boundary.size() <= 3) {
             return false;

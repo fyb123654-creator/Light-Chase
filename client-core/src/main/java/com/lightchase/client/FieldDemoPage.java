@@ -60,6 +60,13 @@ final class FieldDemoPage {
     private boolean previewDirty;
     /** True once the walker has closed the trail and is deciding what to do with it. */
     private boolean passFinished;
+    /** True while a wall is being walked, so idle walking does not become a wall. */
+    private boolean wallWalking;
+    /** The wall just walked, waiting for keep or throw away. */
+    private com.lightchase.contracts.field.PointMm pendingWallStart;
+    private com.lightchase.contracts.field.PointMm pendingWallEnd;
+    /** The wall the player tapped, offered for deletion. */
+    private String selectedWallId;
     private com.lightchase.contracts.field.FieldPreviewStage previewClearStage;
     private long lastPreviewSentAtMs;
     private static final Color SELF_RED = new Color(0.68f, 0.23f, 0.23f, 1f);
@@ -253,10 +260,19 @@ final class FieldDemoPage {
             case NONE:
                 return new String[] {"START DRAWING", null};
             case BOUNDARY_DRAWING:
-            case WALL_DRAWING:
                 return passFinished
                         ? new String[] {"CONFIRM", "DRAW AGAIN"}
                         : new String[] {"END DRAWING", null};
+            case WALL_DRAWING:
+                if (selectedWallId != null) {
+                    return new String[] {"DELETE WALL", "DESELECT"};
+                }
+                if (pendingWallStart != null) {
+                    return new String[] {"KEEP WALL", "DISCARD WALL"};
+                }
+                return wallWalking
+                        ? new String[] {"END WALL", null}
+                        : new String[] {"START WALL", "END WALLS"};
             case BOUNDARY_REVIEW:
                 return new String[] {"CONFIRM", "DRAW AGAIN"};
             case WALL_REVIEW:
@@ -308,15 +324,15 @@ final class FieldDemoPage {
                 previewDirty = false;
                 break;
             case BOUNDARY_DRAWING:
-            case WALL_DRAWING:
                 if (passFinished) {
-                    pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_DRAWING
-                            ? com.lightchase.contracts.field.FieldPreviewStage.WALL
-                            : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+                    pendingConfirmStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
                     hint = "CONFIRMING...";
                 } else {
                     finishPass();
                 }
+                break;
+            case WALL_DRAWING:
+                holdWall(index);
                 break;
             case BOUNDARY_REVIEW:
             case WALL_REVIEW:
@@ -357,6 +373,15 @@ final class FieldDemoPage {
                 pose.placeAt(metres.x(), metres.y());
                 hint = "POSITION SET";
             } else if (lastFit != null) {
+                if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && lastFit != null) {
+                    selectedWallId = wallAt(lastFit, uiX, uiY);
+                    if (selectedWallId != null) {
+                        hint = "WALL " + selectedWallId + " SELECTED";
+                        drag = null;
+                        touchedLastFrame = Gdx.input.isTouched();
+                        return;
+                    }
+                }
                 drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, uiY, 56f);
                 if (drag.found()) {
                     hint = "DRAGGING " + drag;
@@ -381,8 +406,9 @@ final class FieldDemoPage {
 
     private void addPoint(PointM metres) {
         PointMm point = FieldCoordinates.quantize(metres.x(), metres.y());
-        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                || drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
+        boolean walking = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking);
+        if (walking) {
             // While a pass is open every position is a step of the walk, not a corner.
             if (trail.add(point)) {
                 previewDirty = true;
@@ -407,6 +433,63 @@ final class FieldDemoPage {
     }
 
     /** Closing the walk: the trail becomes the floor, and the pass moves to review. */
+    /** The wall under the finger, if any; the midpoint test is enough at thumb scale. */
+    private String wallAt(FieldCoordinates.Fit fit, float uiX, float uiY) {
+        for (Wall wall : editor.walls()) {
+            float ax = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(wall.a().xMm()));
+            float ay = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(wall.a().yMm()));
+            float bx = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(wall.b().xMm()));
+            float by = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(wall.b().yMm()));
+            if (com.lightchase.client.field.FieldMaterialSpawner.distanceToSegmentMm(
+                    new com.lightchase.contracts.field.PointMm((int) uiX, (int) uiY),
+                    new com.lightchase.contracts.field.PointMm((int) ax, (int) ay),
+                    new com.lightchase.contracts.field.PointMm((int) bx, (int) by)) <= 40) {
+                return wall.id();
+            }
+        }
+        return null;
+    }
+
+    /** One wall is walked, then kept or thrown away, then the pass ends or repeats. */
+    private void holdWall(int index) {
+        if (selectedWallId != null) {
+            if (index == 0) {
+                editor.removeWall(selectedWallId);
+                hint = "WALL DELETED";
+            } else {
+                hint = "SELECTION CLEARED";
+            }
+            selectedWallId = null;
+            return;
+        }
+        if (pendingWallStart != null) {
+            if (index == 0) {
+                String id = editor.addWall(pendingWallStart, pendingWallEnd);
+                hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " KEPT";
+            } else {
+                hint = "WALL DISCARDED";
+            }
+            pendingWallStart = null;
+            pendingWallEnd = null;
+            passFinished = false;
+            return;
+        }
+        if (wallWalking) {
+            wallWalking = false;
+            finishPass();
+            return;
+        }
+        if (index == 0) {
+            wallWalking = true;
+            trail.clear();
+            passFinished = false;
+            hint = "WALK THE WALL, THEN END IT";
+        } else {
+            pendingConfirmStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
+            hint = "ENDING THE WALL PASS...";
+        }
+    }
+
     private void finishPass() {
         if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING
                 && drawStage != FieldDrawFlow.Stage.WALL_DRAWING) {
@@ -435,8 +518,15 @@ final class FieldDemoPage {
                 hint = "THE WALL IS TOO SHORT TO KEEP";
                 return;
             }
-            String id = editor.addWall(start, end);
-            hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " ADDED";
+            if (length < rules.minSegmentMm()) {
+                hint = "THE WALL IS TOO SHORT TO KEEP";
+                return;
+            }
+            pendingWallStart = start;
+            pendingWallEnd = end;
+            hint = "KEEP THIS WALL, OR THROW IT AWAY";
+            passFinished = true;
+            return;
         }
         trail.clear();
         passFinished = true;
