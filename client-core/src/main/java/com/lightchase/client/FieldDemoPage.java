@@ -90,13 +90,6 @@ final class FieldDemoPage {
     private boolean submitRequested;
     /** Which pass of the floor the room is in. */
     private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
-    /** Who the server picked to walk the boundary, and who this phone is. */
-    private String setupDrawerId;
-    private String mePlayerId;
-    /** Actions the server has to hear about; the app drains them each frame. */
-    private boolean confirmPending;
-    private boolean restartPending;
-    private boolean previewPending;
     /** The hold that starts a drawing pass; every irreversible step is a hold. */
     /** Two on-screen holds: the left one acts, the right one throws the pass away. */
     private final HoldBar[] holdBars = {new HoldBar(900), new HoldBar(900)};
@@ -149,64 +142,17 @@ final class FieldDemoPage {
         this.previewTrail = trail == null || trail.isEmpty() ? null
                 : java.util.List.copyOf(trail);
     }
-    /** Called by the app once per frame with what the room says about this player. */
-    void updateRoom(boolean host, boolean floorSubmitted,
-                    java.util.List<com.lightchase.contracts.field.PointMm> ring,
-                    com.lightchase.contracts.field.FieldSetupStage roomStage,
-                    String drawerId, String me) {
-        this.host = host;
-        this.floorSubmitted = floorSubmitted;
-        this.remoteRing = ring;
-        this.setupDrawerId = drawerId;
-        this.mePlayerId = me;
-        if (roomStage != null) {
-            this.drawStage = mapStage(roomStage);
-        }
-    }
 
-    /** The room's own stage names, translated into the page's machine. */
-    private static FieldDrawFlow.Stage mapStage(com.lightchase.contracts.field.FieldSetupStage s) {
-        switch (s) {
-            case BOUNDARY_DRAWING: return FieldDrawFlow.Stage.BOUNDARY_DRAWING;
-            case BOUNDARY_REVIEW: return FieldDrawFlow.Stage.BOUNDARY_REVIEW;
-            case BOUNDARY_CONFIRMING: return FieldDrawFlow.Stage.BOUNDARY_CONFIRMING;
-            case WALL_DRAWING: return FieldDrawFlow.Stage.WALL_DRAWING;
-            case WALL_REVIEW: return FieldDrawFlow.Stage.WALL_REVIEW;
-            case WALL_CONFIRMING: return FieldDrawFlow.Stage.WALL_CONFIRMING;
-            case READY: return FieldDrawFlow.Stage.READY;
-            default: return FieldDrawFlow.Stage.NONE;
-        }
-    }
 
-    /** True when this phone is the one the server asked to walk. */
-    private boolean iAmTheDrawer() {
-        return setupDrawerId != null && setupDrawerId.equals(mePlayerId);
-    }
 
-    boolean takeConfirmRequest() {
-        boolean v = confirmPending;
-        confirmPending = false;
-        return v;
-    }
 
-    boolean takeRestartRequest() {
-        boolean v = restartPending;
-        restartPending = false;
-        return v;
-    }
 
-    /** The trail to publish as a preview, drained once per frame. */
-    java.util.List<com.lightchase.contracts.field.PointM> takePreviewTrail() {
-        if (!previewPending || trail.size() < 2) {
-            return null;
-        }
-        previewPending = false;
-        java.util.List<com.lightchase.contracts.field.PointM> out = new java.util.ArrayList<>();
-        for (com.lightchase.contracts.field.PointMm p : trail.trail()) {
-            out.add(new com.lightchase.contracts.field.PointM(p.xMm() / 1000.0, p.yMm() / 1000.0));
-        }
-        return out;
-    }
+
+
+
+
+
+
 
     void toggle() {
         active = !active;
@@ -252,10 +198,15 @@ final class FieldDemoPage {
             finishPass();
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F10)) {
-            confirmPass();
+            pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_REVIEW
+                    || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING
+                    ? com.lightchase.contracts.field.FieldPreviewStage.WALL
+                    : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+            hint = "CONFIRMING...";
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F11)) {
-            restartPass();
+            pendingRestart = true;
+            hint = "REDRAWING...";
         }
         if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
             hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
@@ -357,17 +308,21 @@ final class FieldDemoPage {
             case BOUNDARY_REVIEW:
             case WALL_REVIEW:
                 if (index == 0) {
-                    confirmPending = true;
-                    confirmPass();
+                    pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_REVIEW
+                            ? com.lightchase.contracts.field.FieldPreviewStage.WALL
+                            : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+                    hint = "CONFIRMING...";
                 } else {
-                    restartPending = true;
-                    restartPass();
+                    pendingRestart = true;
+                    hint = "REDRAWING...";
                 }
                 break;
             case BOUNDARY_CONFIRMING:
             case WALL_CONFIRMING:
-                confirmPending = true;
-                confirmPass();
+                pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING
+                        ? com.lightchase.contracts.field.FieldPreviewStage.WALL
+                        : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+                hint = "CONFIRMING...";
                 break;
             default:
                 break;
@@ -415,7 +370,7 @@ final class FieldDemoPage {
                 || drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
             // While a pass is open every position is a step of the walk, not a corner.
             if (trail.add(point)) {
-                previewPending = iAmTheDrawer();
+                previewDirty = true;
                 hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
                         ? "BACK AT THE START - END THE PASS" : "");
             }
@@ -469,59 +424,12 @@ final class FieldDemoPage {
             hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " ADDED";
         }
         trail.clear();
-        drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.DRAWING_FINISHED);
+        // The room decides the stage from here; the page only reports what it walked.
     }
 
-    /** Confirming whatever the room is waiting on this player to confirm. */
-    private void confirmPass() {
-        if (!FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())) {
-            hint = "THERE IS NOTHING FOR YOU TO CONFIRM";
-            return;
-        }
-        if (networkSetup) {
-            pendingConfirmStage = (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW
-                    || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING)
-                    ? com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY
-                    : com.lightchase.contracts.field.FieldPreviewStage.WALL;
-            hint = "CONFIRMING " + pendingConfirmStage + "...";
-            return;
-        }
-        drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.DRAWER_CONFIRMED);
-        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING) {
-            drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.OTHER_CONFIRMED);
-        }
-        hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
-    }
 
-    /** Throwing the last pass away and walking it again. */
-    private void restartPass() {
-        boolean canRestartConfirming = networkSetup
-                && (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
-                || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING);
-        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_REVIEW
-                && drawStage != FieldDrawFlow.Stage.WALL_REVIEW
-                && !canRestartConfirming) {
-            hint = "THERE IS NOTHING TO REDRAW";
-            return;
-        }
-        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_REVIEW
-                || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING) {
-            trail.clear();
-            editor.undo();
-            previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
-        } else {
-            trail.clear();
-            previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
-        }
-        previewDirty = false;
-        if (networkSetup) {
-            pendingRestart = true;
-            hint = "RESTARTING DRAW...";
-            return;
-        }
-        drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.RESTART);
-        hint = "DRAW IT AGAIN";
-    }
+
+
 
     private void moveHandle(PointMm point) {
         switch (drag.kind) {
@@ -632,6 +540,13 @@ final class FieldDemoPage {
             }
         }
         pollActivePose();
+    }
+
+    /** The redraw the player asked for, drained once by the app that owns the transport. */
+    boolean takeRestartToSend() {
+        boolean v = pendingRestart;
+        pendingRestart = false;
+        return v;
     }
 
     com.lightchase.contracts.field.ConfirmFieldSetup takeConfirmStage() {

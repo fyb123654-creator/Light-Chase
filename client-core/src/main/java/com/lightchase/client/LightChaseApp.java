@@ -1181,7 +1181,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 if (confirmStage != null) {
                     modeGateway.confirmFieldSetup(confirmStage);
                 }
-                if (fieldDemo.takeRestartRequest()) {
+                if (fieldDemo.takeRestartToSend()) {
                     modeGateway.restartFieldDraw();
                 }
                 long now = nowMs();
@@ -1202,15 +1202,6 @@ public final class LightChaseApp extends ApplicationAdapter {
                     }
                 }
             }
-            fieldDemo.updateRoom(
-                    fieldRoom != null && session != null
-                            && session.playerId.equals(fieldRoom.hostPlayerId()),
-                    fieldRoom != null && fieldRoom.fieldMap() != null,
-                    fieldRoom != null && fieldRoom.fieldMap() != null
-                            ? fieldRoom.fieldMap().map().boundary() : null,
-                    fieldRoom == null ? null : fieldRoom.setupStage(),
-                    fieldRoom == null ? null : fieldRoom.setupDrawerId(),
-                    session == null ? null : session.playerId);
             fieldDemo.handleInput(ui, Gdx.graphics.getDeltaTime());
             fieldDemo.draw(shapes, batch, fonts, ui);
             return;
