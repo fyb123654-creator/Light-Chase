@@ -154,7 +154,7 @@ public class LobbyInboundBackpressureTest {
         blockLogic();
         for (int i = 1; i <= 4; i++) {
             Map<String, Object> body = new LinkedHashMap<>();
-            body.put("inputSeq", i); body.put("moveX", 0); body.put("moveY", 0); body.put("aimRad", null);
+            body.put("inputSeq", i); body.put("moveX", 0); body.put("moveY", 0);
             body.put("interactHeld", i == 1 || i == 4); body.put("dropId", i == 3 ? 1L : null);
             server.onMessage(thief.socket, codec.encode("INPUT", ++thief.seq, null, match, body));
         }

@@ -320,29 +320,26 @@ public class FakeGatewayTest {
 
         walkTo(g, l, d, 9.5, 8.5);
         assertNotNull("the police appears inside the rectangle", l.view.opponent);
-        assertNotNull(l.view.opponent.beam);
+        assertEquals(d.map.spawns.get(Role.POLICE).headingRad, l.view.opponent.headingRad, 1e-9);
 
         walkTo(g, l, d, 14.5, 8.5);
         assertNull("outside the rectangle the opponent must be null, not a stale position", l.view.opponent);
     }
 
-    @Test public void offlinePoliceCanAimWithoutMoving() {
+    @Test public void offlinePoliceKeepsItsLastMovementDirectionAfterStopping() {
         DataFiles d = DataFiles.bundled();
         Listener l = new Listener();
         FakeGateway g = fixture(d, l);
         g.selectRole(Role.POLICE);
         g.setReady(true);
         g.advance(3.2f);
-        double x = l.view.self.x;
-        double y = l.view.self.y;
-
-        g.submitInput(new InputFrame(0, 0, Math.PI / 2.0, false, false));
+        g.submitInput(new InputFrame(0, 1, false, false));
         g.advance(0.1f);
+        assertEquals(Math.PI / 2.0, l.view.self.headingRad, 1e-9);
 
-        assertEquals(x, l.view.self.x, 1e-9);
-        assertEquals(y, l.view.self.y, 1e-9);
-        assertEquals(Math.PI / 2.0, l.view.self.aimRad, 1e-9);
-        assertEquals(d.rules.beamRange, l.view.self.beam.range, 1e-9);
+        g.submitInput(InputFrame.ZERO);
+        g.advance(0.1f);
+        assertEquals(Math.PI / 2.0, l.view.self.headingRad, 1e-9);
     }
 
     private static void advanceFor(FakeGateway g, double seconds) {

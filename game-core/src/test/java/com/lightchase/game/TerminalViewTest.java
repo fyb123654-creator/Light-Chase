@@ -2,7 +2,6 @@ package com.lightchase.game;
 
 import com.lightchase.contracts.Departure;
 import com.lightchase.contracts.DepartureReason;
-import com.lightchase.contracts.InteractionBlock;
 import com.lightchase.contracts.MatchEngine;
 import com.lightchase.contracts.MatchResult;
 import com.lightchase.contracts.ResultReason;
@@ -34,7 +33,7 @@ public class TerminalViewTest {
         assertNull(thief.interaction.active);
         assertEquals(0, thief.interaction.progressTicks);
         assertFalse(thief.interaction.requiresRelease);
-        assertEquals(InteractionBlock.NO_TARGET, thief.interaction.blockedReason);
+        assertEquals(com.lightchase.contracts.InteractionBlock.NO_TARGET, thief.interaction.blockedReason);
     }
 
     @Test

@@ -8,7 +8,7 @@ import java.util.*;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
-/** Protocol-only fake peers: no socket, Android or game engine is needed. */
+/** Protocol-only fake peers: no socket, Android or game engine is needed for B1. */
 public class ProtocolContractTest {
     private final WireCodec codec = new WireCodec();
 
@@ -27,21 +27,18 @@ public class ProtocolContractTest {
         samples.put("SELECT_ROLE", codec.encode("SELECT_ROLE", 3, "r3", null, fields("role", "POLICE")));
         samples.put("SET_READY", codec.encode("SET_READY", 4, "r4", null, fields("ready", true)));
         samples.put("INPUT", codec.encode("INPUT", 5, null, "m1",
-                fields("inputSeq", 1, "moveX", 1.0, "moveY", 0.0, "aimRad", 1.5,
-                        "interactHeld", false, "dropId", null)));
-        samples.put("USE_ITEM", codec.encode("USE_ITEM", 6, "a:1", "m1",
-                fields("actionId", 1, "slot", 0, "expectedItemId", "S1")));
-        samples.put("HEARTBEAT", codec.encode("HEARTBEAT", 7, null, null, fields("nonce", 7)));
-        samples.put("LEAVE_ROOM", codec.encode("LEAVE_ROOM", 8, "r7", null, fields("reason", "BACKGROUND")));
-        samples.put("RETURN_LOBBY", codec.encode("RETURN_LOBBY", 9, "r8", "m1", fields("resultId", "m1:result")));
-        samples.put("RESULT_ACK", codec.encode("RESULT_ACK", 10, null, "m1", fields("resultId", "m1:result")));
+                fields("inputSeq", 1, "moveX", 1.0, "moveY", 0.0, "interactHeld", false, "dropId", null)));
+        samples.put("HEARTBEAT", codec.encode("HEARTBEAT", 6, null, null, fields("nonce", 7)));
+        samples.put("LEAVE_ROOM", codec.encode("LEAVE_ROOM", 7, "r7", null, fields("reason", "BACKGROUND")));
+        samples.put("RETURN_LOBBY", codec.encode("RETURN_LOBBY", 8, "r8", "m1", fields("resultId", "m1:result")));
+        samples.put("RESULT_ACK", codec.encode("RESULT_ACK", 9, null, "m1", fields("resultId", "m1:result")));
         return samples;
     }
 
     private Map<String, String> serverMessages() throws Exception {
         Map<String, String> samples = new LinkedHashMap<>();
         samples.put("WELCOME", codec.encode("WELCOME", 1, "r1", null,
-                fields("sessionId", "s1", "playerId", "p1", "protocolVersion", Protocol.VERSION,
+                fields("sessionId", "s1", "playerId", "p1", "protocolVersion", 1,
                         "mapHash", "test-map", "configHash", "test-rules", "heartbeatMs", 1000, "disconnectMs", 5000)));
         samples.put("ACK", codec.encode("ACK", 2, "r2", null, fields("action", "JOIN_ROOM")));
         samples.put("ERROR", codec.encode("ERROR", 3, null, null,
@@ -51,22 +48,18 @@ public class ProtocolContractTest {
         samples.put("ROOM_STATE", codec.encode("ROOM_STATE", 4, null, null, room));
         samples.put("SNAPSHOT", fixture("/protocol/police-hidden.json"));
         samples.put("GAME_OVER", fixture("/protocol/game-over.json"));
-        samples.put("ACTION_RESULT", codec.encode("ACTION_RESULT", 5, "a:1", "m1",
-                new ActionResult("m1", 1, 0, "S1", true, "OK", 100)));
-        samples.put("PUBLIC_EVENT", codec.encode("PUBLIC_EVENT", 6, null, "m1",
-                new PublicEvent("T1", PublicEventType.PORTAL_STARTED, "m1", 120, "P1", "T1")));
         samples.put("PONG", codec.encode("PONG", 7, null, null, fields("nonce", 7, "serverTimeMs", 1000)));
         return samples;
     }
 
-    @Test public void allClientMessagesHaveExactBodiesAndDirection() {
+    @Test public void allNineClientMessagesHaveExactBodiesAndDirection() {
         for (Map.Entry<String, String> sample : clientMessages().entrySet()) {
             assertEquals(sample.getKey(), codec.decodeClient(sample.getValue()).type);
             assertThrows(sample.getKey(), IllegalArgumentException.class, () -> codec.decodeServer(sample.getValue()));
         }
     }
 
-    @Test public void allServerMessagesHaveExactBodiesAndDirection() throws Exception {
+    @Test public void allSevenServerMessagesHaveExactBodiesAndDirection() throws Exception {
         for (Map.Entry<String, String> sample : serverMessages().entrySet()) {
             assertEquals(sample.getKey(), codec.decodeServer(sample.getValue()).type);
             assertThrows(sample.getKey(), IllegalArgumentException.class, () -> codec.decodeClient(sample.getValue()));
@@ -108,27 +101,6 @@ public class ProtocolContractTest {
         codec.decodeClient(input.toString());
     }
 
-    @Test public void actionRequestIdPrefixAndMatchingAreEnforced() {
-        String controlWithActionPrefix = codec.encode("SELECT_ROLE", 1, "a:1", null, fields("role", "POLICE"));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(controlWithActionPrefix));
-
-        String mismatchedUseItem = codec.encode("USE_ITEM", 1, "a:2", "m1",
-                fields("actionId", 1, "slot", 0, "expectedItemId", "S1"));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(mismatchedUseItem));
-
-        String badSlot = codec.encode("USE_ITEM", 1, "a:1", "m1",
-                fields("actionId", 1, "slot", 2, "expectedItemId", "S1"));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(badSlot));
-
-        String mismatchedResult = codec.encode("ACTION_RESULT", 1, "a:2", "m1",
-                new ActionResult("m1", 1, 0, "S1", true, "OK", 10));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(mismatchedResult));
-
-        String mismatchedEventMatch = codec.encode("PUBLIC_EVENT", 1, null, "m2",
-                new PublicEvent("T1", PublicEventType.PORTAL_STARTED, "m1", 10, "P1", "T1"));
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(mismatchedEventMatch));
-    }
-
     @Test public void stringBooleansUnknownEnumsAndNonFiniteNumbersAreRejected() {
         String ready = clientMessages().get("SET_READY").replace("true", "\"true\"");
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(ready));
@@ -138,8 +110,6 @@ public class ProtocolContractTest {
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(leave));
         String input = clientMessages().get("INPUT").replace("\"moveX\":1.0", "\"moveX\":1e400");
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(input));
-        String badAim = clientMessages().get("INPUT").replace("\"aimRad\":1.5", "\"aimRad\":\"1.5\"");
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(badAim));
     }
 
     @Test public void requestAndMatchCorrelationCannotBeSilentlyDropped() {
@@ -173,12 +143,7 @@ public class ProtocolContractTest {
                 assertNull(view.opponent); assertNull(view.thief);
                 assertTrue(roundTrip.get("thief").isJsonNull());
                 assertFalse(roundTrip.has("groundMaterials"));
-                assertNotNull(view.self.aimRad);
-                assertNotNull(view.self.beam);
-            } else {
-                assertEquals(12, view.interaction.progressTicks);
-                assertFalse(roundTrip.getAsJsonObject("thief").has("interaction"));
-            }
+            } else assertEquals(12, view.interaction.progressTicks);
         }
     }
 
@@ -191,37 +156,6 @@ public class ProtocolContractTest {
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(thief.toString()));
     }
 
-    @Test public void inventorySlotsAndRoleAimConstraintsAreEnforced() throws Exception {
-        JsonObject police = JsonParser.parseString(fixture("/protocol/police-hidden.json")).getAsJsonObject();
-        JsonObject oneSlot = police.deepCopy();
-        oneSlot.getAsJsonObject("body").getAsJsonArray("inventory").remove(1);
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(oneSlot.toString()));
-
-        JsonObject policeWithoutAim = police.deepCopy();
-        policeWithoutAim.getAsJsonObject("body").getAsJsonObject("self").add("aimRad", JsonNull.INSTANCE);
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(policeWithoutAim.toString()));
-
-        JsonObject thief = JsonParser.parseString(fixture("/protocol/thief-interacting.json")).getAsJsonObject();
-        JsonObject thiefWithAim = thief.deepCopy();
-        thiefWithAim.getAsJsonObject("body").getAsJsonObject("self").addProperty("aimRad", 0.5);
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(thiefWithAim.toString()));
-    }
-
-    @Test public void snapshotsRequireNormalizedMarkProgress() throws Exception {
-        JsonObject snapshot = JsonParser.parseString(fixture("/protocol/police-hidden.json")).getAsJsonObject();
-        JsonObject body = snapshot.getAsJsonObject("body");
-        body.remove("markProgress");
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
-        body.addProperty("markProgress", 1.01);
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
-        body.addProperty("markProgress", -0.01);
-        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
-        body.addProperty("markProgress", 0.5);
-        PlayerView view = codec.body(codec.decodeServer(snapshot.toString()), PlayerView.class);
-        assertEquals(0.5, view.markProgress, 0.0);
-        assertNull(view.opponent);
-    }
-
     @Test public void nestedPrivateTyposAndInvalidArrayElementsAreRejected() throws Exception {
         JsonObject thief = JsonParser.parseString(fixture("/protocol/thief-interacting.json")).getAsJsonObject();
         thief.getAsJsonObject("body").getAsJsonObject("thief").getAsJsonArray("groundMaterials").add(JsonNull.INSTANCE);
@@ -232,8 +166,27 @@ public class ProtocolContractTest {
     }
 
     @Test public void otherProtocolVersionIsLeftForReceiverToReportMismatch() {
-        WireCodec.Message m = codec.decodeClient("{\"v\":1,\"type\":\"LEGACY\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"legacy\":true}}");
-        assertEquals(1, m.v);
+        WireCodec.Message m = codec.decodeClient("{\"v\":2,\"type\":\"FUTURE\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"future\":true}}");
+        assertEquals(2, m.v);
+    }
+
+    @Test public void classicRejectsIndependentAimAndItemCommands() {
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
+                codec.encode("USE_ITEM", 1, "a:1", "m", fields("actionId", 1))));
+        JsonObject input = JsonParser.parseString(clientMessages().get("INPUT")).getAsJsonObject();
+        input.getAsJsonObject("body").addProperty("aimRad", 0.0);
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(input.toString()));
+    }
+
+    @Test public void classicSnapshotValidatesMarkProgress() throws Exception {
+        JsonObject snapshot = JsonParser.parseString(fixture("/protocol/police-hidden.json")).getAsJsonObject();
+        JsonObject body = snapshot.getAsJsonObject("body");
+        body.addProperty("markProgress", 0.5);
+        assertEquals(0.5, codec.body(codec.decodeServer(snapshot.toString()), PlayerView.class).markProgress, 0.0);
+        body.addProperty("markProgress", 1.01);
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
+        body.remove("markProgress");
+        assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(snapshot.toString()));
     }
 
     private void validateEither(String source) {

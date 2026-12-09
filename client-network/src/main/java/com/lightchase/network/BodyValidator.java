@@ -1,8 +1,6 @@
 package com.lightchase.network;
 
 import com.google.gson.*;
-import com.lightchase.contracts.ItemInstance;
-import com.lightchase.contracts.PlayerView;
 import java.lang.reflect.*;
 import java.util.*;
 
@@ -12,11 +10,8 @@ final class BodyValidator {
     private static final Set<String> NULLABLE = new HashSet<>(Arrays.asList(
             "RoomState.matchId", "RoomPlayer.role",
             "PlayerView.opponent", "PlayerView.thief",
-            "ActorPose.aimRad", "ActorPose.beam",
-            "VisibleOpponent.aimRad", "VisibleOpponent.beam",
-            "ThiefPrivate.carriedMaterialId", "ThiefPrivate.card",
+            "ThiefPrivate.carriedMaterialId",
             "InteractionView.candidate", "InteractionView.active",
-            "InteractionTarget.expectedCardId",
             "MatchResult.winner", "MatchResult.departedPlayerId"));
 
     static void validate(JsonElement e, Type type) {
@@ -71,14 +66,7 @@ final class BodyValidator {
             names.add(f.getName());
             JsonElement value = o.get(f.getName());
             if (value == null) bad();
-            if (c == PlayerView.class && "inventory".equals(f.getName())) {
-                if (!value.isJsonArray()) bad();
-                JsonArray arr = value.getAsJsonArray();
-                if (arr.size() != 2) bad();
-                for (JsonElement el : arr) {
-                    if (!el.isJsonNull()) validate(el, ItemInstance.class);
-                }
-            } else if (value.isJsonNull()) {
+            if (value.isJsonNull()) {
                 if (!NULLABLE.contains(c.getSimpleName() + "." + f.getName())) bad();
             } else {
                 validate(value, f.getGenericType());
@@ -91,18 +79,6 @@ final class BodyValidator {
             if (markProgress < 0.0 || markProgress > 1.0) bad();
             boolean police = o.get("role").getAsString().equals("POLICE");
             if (police != o.get("thief").isJsonNull()) bad();
-            JsonObject self = o.getAsJsonObject("self");
-            if (police == self.get("aimRad").isJsonNull()) bad();
-            if (police == self.get("beam").isJsonNull()) bad();
-            if (!o.get("opponent").isJsonNull()) {
-                JsonObject opp = o.getAsJsonObject("opponent");
-                if (police != opp.get("aimRad").isJsonNull()) bad();
-                if (police != opp.get("beam").isJsonNull()) bad();
-            }
-        }
-        if (c.getSimpleName().equals("InteractionTarget")) {
-            boolean unlock = "UNLOCK_PORTAL".equals(o.get("type").getAsString());
-            if (!unlock && !o.get("expectedCardId").isJsonNull()) bad();
         }
     }
 

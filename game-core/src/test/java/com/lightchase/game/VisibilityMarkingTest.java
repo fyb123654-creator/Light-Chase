@@ -46,10 +46,8 @@ public class VisibilityMarkingTest {
     }
 
     private static StepInput one(long tick, String player, double x, double y) {
-        Double aim = player.equals("p") && (x != 0 || y != 0)
-                ? RuleMath.normalizeAngle(Math.atan2(y, x)) : null;
         return new StepInput(tick,
-                Arrays.asList(new PlayerCommand(player, tick, x, y, aim, false, null)),
+                Arrays.asList(new PlayerCommand(player, tick, x, y, false, null)),
                 Collections.emptyList());
     }
 
@@ -367,7 +365,7 @@ public class VisibilityMarkingTest {
         assertTrue(engine.step(empty(69)).visibilityChanged); // invisible -> immune
 
         run(engine, 70, 29); // 70..98: immune and hidden
-        assertTrue(engine.step(empty(99)).visibilityChanged); // immune -> normal protection change
+        assertTrue(engine.step(empty(99)).visibilityChanged); // immune -> normal and visible
     }
 
     @Test

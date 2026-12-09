@@ -2,7 +2,6 @@ package com.lightchase.client;
 
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
-import com.lightchase.contracts.BeamView;
 import com.lightchase.contracts.PlayerView;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.geometry.WorldGeometry;
@@ -42,13 +41,11 @@ final class BeamLayer {
     void draw(PlayerView view, ViewInterpolator interpolator) {
         boolean localPolice = view.role == Role.POLICE;
         if (!localPolice && !interpolator.opponentVisible()) return;
-        BeamView beam = localPolice ? view.self.beam : view.opponent.beam;
-        if (beam == null) return;
         double cx = localPolice ? interpolator.selfX() : interpolator.opponentX();
         double cy = localPolice ? interpolator.selfY() : interpolator.opponentY();
-        double heading = interpolator.policeAim();
-        double half = beam.halfAngleRad;
-        double range = beam.range;
+        double heading = interpolator.policeHeading();
+        double half = Math.toRadians(data.rules.beamAngleDeg) / 2.0;
+        double range = data.rules.beamRange;
 
         float[] innerX = new float[RAYS];
         float[] innerY = new float[RAYS];

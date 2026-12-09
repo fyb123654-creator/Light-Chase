@@ -105,28 +105,12 @@ public class TouchControllerTest {
 
     @Test public void policeCannotUseThiefControls() {
         TouchController c = new TouchController();
-        assertTrue(c.down(1, HX, HY, false));
+        assertFalse(c.down(1, HX, HY, false));
         assertFalse(c.down(2, HX, HY, false, true));
         InputFrame f = c.frame();
         assertFalse(f.interactHeld);
         assertFalse(f.dropPressed);
         assertTrue("the stick still works for the police", c.down(3, CX + 60, CY, false));
-    }
-
-    @Test public void policeCanAimIndependentlyAndKeepsTheAngleAfterRelease() {
-        TouchController c = new TouchController();
-        assertTrue(c.down(1, CX + 60, CY, false));
-        assertTrue(c.down(2, c.actionX(), c.actionY(), false));
-        assertNull("touching the centre does not turn the flashlight", c.frame().aimRad);
-        assertTrue(c.drag(2, c.actionX() - 60, c.actionY()));
-        assertEquals(Math.PI, c.frame().aimRad, 1e-9);
-        assertTrue(c.frame().moveX > 0);
-        c.up(2);
-        assertEquals(Math.PI, c.frame().aimRad, 1e-9);
-        c.clear();
-        assertTrue(c.down(3, c.actionX(), c.actionY(), true));
-        assertTrue(c.frame().interactHeld);
-        assertNull(c.frame().aimRad);
     }
 
     @Test public void dropIsOneShot() {

@@ -1,17 +1,14 @@
 package com.lightchase.game;
 
-import com.lightchase.contracts.InteractionBlock;
 import com.lightchase.contracts.InteractionTarget;
 
-/** Current interaction candidate/active target and hold progress for one actor. */
+/** Current interaction candidate/active target and hold progress. */
 final class InteractionState {
     InteractionTarget candidate;
     InteractionTarget active;
     int progressTicks;
     boolean requiresRelease;
-    InteractionBlock blockedReason = InteractionBlock.NO_TARGET;
-    /** One-step diagnostic when a locked target disappears mid-hold. */
-    InteractionBlock forcedReason;
+    String blockedReason = "NO_TARGET";
 
     void clearActive() {
         active = null;
@@ -23,7 +20,6 @@ final class InteractionState {
         candidate = null;
         clearActive();
         requiresRelease = false;
-        blockedReason = InteractionBlock.NO_TARGET;
-        forcedReason = null;
+        blockedReason = "NO_TARGET";
     }
 }

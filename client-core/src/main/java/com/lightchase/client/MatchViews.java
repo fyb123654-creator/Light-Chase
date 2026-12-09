@@ -54,9 +54,6 @@ final class MatchViews {
         if (selfRole == Role.THIEF) {
             float capTop = UiTheme.H - (touch.actionY() - TouchController.HOLD_R) + 12f;
             button.drawCaption(ctx.batch, ctx.fonts.mono, touch.actionX(), capTop, UiTheme.MUTED);
-        } else if (selfRole == Role.POLICE) {
-            float top = UiTheme.H - touch.actionY() - UiDraw.capHeight(ctx.fonts.mono) / 2f;
-            ctx.widgets.centered(ctx.fonts.mono, "AIM", touch.actionX(), top, Color.WHITE, 1.5f);
         }
 
         String quitLabel = quit.active() ? "LEAVING..." : "QUIT MATCH";

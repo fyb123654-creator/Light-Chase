@@ -33,8 +33,6 @@ public class GatewayRematchIntegrationTest {
         @Override public void onRoom(RoomState room) { this.room = room; }
         @Override public void onView(PlayerView view) { this.view = view; }
         @Override public void onResult(MatchResult result) { this.result = result; }
-        @Override public void onAction(ActionStatus status) {}
-        @Override public void onEvent(PublicEvent event) {}
         @Override public void onError(GatewayError error) { errors.add(error); }
     }
 
@@ -94,28 +92,17 @@ public class GatewayRematchIntegrationTest {
             assertEquals(0.0, police.view.markProgress, 0.0);
             assertEquals(0.0, thief.view.markProgress, 0.0);
 
-            // Move police east toward thief spawn while aiming west, then shine beam onto thief.
+            // Move east to direct the beam at the thief, then keep that heading while stopped.
             for (int i = 0; i < 65 && police.view.self.x < 17.2; i++) {
-                stepInputs(server, now, police, thief, new InputFrame(1, 0, Math.PI, false, false));
+                stepInputs(server, now, police, thief, new InputFrame(1, 0, false, false));
             }
-            for (int i = 0; i < 4; i++) {
-                stepInputs(server, now, police, thief, new InputFrame(0, 0, 0.0, false, false));
-            }
+            assertEquals(0.0, police.view.self.headingRad, 1e-9);
             await(server, () -> police.view.markProgress > 0.0 && thief.view.markProgress > 0.0,
                     police, thief);
-            double litProgress = police.view.markProgress;
-            assertEquals(litProgress, thief.view.markProgress, 1e-9);
 
-            // Turn beam away so thief leaves the beam: markProgress must decay gradually rather than reset to 0.
-            stepInputs(server, now, police, thief, new InputFrame(0, 0, Math.PI, false, false));
-            await(server, () -> police.view.markProgress < litProgress && thief.view.markProgress < litProgress,
-                    police, thief);
-            assertTrue("progress must decay gradually on both views",
-                    police.view.markProgress > 0.0 && thief.view.markProgress > 0.0);
-
-            // Aim back until police lands 3 marks and captures thief.
+            // Leave the beam pointing east for all three marks.
             for (int i = 0; i < 150 && (police.result == null || thief.result == null); i++) {
-                stepInputs(server, now, police, thief, new InputFrame(0, 0, 0.0, false, false));
+                stepInputs(server, now, police, thief, InputFrame.ZERO);
             }
             await(server, () -> police.result != null && thief.result != null
                     && police.room.phase == RoomPhase.FINISHED

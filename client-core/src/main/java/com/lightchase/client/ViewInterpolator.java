@@ -26,7 +26,7 @@ public final class ViewInterpolator {
     private double selfX;
     private double selfY;
     private double selfHeading;
-    private double policeAim;
+    private double policeHeading;
     private float markProgress;
     private double opponentX;
     private double opponentY;
@@ -56,7 +56,7 @@ public final class ViewInterpolator {
         opponentVisible = false;
         opponentCarrying = false;
         selfX = selfY = opponentX = opponentY = 0;
-        selfHeading = policeAim = 0;
+        selfHeading = policeHeading = 0;
         markProgress = 0f;
     }
 
@@ -64,7 +64,7 @@ public final class ViewInterpolator {
     public void sample(long nowMs) {
         opponentVisible = false;
         opponentCarrying = false;
-        policeAim = 0;
+        policeHeading = 0;
         if (current == null) return;
 
         double alpha = 1.0;
@@ -85,8 +85,7 @@ public final class ViewInterpolator {
         double previousHeading = previous == null ? current.self.headingRad : previous.self.headingRad;
         selfHeading = interpolateAngle(previousHeading, current.self.headingRad, alpha);
         if (current.role == Role.POLICE) {
-            policeAim = sampleAim(previous == null ? null : previous.self.aimRad,
-                    current.self.aimRad, selfHeading, alpha);
+            policeHeading = selfHeading;
         }
 
         if (current.opponent != null) {
@@ -99,15 +98,11 @@ public final class ViewInterpolator {
             // A boolean cannot be interpolated: always follow the newest snapshot.
             opponentCarrying = current.opponent.carrying;
             if (current.opponent.role == Role.POLICE) {
-                policeAim = sampleAim(hadOpponent ? previous.opponent.aimRad : null,
-                        current.opponent.aimRad, current.opponent.headingRad, alpha);
+                double heading = current.opponent.headingRad;
+                policeHeading = hadOpponent
+                        ? interpolateAngle(previous.opponent.headingRad, heading, alpha) : heading;
             }
         }
-    }
-
-    private static double sampleAim(Double from, Double to, double heading, double alpha) {
-        if (to == null) return heading;
-        return from == null ? to : interpolateAngle(from, to, alpha);
     }
 
     private static double interpolateAngle(double from, double to, double alpha) {
@@ -123,7 +118,7 @@ public final class ViewInterpolator {
     public double selfX() { return selfX; }
     public double selfY() { return selfY; }
     public double selfHeading() { return selfHeading; }
-    public double policeAim() { return policeAim; }
+    public double policeHeading() { return policeHeading; }
     public float markProgress() { return markProgress; }
     public double opponentX() { return opponentX; }
     public double opponentY() { return opponentY; }

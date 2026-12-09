@@ -326,7 +326,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.margin = UiTheme.MARGIN;
         f.chipTop = CONNECT_CHIP_TOP;
         f.chipW = connectColumn(w);
-        f.game = fieldMode ? "V2 FIELD" : "V1 CLASSIC";
+        f.game = fieldMode ? "V3 FIELD" : "V1 CLASSIC";
         f.chipH = BOX_H;
         f.gap = GRID_GAP;
         f.actionTop = CONNECT_ACTION_TOP;
@@ -408,103 +408,136 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     /**
-     * Everything the field transport reports. The classic session keeps its own gateway, so this
-     * listener only has to remember the room and hand snapshots to the field page.
+     * Everything the field transport reports. Bound to a specific gateway instance so a closed
+     * transport can never overwrite a newer connection's state.
      */
-    private final com.lightchase.contracts.field.ModeGatewayListener modeListener =
-            new com.lightchase.contracts.field.ModeGatewayListener() {
-                @Override public void onSession(com.lightchase.contracts.SessionInfo session) {
-                    callbacks.add(() -> {
-                        LightChaseApp.this.session = session;   // identity is the same concept in both modes
-                        if (session == null) resetSession();
-                    });
-                }
+    private com.lightchase.contracts.field.ModeGatewayListener newModeListener(
+            final com.lightchase.contracts.field.ModeGateway boundGateway) {
+        return new com.lightchase.contracts.field.ModeGatewayListener() {
+            @Override public void onSession(com.lightchase.contracts.SessionInfo s) {
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    LightChaseApp.this.session = s;   // identity is the same concept in both modes
+                    if (s == null) resetSession();
+                });
+            }
 
-                @Override public void onControl(com.lightchase.contracts.ControlStatus status) {
-                    if (status == null) return;
-                    callbacks.add(() -> onControlStatus(status));
-                }
+            @Override public void onControl(com.lightchase.contracts.ControlStatus status) {
+                if (status == null) return;
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    onControlStatus(status);
+                });
+            }
 
-                @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
-                    // The classic session keeps its own connection state; the field transport only
-                    // needs to say something when it fails, and onError already does that.
-                    if (status != null && "FAILED".equals(status.state)) {
+            @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
+                if (status == null || status.state == null) return;
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    if ("FAILED".equals(status.state)) {
                         String reason = status.reason == null ? "CONNECTION FAILED" : status.reason;
-                        callbacks.add(() -> errorText = reason);
-                    }
-                }
-
-                @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
-                    callbacks.add(() -> {
-                        RoomPhase previousPhase = fieldRoom == null ? null : fieldRoom.phase();
-                        fieldRoom = room;
-                        // The lobby view speaks the classic RoomState. Keep one mirrored copy so the
-                        // shared role/ready page has data in field mode instead of drawing blanks.
-                        LightChaseApp.this.room = toClassicRoom(room);
-                        if (room != null && room.phase() == RoomPhase.LOBBY
-                                && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
-                            lobby.suppressRoomRole = false;
-                            lobby.readyQueued = false;
-                            lobby.readyReturning = false;
-                            lobby.readyPress = 0f;
-                        }
-                        if (room != null && room.phase() == RoomPhase.COUNTDOWN
-                                && previousPhase != RoomPhase.COUNTDOWN) {
-                            resetActionButton();
-                            quit.reset();
-                            java.util.Arrays.fill(countDot, 0f);
-                        }
-                        if (room != null && (room.phase() == RoomPhase.LOBBY
-                                || room.phase() == RoomPhase.COUNTDOWN)) {
-                            if (shownPage != Page.RESULT) fieldResult = null;
-                            touch.clear();
-                        }
-                        Role selfRole = fieldSelfRole();
-                        if (!lobby.suppressRoomRole) lobby.selectedRole = selfRole;
-                        // The socket has to be welcomed and joined before a control can be sent.
-                        if (fieldMode && !fieldModeRequested && modeGateway != null && room != null
-                                && room.mode() == com.lightchase.contracts.field.GameMode.CLASSIC
-                                && session != null
-                                && session.playerId.equals(room.hostPlayerId())) {
-                            fieldModeRequested = true;
-                            modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
-                        }
-                    });
-                }
-
-                @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
-                    if (preview == null || preview.trail().isEmpty()) {
-                        callbacks.add(() -> fieldDemo.acceptPreview(java.util.List.of()));
+                        errorText = reason;
+                        notice = "";
+                        closeQuietly(boundGateway);
+                        resetSession();
+                        connectionState = ConnectionStates.DISCONNECTED;
+                        connectionDetail = reason;
                         return;
                     }
-                    java.util.List<com.lightchase.contracts.field.PointMm> pts =
-                            new java.util.ArrayList<>(preview.trail().size());
-                    for (com.lightchase.contracts.field.PointM p : preview.trail()) {
-                        pts.add(com.lightchase.client.field.FieldCoordinates.quantize(p.x(), p.y()));
-                    }
-                    callbacks.add(() -> fieldDemo.acceptPreview(pts));
-                }
-
-                @Override public void onClassicView(com.lightchase.contracts.PlayerView view) { }
-
-                @Override public void onFieldView(com.lightchase.contracts.field.FieldSnapshot snapshot) {
-                    callbacks.add(() -> fieldDemo.acceptSnapshot(snapshot));
-                }
-
-
-                @Override public void onResult(com.lightchase.contracts.MatchResult result) {
-                    callbacks.add(() -> {
-                        quit.onResult(result);
-                        fieldResult = result;
+                    connectionState = status.state;
+                    connectionDetail = status.reason == null ? "" : status.reason;
+                    if (!ConnectionStates.isSessionAlive(status.state)) {
+                        dropFrame();
                         touch.clear();
-                    });
-                }
+                    }
+                });
+            }
 
-                @Override public void onError(com.lightchase.contracts.GatewayError error) {
-                    if (error == null) return;
-                    callbacks.add(() -> errorText = error.code);
+            @Override public void onRoom(com.lightchase.contracts.field.ModeRoomState room) {
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    RoomPhase previousPhase = fieldRoom == null ? null : fieldRoom.phase();
+                    fieldRoom = room;
+                    // The lobby view speaks the classic RoomState. Keep one mirrored copy so the
+                    // shared role/ready page has data in field mode instead of drawing blanks.
+                    LightChaseApp.this.room = toClassicRoom(room);
+                    if (room != null && room.phase() == RoomPhase.LOBBY
+                            && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
+                        lobby.suppressRoomRole = false;
+                        lobby.readyQueued = false;
+                        lobby.readyReturning = false;
+                        lobby.readyPress = 0f;
+                    }
+                    if (room != null && room.phase() == RoomPhase.COUNTDOWN
+                            && previousPhase != RoomPhase.COUNTDOWN) {
+                        resetActionButton();
+                        quit.reset();
+                        java.util.Arrays.fill(countDot, 0f);
+                    }
+                    if (room != null && (room.phase() == RoomPhase.LOBBY
+                            || room.phase() == RoomPhase.COUNTDOWN)) {
+                        if (shownPage != Page.RESULT) fieldResult = null;
+                        touch.clear();
+                    }
+                    Role selfRole = fieldSelfRole();
+                    if (!lobby.suppressRoomRole) lobby.selectedRole = selfRole;
+                    // The socket has to be welcomed and joined before a control can be sent.
+                    if (fieldMode && !fieldModeRequested && modeGateway != null && room != null
+                            && room.mode() == com.lightchase.contracts.field.GameMode.CLASSIC
+                            && session != null
+                            && session.playerId.equals(room.hostPlayerId())) {
+                        fieldModeRequested = true;
+                        modeGateway.setMode(com.lightchase.contracts.field.GameMode.FIELD);
+                    }
+                });
+            }
+
+            @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
+                if (preview == null || preview.trail().isEmpty()) {
+                    callbacks.add(() -> {
+                        if (modeGateway != boundGateway) return;
+                        fieldDemo.acceptPreview(java.util.List.of());
+                    });
+                    return;
                 }
-            };
+                java.util.List<com.lightchase.contracts.field.PointMm> pts =
+                        new java.util.ArrayList<>(preview.trail().size());
+                for (com.lightchase.contracts.field.PointM p : preview.trail()) {
+                    pts.add(com.lightchase.client.field.FieldCoordinates.quantize(p.x(), p.y()));
+                }
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    fieldDemo.acceptPreview(pts);
+                });
+            }
+
+            @Override public void onClassicView(com.lightchase.contracts.PlayerView view) { }
+
+            @Override public void onFieldView(com.lightchase.contracts.field.FieldSnapshot snapshot) {
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    fieldDemo.acceptSnapshot(snapshot);
+                });
+            }
+
+            @Override public void onResult(com.lightchase.contracts.MatchResult result) {
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    quit.onResult(result);
+                    fieldResult = result;
+                    touch.clear();
+                });
+            }
+
+            @Override public void onError(com.lightchase.contracts.GatewayError error) {
+                if (error == null) return;
+                callbacks.add(() -> {
+                    if (modeGateway != boundGateway) return;
+                    handleGatewayError(error, true);
+                });
+            }
+        };
+    }
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -628,108 +661,100 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     // ---------------------------------------------------------------- gateway
 
-    private void connect() {
-        if (ConnectionStates.isSessionAlive(connectionState)
+    private boolean isConnectionActive() {
+        return ConnectionStates.isSessionAlive(connectionState)
                 || ConnectionStates.CONNECTING.equals(connectionState)
                 || ConnectionStates.HANDSHAKING.equals(connectionState)
-                || ConnectionStates.JOINING.equals(connectionState)) {
-            errorText = "ALREADY_CONNECTED - a session already exists";
-            return;
-        }
-        int portNumber;
+                || ConnectionStates.JOINING.equals(connectionState)
+                || (fieldMode && fieldRoom != null);
+    }
+
+    private static void closeQuietly(ClientGateway target) {
+        if (target == null) return;
         try {
-            portNumber = Integer.parseInt(port.trim());
-            if (portNumber < 1 || portNumber > 65535) throw new NumberFormatException();
-        } catch (NumberFormatException e) {
-            errorText = "INVALID_ADDRESS - port must be 1-65535";
-            notice = "";
-            return;
+            target.close();
+        } catch (RuntimeException ignored) {
+            // A failing close must not block a new connection or hide the original error.
         }
-        fieldModeRequested = false;
-        if (fieldMode) {
-            // Never send a FIELD connection through the offline fixture.
-            mode = Mode.LAN;
-        }
-        if (roomId.trim().isEmpty()) {
-            errorText = "INVALID_ADDRESS - room id must not be empty";
-            notice = "";
-            return;
-        }
-        // Pick the gateway for this connection. A LAN attempt always gets a fresh instance so a
-        // previous socket, listener and request table cannot leak into the new session.
-        ClientGateway next;
-        if (mode == Mode.LAN) {
-            if (lanGatewayFactory == null) {
-                errorText = "LAN mode is not available in this build";
-                return;
-            }
-            if (permission != null && !permission.granted()) {
-                permission.request();
-                errorText = "ACCESS_LOCAL_NETWORK " + permission.describe() + " - grant it, then connect again";
-                return;
-            }
-            next = lanGatewayFactory.get();
-            if (next == null) {
-                // A factory that cannot build a gateway must not become a null transport.
-                errorText = "LAN gateway unavailable";
-                return;
-            }
-        } else {
-            next = offlineGateway;
-        }
-        if (next != gateway) {
-            // Two live transports would both push callbacks into the same queue; close the old one.
-            try {
-                gateway.close();
-            } catch (RuntimeException ignored) {
-                // A failing close must not block the new connection.
-            }
-            gateway = next;
-        }
-        if (gateway instanceof FakeGateway) {
-            FakeGateway fixture = (FakeGateway) gateway;
-            fixture.configure(data);
-            fixture.useScenario(scenario);
-        }
+    }
 
-        errorText = "";
-        notice = "Connecting to " + host + ":" + portNumber + " ...";
-        connectionState = ConnectionStates.CONNECTING;
-        connectionDetail = "";
+    private static void closeQuietly(com.lightchase.contracts.field.ModeGateway target) {
+        if (target == null) return;
+        try {
+            target.close();
+        } catch (RuntimeException ignored) {
+            // A failing close must not block a new connection or hide the original error.
+        }
+    }
+
+    private void closeTransportsAndReset() {
+        if (modeGateway != null) {
+            closeQuietly(modeGateway);
+            modeGateway = null;
+        }
+        if (gateway != offlineGateway) {
+            closeQuietly(gateway);
+            gateway = offlineGateway;
+        } else if (isConnectionActive()) {
+            closeQuietly(gateway);
+        }
         resetSession();
+        connectionState = ConnectionStates.DISCONNECTED;
+        connectionDetail = "";
+        notice = "";
+    }
 
-        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber, roomId.trim(),
-                "s0", data.mapHash, data.configHash);
-        if (fieldMode && modeGatewayFactory != null) {
-            // The field game speaks its own protocol on its own socket; the classic gateway stays
-            // closed so no classic frame can be mistaken for a field one.
-            try {
-                if (modeGateway != null) modeGateway.close();
-            } catch (RuntimeException ignored) {
-                // A failing close must not block the new connection.
-            }
-            modeGateway = modeGatewayFactory.get();
-            if (modeGateway == null) {
-                errorText = "FIELD gateway unavailable";
-                return;
-            }
-            modeGateway.connect(options, modeListener);
+    private void handleGatewayError(GatewayError e, boolean fieldTransport) {
+        if (e == null) return;
+        errorText = e.code + (e.message == null || e.message.isEmpty() ? "" : " - " + e.message);
+        notice = "";
+        if ("ALREADY_CONNECTED".equals(e.code)) {
+            // Keep the active first connection intact when a duplicate attempt is reported.
             return;
         }
-        gateway.connect(options, new GatewayListener() {
+        // The transport may report failures through onError only without moving ConnectionStatus to
+        // a terminal state, or return a recoverable join error while still in CONNECTING/HANDSHAKING/JOINING.
+        // Force it down here so the UI's ALREADY_CONNECTED guard never locks out retries.
+        boolean preSessionFailure = !ConnectionStates.isSessionAlive(connectionState);
+        boolean transportFailed = !e.recoverable
+                || "CONNECTION_LOST".equals(e.code)
+                || "CONNECT_TIMEOUT".equals(e.code)
+                || preSessionFailure;
+        if (transportFailed) {
+            if (fieldTransport) {
+                closeQuietly(modeGateway);
+            } else {
+                closeQuietly(gateway);
+            }
+            resetSession();
+            connectionState = ConnectionStates.DISCONNECTED;
+        }
+    }
+
+    private GatewayListener newClassicListener(final ClientGateway boundGateway) {
+        return new GatewayListener() {
             public void onSession(SessionInfo s) { callbacks.add(() -> {
+                if (gateway != boundGateway) return;
                 session = s;
                 // docs/接口契约.md §12.1: a null session must clear identity, the old room and every
                 // cached match artifact, so nothing from the previous connection can be rendered.
                 if (s == null) resetSession();
             }); }
-            public void onControl(ControlStatus s) { callbacks.add(() -> onControlStatus(s)); }
-            public void onConnection(ConnectionStatus s) { callbacks.add(() -> {
-                connectionState = s.state;
-                connectionDetail = s.reason == null ? "" : s.reason;
-                if (!ConnectionStates.isSessionAlive(s.state)) { dropFrame(); touch.clear(); }
+            public void onControl(ControlStatus s) { callbacks.add(() -> {
+                if (gateway != boundGateway) return;
+                onControlStatus(s);
             }); }
+            public void onConnection(ConnectionStatus s) {
+                if (s == null || s.state == null) return;
+                callbacks.add(() -> {
+                    if (gateway != boundGateway) return;
+                    connectionState = s.state;
+                    connectionDetail = s.reason == null ? "" : s.reason;
+                    if (!ConnectionStates.isSessionAlive(s.state)) { dropFrame(); touch.clear(); }
+                });
+            }
             public void onRoom(RoomState s) { callbacks.add(() -> {
+                if (gateway != boundGateway) return;
                 RoomPhase previousPhase = room == null ? null : room.phase;
                 room = s;
                 if (s.phase == RoomPhase.LOBBY
@@ -756,9 +781,11 @@ public final class LightChaseApp extends ApplicationAdapter {
             }); }
             // §10: only a strictly newer tick of the same match is rendered; ViewFeed owns that.
             public void onView(PlayerView s) { callbacks.add(() -> {
+                if (gateway != boundGateway) return;
                 if (feed.accept(s, nowMs())) view = s;
             }); }
             public void onResult(MatchResult s) { callbacks.add(() -> {
+                if (gateway != boundGateway) return;
                 // A quit ends the session in the same frame: the server sends GAME_OVER and then
                 // drops the connection, so onSession(null) clears `result` before anything is drawn.
                 quit.onResult(s);
@@ -767,28 +794,115 @@ public final class LightChaseApp extends ApplicationAdapter {
                 touch.clear();
             }); }
             public void onError(GatewayError e) { callbacks.add(() -> {
-                errorText = e.code + (e.message == null ? "" : " - " + e.message);
-                notice = "";
-                // The transport reports failures through onError only; it does not move
-                // ConnectionStatus to a terminal state. Force it down here, otherwise the UI would
-                // stay in CONNECTING and its own ALREADY_CONNECTED guard would block every retry.
-                boolean transportFailed = !e.recoverable
-                        || "CONNECTION_LOST".equals(e.code)
-                        || "CONNECT_TIMEOUT".equals(e.code);
-                if (transportFailed) {
-                    try {
-                        gateway.close();
-                    } catch (RuntimeException ignored) {
-                        // A failing close must not hide the original error.
-                    }
-                }
-                if (!e.recoverable) {
-                    // §9: fatal codes send the client back to the connect page.
-                    resetSession();
-                    connectionState = ConnectionStates.DISCONNECTED;
-                }
+                if (gateway != boundGateway) return;
+                handleGatewayError(e, false);
             }); }
-        });
+        };
+    }
+
+    private void connect() {
+        if (isConnectionActive()) {
+            errorText = "ALREADY_CONNECTED - a session already exists";
+            return;
+        }
+        int portNumber;
+        try {
+            portNumber = Integer.parseInt(port.trim());
+            if (portNumber < 1 || portNumber > 65535) throw new NumberFormatException();
+        } catch (NumberFormatException e) {
+            errorText = "INVALID_ADDRESS - port must be 1-65535";
+            notice = "";
+            return;
+        }
+        fieldModeRequested = false;
+        if (fieldMode) {
+            // Never send a FIELD connection through the offline fixture.
+            mode = Mode.LAN;
+        }
+        if (roomId.trim().isEmpty()) {
+            errorText = "INVALID_ADDRESS - room id must not be empty";
+            notice = "";
+            return;
+        }
+        if (mode == Mode.LAN && permission != null && !permission.granted()) {
+            permission.request();
+            errorText = "ACCESS_LOCAL_NETWORK " + permission.describe() + " - grant it, then connect again";
+            return;
+        }
+
+        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber, roomId.trim(),
+                "s0", data.mapHash, data.configHash);
+
+        if (fieldMode) {
+            if (modeGatewayFactory == null) {
+                errorText = "FIELD mode is not available in this build";
+                notice = "";
+                return;
+            }
+            com.lightchase.contracts.field.ModeGateway nextMode = modeGatewayFactory.get();
+            if (nextMode == null) {
+                errorText = "FIELD gateway unavailable";
+                notice = "";
+                return;
+            }
+            // The field game speaks its own protocol on its own socket; the classic gateway stays
+            // closed so no classic frame can be mistaken for a field one.
+            if (gateway != offlineGateway) {
+                closeQuietly(gateway);
+                gateway = offlineGateway;
+            }
+            closeQuietly(modeGateway);
+            modeGateway = nextMode;
+
+            errorText = "";
+            notice = "Connecting to " + host + ":" + portNumber + " ...";
+            connectionState = ConnectionStates.CONNECTING;
+            connectionDetail = "";
+            resetSession();
+
+            modeGateway.connect(options, newModeListener(modeGateway));
+            return;
+        }
+
+        // Pick the gateway for this connection. A LAN attempt always gets a fresh instance so a
+        // previous socket, listener and request table cannot leak into the new session.
+        ClientGateway next;
+        if (mode == Mode.LAN) {
+            if (lanGatewayFactory == null) {
+                errorText = "LAN mode is not available in this build";
+                return;
+            }
+            next = lanGatewayFactory.get();
+            if (next == null) {
+                // A factory that cannot build a gateway must not become a null transport.
+                errorText = "LAN gateway unavailable";
+                return;
+            }
+        } else {
+            next = offlineGateway;
+        }
+        if (modeGateway != null) {
+            closeQuietly(modeGateway);
+            modeGateway = null;
+        }
+        if (next != gateway) {
+            // Two live transports would both push callbacks into the same queue; close the old one.
+            closeQuietly(gateway);
+            gateway = next;
+        }
+        if (gateway instanceof FakeGateway) {
+            FakeGateway fixture = (FakeGateway) gateway;
+            fixture.configure(data);
+            fixture.useScenario(scenario);
+        }
+
+        errorText = "";
+        notice = "Connecting to " + host + ":" + portNumber + " ...";
+        connectionState = ConnectionStates.CONNECTING;
+        connectionDetail = "";
+        resetSession();
+
+        gateway.connect(options, newClassicListener(gateway));
     }
 
     private void onControlStatus(ControlStatus s) {
@@ -1061,6 +1175,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 }
                 break;
             case UiHitTest.CONNECT_GAME:
+                closeTransportsAndReset();
                 fieldMode = !fieldMode;
                 if (fieldMode) {
                     // The field game has no offline transport: selecting it always means LAN.
@@ -1072,21 +1187,19 @@ public final class LightChaseApp extends ApplicationAdapter {
                 startWash(3);
                 // Switching transport drops the current one: leaving a live LAN socket behind while
                 // the UI shows OFFLINE would let two transports deliver callbacks.
-                if (gateway != offlineGateway) {
-                    try {
-                        gateway.close();
-                    } catch (RuntimeException ignored) {
-                        // Closing must not block the mode switch.
-                    }
-                    gateway = offlineGateway;
-                    resetSession();
-                    connectionState = ConnectionStates.DISCONNECTED;
-                    connectionDetail = "";
-                    notice = "";
-                }
-                if (mode == Mode.LAN && permission != null && !permission.granted()) {
+                closeTransportsAndReset();
+                if (mode == Mode.OFFLINE && permission != null && !permission.granted()) {
                     permission.request();
                 }
+                break;
+            case UiHitTest.CONNECT_GO:
+                if (isConnectionActive()) {
+                    // Keep the first connection untouched and avoid restarting PressWash, which
+                    // would otherwise delay the curtain transition into the room.
+                    errorText = "ALREADY_CONNECTED - a session already exists";
+                    break;
+                }
+                startWash(hit);
                 break;
             case UiHitTest.RETURN_LOBBY:
                 if (resultFrame().canLeave) startWash(1);
@@ -1222,7 +1335,7 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     // ---------------------------------------------------------------- render
 
-    @Override public void render() {
+    private void drainCallbacksAndSyncPage() {
         Runnable next;
         while ((next = callbacks.poll()) != null) next.run();
 
@@ -1240,6 +1353,10 @@ public final class LightChaseApp extends ApplicationAdapter {
             // animation first is what keeps "wash, then white" in that order.
             coverNow();
         }
+    }
+
+    @Override public void render() {
+        drainCallbacksAndSyncPage();
         boolean inMatch = shownPage == Page.MATCH;
         gateway.submitInput(inMatch ? touch.frame() : InputFrame.ZERO);
         if (gateway instanceof FakeGateway) ((FakeGateway) gateway).advance(Gdx.graphics.getDeltaTime());
@@ -1380,17 +1497,6 @@ public final class LightChaseApp extends ApplicationAdapter {
                 if (lobby.selectedRole == Role.THIEF) {
                     actionButton.drawShapes(shapes, touch.actionX(), touch.actionY(),
                             TouchController.HOLD_R);
-                } else if (lobby.selectedRole == Role.POLICE) {
-                    float aimX = touch.actionX();
-                    float aimY = touch.actionY();
-                    ShapeKit.ring(shapes, aimX, aimY, TouchController.HOLD_R, 7.5f,
-                            new Color(1f, 1f, 1f, 0.55f));
-                    if (feed.current() != null) {
-                        double direction = feed.interpolator().policeAim();
-                        shapes.setColor(Color.WHITE);
-                        shapes.circle(aimX + (float) Math.cos(direction) * 55f,
-                                aimY + (float) Math.sin(direction) * 55f, 9f, 20);
-                    }
                 }
                 // Same rounded navy slab as the menu's primary action, washed on press.
                 scratchColor.set(READY_BLUE);
@@ -1783,6 +1889,9 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (target == shownPage) return;
         String summary = quit.takeSummary();
         notice = summary == null ? "" : summary;
+        if (shownPage == Page.CONNECT && target != Page.CONNECT) {
+            errorText = "";
+        }
         touch.clear();
         if (shownPage == Page.RESULT) {
             result = null;
@@ -1970,5 +2079,45 @@ public final class LightChaseApp extends ApplicationAdapter {
         shapes.setColor(color);
         shapes.rect(x, y, w, h);
     }
+
+    // ---- package-private test seams --------------------------------------------------------
+
+    void configureForTest(DataFiles testData, boolean lan, boolean field) {
+        this.data = testData;
+        this.mode = lan ? Mode.LAN : Mode.OFFLINE;
+        this.fieldMode = field;
+        this.shownPage = page();
+    }
+
+    void tapConnectForTest() {
+        if (curtain.busy() || editorOpen) return;
+        reactToTap(UiHitTest.CONNECT_GO);
+    }
+
+    void tapGameForTest() {
+        if (curtain.busy() || editorOpen) return;
+        reactToTap(UiHitTest.CONNECT_GAME);
+    }
+
+    void tapModeForTest() {
+        if (curtain.busy() || editorOpen) return;
+        reactToTap(UiHitTest.CONNECT_MODE);
+    }
+
+    void tapLeaveForTest() {
+        if (curtain.busy() || editorOpen) return;
+        reactToTap(UiHitTest.LEAVE);
+    }
+
+    void stepHeadlessForTest(float dt) {
+        drainCallbacksAndSyncPage();
+        if (gateway instanceof FakeGateway) ((FakeGateway) gateway).advance(dt);
+        updateLobby(dt);
+    }
+
+    String connectionStateForTest() { return connectionState; }
+    String errorTextForTest() { return errorText; }
+    String shownPageForTest() { return shownPage == null ? null : shownPage.name(); }
+    String targetPageForTest() { return page().name(); }
 
 }

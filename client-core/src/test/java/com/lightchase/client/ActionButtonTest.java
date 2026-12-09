@@ -38,13 +38,11 @@ public class ActionButtonTest {
                 candidate == null ? null : new InteractionTarget(candidate, "T1"), null, progress,
                 false, "NONE");
         ThiefPrivate thief = role == Role.THIEF
-                ? new ThiefPrivate(carried, Protection.NORMAL, 0, 0, 0,
-                List.of(), List.of(), null)
+                ? new ThiefPrivate(carried, Protection.NORMAL, 0,
+                List.of(), List.of(), interaction)
                 : null;
         return new PlayerView("m", 0, 0, 0, role, 100, 0, 0, exitsOpen,
-                new ActorPose("self", 1, 1, 0), null, List.of(), thief,
-                Collections.nCopies(2, null), List.of(), interaction,
-                List.of(), List.of(), List.of(), List.of());
+                new ActorPose("self", 1, 1, 0), null, List.of(), thief);
     }
 
     /** Runs the button forward until the eased values settle. */

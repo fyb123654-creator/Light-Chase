@@ -75,7 +75,7 @@ public class GatewayHandshakeContractTest {
         time.addAndGet(5000);
         welcome(1, hello.requestId);
         state("CLOSED");
-        assertEquals(Collections.singletonList("CLEAR"), events.subList(0, 1));
+        assertEquals("CLEAR", events.get(0));
         assertFalse(events.contains("SESSION"));
         assertNull(received.poll(100, TimeUnit.MILLISECONDS));
         assertEquals(1, controls.stream().filter(s -> s.action.equals("HELLO")

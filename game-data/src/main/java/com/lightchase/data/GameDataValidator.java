@@ -1,16 +1,10 @@
 package com.lightchase.data;
 
 import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.lightchase.contracts.CardSpawn;
-import com.lightchase.contracts.ItemSpawn;
-import com.lightchase.contracts.ItemType;
 import com.lightchase.contracts.MapDefinition;
 import com.lightchase.contracts.MapPoint;
 import com.lightchase.contracts.MaterialPoint;
-import com.lightchase.contracts.PortalDefinition;
-import com.lightchase.contracts.Position;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RuleConfig;
 import com.lightchase.contracts.SpawnPose;
@@ -26,7 +20,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-
 /**
  * Validates map/rules data before a match can start. It deliberately fails fast:
  * a bad data file must be rejected at load time, not after hundreds of ticks.
@@ -40,11 +33,6 @@ final class GameDataValidator {
             new LinkedHashSet<>(Arrays.asList("E1", "E2"));
     private static final Set<Role> ROLES =
             new LinkedHashSet<>(Arrays.asList(Role.POLICE, Role.THIEF));
-    private static final String[] EXTRA_RULES = {
-            "speedBoostMultiplier", "lightBoostMultiplier", "speedBoostTicks",
-            "lightBoostTicks", "shieldTicks", "transitTicks", "itemPickupTicks",
-            "cardPickupTicks", "portalUnlockTicks", "portalEnterTicks"
-    };
 
     private GameDataValidator() {
     }
@@ -103,233 +91,6 @@ final class GameDataValidator {
         StrictJson.requireInt(rulesJson, "tickRate", "rules");
         StrictJson.requireInt(rulesJson, "countdownTicks", "rules");
         StrictJson.requireDouble(rulesJson, "radius", "rules");
-    }
-
-    /** Shape gate for the fixed extension resources; v1 shape remains unchanged. */
-    static void validateExtendedShape(JsonObject mapJson, JsonObject rulesJson) {
-        JsonObject baseMap = mapJson.deepCopy();
-        for (String key : new String[]{"itemSpawns", "cardSpawns", "portals"}) {
-            baseMap.remove(key);
-        }
-        JsonObject baseRules = rulesJson.deepCopy();
-        for (String key : EXTRA_RULES) {
-            baseRules.remove(key);
-        }
-        validateShape(baseMap, baseRules);
-
-        StrictJson.requireExactKeys(mapJson, "map",
-                "mapId", "mapVersion", "width", "height", "walls", "spawns",
-                "materials", "deliveries", "exits", "itemSpawns", "cardSpawns", "portals");
-        StrictJson.requireInt(mapJson, "mapVersion", "map");
-        if (StrictJson.requireInt(mapJson, "mapVersion", "map") != 2) {
-            throw new IllegalArgumentException("map.mapVersion: extension requires 2");
-        }
-
-        JsonArray items = StrictJson.requireArray(mapJson, "itemSpawns", "map");
-        for (int i = 0; i < items.size(); i++) {
-            String path = "map.itemSpawns[" + i + "]";
-            JsonObject item = StrictJson.asObject(items.get(i), path);
-            StrictJson.requireExactKeys(item, path, "itemId", "type", "ownerRole", "x", "y");
-            StrictJson.requireString(item, "itemId", path);
-            StrictJson.requireString(item, "type", path);
-            StrictJson.requireString(item, "ownerRole", path);
-            StrictJson.requireDouble(item, "x", path);
-            StrictJson.requireDouble(item, "y", path);
-        }
-
-        JsonArray cards = StrictJson.requireArray(mapJson, "cardSpawns", "map");
-        for (int i = 0; i < cards.size(); i++) {
-            String path = "map.cardSpawns[" + i + "]";
-            JsonObject card = StrictJson.asObject(cards.get(i), path);
-            StrictJson.requireExactKeys(card, path, "cardId", "portalId", "x", "y");
-            StrictJson.requireString(card, "cardId", path);
-            StrictJson.requireString(card, "portalId", path);
-            StrictJson.requireDouble(card, "x", path);
-            StrictJson.requireDouble(card, "y", path);
-        }
-
-        JsonArray portals = StrictJson.requireArray(mapJson, "portals", "map");
-        for (int i = 0; i < portals.size(); i++) {
-            String path = "map.portals[" + i + "]";
-            JsonObject portal = StrictJson.asObject(portals.get(i), path);
-            StrictJson.requireExactKeys(portal, path, "portalId", "entry", "exit");
-            StrictJson.requireString(portal, "portalId", path);
-            for (String end : new String[]{"entry", "exit"}) {
-                JsonObject point = StrictJson.requireObject(portal, end, path);
-                StrictJson.requireExactKeys(point, path + "." + end, "x", "y");
-                StrictJson.requireDouble(point, "x", path + "." + end);
-                StrictJson.requireDouble(point, "y", path + "." + end);
-            }
-        }
-
-        StrictJson.requireExactKeys(rulesJson, "rules",
-                "speed", "viewHeight", "viewAspect", "beamRange", "beamAngleDeg",
-                "markTicks", "invisibleTicks", "immuneTicks", "interactRange",
-                "interactTicks", "maxMarks", "durationTicks", "tickRate",
-                "countdownTicks", "radius",
-                "speedBoostMultiplier", "lightBoostMultiplier", "speedBoostTicks",
-                "lightBoostTicks", "shieldTicks", "transitTicks", "itemPickupTicks",
-                "cardPickupTicks", "portalUnlockTicks", "portalEnterTicks");
-        for (String key : EXTRA_RULES) {
-            if (key.endsWith("Multiplier")) {
-                StrictJson.requireDouble(rulesJson, key, "rules");
-            } else {
-                StrictJson.requireInt(rulesJson, key, "rules");
-            }
-        }
-    }
-
-    /** Semantic validation for the fixed extension resources. */
-    static void validateExtended(MapDefinition map, RuleConfig rules) {
-        validate(map, rules);
-        if (map.mapVersion != 2) {
-            throw new IllegalArgumentException("map.mapVersion: extension requires 2");
-        }
-        validateExtendedRules(rules);
-
-        if (map.portals == null || map.portals.size() != 2) {
-            throw new IllegalArgumentException("map.portals: extension requires exactly 2");
-        }
-        if (map.cardSpawns == null || map.cardSpawns.size() != 2) {
-            throw new IllegalArgumentException("map.cardSpawns: extension requires exactly 2");
-        }
-        if (map.itemSpawns == null) {
-            throw new IllegalArgumentException("map.itemSpawns: missing");
-        }
-
-        Set<String> ids = new HashSet<>();
-        for (MaterialPoint material : map.materials) ids.add(material.id);
-        for (MapPoint delivery : map.deliveries) ids.add(delivery.id);
-        for (MapPoint exit : map.exits) ids.add(exit.id);
-
-        Set<Long> thiefReach = reachableFrom(map, map.spawns.get(Role.THIEF));
-        Set<Long> policeReach = reachableFrom(map, map.spawns.get(Role.POLICE));
-
-        Set<String> portalIds = new HashSet<>();
-        Set<String> endpoints = new HashSet<>();
-        for (int i = 0; i < map.portals.size(); i++) {
-            PortalDefinition portal = map.portals.get(i);
-            String path = "map.portals[" + i + "]";
-            if (portal == null || portal.portalId == null || portal.portalId.trim().isEmpty()) {
-                throw new IllegalArgumentException(path + ": portalId must not be blank");
-            }
-            unique(ids, portal.portalId, path + ".portalId");
-            portalIds.add(portal.portalId);
-            requirePosition(map, rules, portal.entry, path + ".entry");
-            requirePosition(map, rules, portal.exit, path + ".exit");
-            String entryKey = portal.entry.x + ":" + portal.entry.y;
-            String exitKey = portal.exit.x + ":" + portal.exit.y;
-            if (entryKey.equals(exitKey)) {
-                throw new IllegalArgumentException(path + ": entry and exit must differ");
-            }
-            if (!endpoints.add(entryKey) || !endpoints.add(exitKey)) {
-                throw new IllegalArgumentException(path + ": portal endpoints must be distinct");
-            }
-            requireReachable(thiefReach, portal.entry, path + ".entry");
-            requireReachable(thiefReach, portal.exit, path + ".exit");
-        }
-        if (endpoints.size() != 4) {
-            throw new IllegalArgumentException("map.portals: extension requires four distinct endpoints");
-        }
-
-        Set<String> cardPortals = new HashSet<>();
-        for (int i = 0; i < map.cardSpawns.size(); i++) {
-            CardSpawn card = map.cardSpawns.get(i);
-            String path = "map.cardSpawns[" + i + "]";
-            if (card == null || card.cardId == null || card.cardId.trim().isEmpty()) {
-                throw new IllegalArgumentException(path + ".cardId: must not be blank");
-            }
-            unique(ids, card.cardId, path + ".cardId");
-            if (card.portalId == null || !portalIds.contains(card.portalId)) {
-                throw new IllegalArgumentException(path + ".portalId: unknown portal " + card.portalId);
-            }
-            if (!cardPortals.add(card.portalId)) {
-                throw new IllegalArgumentException(path + ".portalId: more than one card for " + card.portalId);
-            }
-            requireStandable(map, rules.radius, card.x, card.y, path);
-            requireReachable(thiefReach, card.x, card.y, path);
-        }
-        if (!cardPortals.equals(portalIds)) {
-            throw new IllegalArgumentException("map.cardSpawns: every portal needs exactly one card");
-        }
-
-        for (int i = 0; i < map.itemSpawns.size(); i++) {
-            ItemSpawn item = map.itemSpawns.get(i);
-            String path = "map.itemSpawns[" + i + "]";
-            if (item == null || item.itemId == null || item.itemId.trim().isEmpty()) {
-                throw new IllegalArgumentException(path + ".itemId: must not be blank");
-            }
-            unique(ids, item.itemId, path + ".itemId");
-            if (item.type == null || item.ownerRole == null) {
-                throw new IllegalArgumentException(path + ": type and ownerRole are required");
-            }
-            if (item.type == ItemType.LIGHT_BOOST && item.ownerRole != Role.POLICE) {
-                throw new IllegalArgumentException(path + ": LIGHT_BOOST is police-only");
-            }
-            if (item.type == ItemType.SHIELD && item.ownerRole != Role.THIEF) {
-                throw new IllegalArgumentException(path + ": SHIELD is thief-only");
-            }
-            requireStandable(map, rules.radius, item.x, item.y, path);
-            requireReachable(item.ownerRole == Role.POLICE ? policeReach : thiefReach,
-                    item.x, item.y, path);
-        }
-    }
-
-    private static void validateExtendedRules(RuleConfig rules) {
-        requireMultiplier(rules.speedBoostMultiplier, "rules.speedBoostMultiplier");
-        requireMultiplier(rules.lightBoostMultiplier, "rules.lightBoostMultiplier");
-        requirePositiveInt(rules.speedBoostTicks, "rules.speedBoostTicks");
-        requirePositiveInt(rules.lightBoostTicks, "rules.lightBoostTicks");
-        requirePositiveInt(rules.shieldTicks, "rules.shieldTicks");
-        requirePositiveInt(rules.transitTicks, "rules.transitTicks");
-        requirePositiveInt(rules.itemPickupTicks, "rules.itemPickupTicks");
-        requirePositiveInt(rules.cardPickupTicks, "rules.cardPickupTicks");
-        requirePositiveInt(rules.portalUnlockTicks, "rules.portalUnlockTicks");
-        requirePositiveInt(rules.portalEnterTicks, "rules.portalEnterTicks");
-    }
-
-    private static void requireMultiplier(double value, String path) {
-        if (!Double.isFinite(value) || value <= 1.0) {
-            throw new IllegalArgumentException(path + ": must be finite and > 1");
-        }
-    }
-
-    private static void requirePositiveInt(int value, String path) {
-        if (value <= 0) {
-            throw new IllegalArgumentException(path + ": must be > 0");
-        }
-    }
-
-    private static Set<Long> reachableFrom(MapDefinition map, SpawnPose spawn) {
-        return MapTopology.reachableFrom(map, (int) Math.floor(spawn.x), (int) Math.floor(spawn.y));
-    }
-
-    private static void requireReachable(Set<Long> reachable, Position point, String path) {
-        requireReachable(reachable, point.x, point.y, path);
-    }
-
-    private static void requireReachable(Set<Long> reachable, double x, double y, String path) {
-        long cell = MapTopology.key((int) Math.floor(x), (int) Math.floor(y));
-        if (!reachable.contains(cell)) {
-            throw new IllegalArgumentException(path + ": not reachable from the role spawn");
-        }
-    }
-
-    private static void requirePosition(MapDefinition map, RuleConfig rules,
-                                        Position point, String path) {
-        if (point == null || !Double.isFinite(point.x) || !Double.isFinite(point.y)) {
-            throw new IllegalArgumentException(path + ": position must be finite");
-        }
-        requireStandable(map, rules.radius, point.x, point.y, path);
-    }
-
-    private static void unique(Set<String> ids, String id, String path) {
-        if (id == null || id.trim().isEmpty()) {
-            throw new IllegalArgumentException(path + ": must not be blank");
-        }
-        if (!ids.add(id)) {
-            throw new IllegalArgumentException(path + ": duplicate id " + id);
-        }
     }
 
     private static void validatePointArray(JsonObject parent, String key, String path, boolean material) {

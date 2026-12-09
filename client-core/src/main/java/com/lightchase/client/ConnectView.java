@@ -50,7 +50,7 @@ final class ConnectView {
         float rule2Top;
         float kickerTop;
         float bottomShift;
-        /** "V1 CLASSIC" or "V2 FIELD". */
+        /** "V1 CLASSIC" or "V3 FIELD". */
         String game;
     }
 

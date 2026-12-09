@@ -2,7 +2,6 @@ package com.lightchase.game;
 
 import com.lightchase.contracts.Departure;
 import com.lightchase.contracts.DepartureReason;
-import com.lightchase.contracts.InteractionBlock;
 import com.lightchase.contracts.MapDefinition;
 import com.lightchase.contracts.MatchEngine;
 import com.lightchase.contracts.MatchInit;
@@ -43,9 +42,7 @@ public class V1MovementTest {
     }
 
     private static StepInput one(long tick, String player, double x, double y) {
-        Double aim = player.equals("p") && (x != 0 || y != 0)
-                ? RuleMath.normalizeAngle(Math.atan2(y, x)) : null;
-        return commands(tick, new PlayerCommand(player, tick, x, y, aim, false, null));
+        return commands(tick, new PlayerCommand(player, tick, x, y, false, null));
     }
 
     private static StepInput commands(long tick, PlayerCommand... commands) {
@@ -61,9 +58,7 @@ public class V1MovementTest {
     }
 
     private static PlayerCommand cmd(long tick, String player, double x, double y) {
-        Double aim = player.equals("p") && (x != 0 || y != 0)
-                ? RuleMath.normalizeAngle(Math.atan2(y, x)) : null;
-        return new PlayerCommand(player, tick, x, y, aim, false, null);
+        return new PlayerCommand(player, tick, x, y, false, null);
     }
 
     @Test
@@ -91,7 +86,7 @@ public class V1MovementTest {
         assertNull(thief.thief.interaction.active);
         assertEquals(0, thief.thief.interaction.progressTicks);
         assertFalse(thief.thief.interaction.requiresRelease);
-        assertEquals(InteractionBlock.NO_TARGET, thief.thief.interaction.blockedReason);
+        assertEquals(com.lightchase.contracts.InteractionBlock.NO_TARGET, thief.thief.interaction.blockedReason);
     }
 
     @Test

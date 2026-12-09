@@ -309,7 +309,7 @@ public final class FakeGateway implements ClientGateway {
         SpawnPose spawn = data.map.spawns.get(selfRole);
         x = spawn.x;
         y = spawn.y;
-        headingRad = 0;
+        headingRad = spawn.headingRad;
         countdownMs = 0;
         matchSeconds = 0;
         tick = 0;
@@ -460,21 +460,10 @@ public final class FakeGateway implements ClientGateway {
                 ? new ThiefPrivate(carrying, protection, protectionTicks, ground, deliveredList, interactionView())
                 : null;
 
-        BeamView beam = new BeamView(data.rules.beamRange, Math.toRadians(data.rules.beamAngleDeg) / 2.0);
-        Double aim = null;
-        if (selfRole == Role.POLICE) {
-            aim = input.aimRad != null ? input.aimRad : data.map.spawns.get(Role.POLICE).headingRad;
-        }
-        ActorPose self = new ActorPose(SELF_ID, x, y, headingRad, aim,
-                selfRole == Role.POLICE ? beam : null, Motion.GROUND);
-        VisibleOpponent opponent = scriptedOpponent(self, beam);
-        InteractionView interaction = thief != null ? thief.interaction
-                : new InteractionView(null, null, 0, 0, false, InteractionBlock.NO_TARGET);
-        List<ItemInstance> emptyInventory = java.util.Arrays.asList(null, null);
+        ActorPose self = new ActorPose(SELF_ID, x, y, headingRad);
+        VisibleOpponent opponent = scriptedOpponent(self);
         listener.onView(new PlayerView(matchId, tick, tick * 33L, 0, selfRole, remaining, marks, delivered,
-                exitsOpen, self, opponent, origins, thief, emptyInventory, java.util.Collections.emptyList(),
-                interaction, java.util.Collections.emptyList(), java.util.Collections.emptyList(),
-                java.util.Collections.emptyList(), java.util.Collections.emptyList(),
+                exitsOpen, self, opponent, origins, thief,
                 Math.max(0.0, Math.min(1.0, markProgress))));
     }
 
@@ -513,18 +502,17 @@ public final class FakeGateway implements ClientGateway {
     /**
      * Scripted matches stage their opponent views. Normal play uses the engine's projection.
      */
-    private VisibleOpponent scriptedOpponent(ActorPose self, BeamView beam) {
+    private VisibleOpponent scriptedOpponent(ActorPose self) {
         if (selfRole == Role.THIEF) {
             double halfHeight = data.rules.viewHeight / 2.0;
             double halfWidth = halfHeight * data.rules.viewAspect;
             if (!WorldGeometry.inViewRect(x, y, opponentX, opponentY, halfWidth, halfHeight)) return null;
             double orbitHeading = (matchSeconds * 0.9 + Math.PI / 2.0) % (2.0 * Math.PI);
-            return new VisibleOpponent(OPPONENT_ID, Role.POLICE, opponentX, opponentY, orbitHeading,
-                    orbitHeading, beam, false);
+            return new VisibleOpponent(OPPONENT_ID, Role.POLICE, opponentX, opponentY, orbitHeading, false);
         }
         if (scenario != Scenario.POLICE_WIN || protection != Protection.NORMAL) return null;
-        if (!WorldGeometry.inBeam(data.map, self.x, self.y, self.aimRad,
-                opponentX, opponentY, beam.range, beam.halfAngleRad)) return null;
+        if (!WorldGeometry.inBeam(data.map, self.x, self.y, self.headingRad, opponentX, opponentY,
+                data.rules.beamRange, Math.toRadians(data.rules.beamAngleDeg) / 2.0)) return null;
         return new VisibleOpponent(OPPONENT_ID, Role.THIEF, opponentX, opponentY, headingRad, carrying != null);
     }
 

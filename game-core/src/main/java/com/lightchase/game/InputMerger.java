@@ -3,7 +3,6 @@ package com.lightchase.game;
 import com.lightchase.contracts.Departure;
 import com.lightchase.contracts.InputFrame;
 import com.lightchase.contracts.PlayerCommand;
-import com.lightchase.contracts.Role;
 import com.lightchase.contracts.StepInput;
 
 import java.util.ArrayList;
@@ -14,8 +13,7 @@ import java.util.Map;
 
 /**
  * Merges all commands of one tick per player. A tick moves once no matter how many
- * INPUT messages arrived; the last command decides direction and held state, while
- * aim is updated only when a command actually carries a non-null angle.
+ * INPUT messages arrived; the last command decides direction and held state.
  */
 final class InputMerger {
     private InputMerger() {
@@ -28,22 +26,17 @@ final class InputMerger {
         final boolean finalHeld;
         final boolean pressEdge;
         final boolean releaseEdge;
-        final Double aimRad;
         final List<Long> dropIds;
-        final long inputSeq;
 
         PlayerStep(double moveX, double moveY, boolean anyNonZeroMove, boolean finalHeld,
-                   boolean pressEdge, boolean releaseEdge, Double aimRad, List<Long> dropIds,
-                   long inputSeq) {
+                   boolean pressEdge, boolean releaseEdge, List<Long> dropIds) {
             this.moveX = moveX;
             this.moveY = moveY;
             this.anyNonZeroMove = anyNonZeroMove;
             this.finalHeld = finalHeld;
             this.pressEdge = pressEdge;
             this.releaseEdge = releaseEdge;
-            this.aimRad = aimRad;
             this.dropIds = Collections.unmodifiableList(new ArrayList<>(dropIds));
-            this.inputSeq = inputSeq;
         }
     }
 
@@ -81,11 +74,7 @@ final class InputMerger {
                 throw new IllegalArgumentException("inputSeq must be >= 0");
             }
             // Validates finite values and the [-1, 1] range.
-            new InputFrame(command.moveX, command.moveY, command.aimRad,
-                    command.interactHeld, command.dropId != null);
-            if (command.aimRad != null && actor.role == Role.THIEF) {
-                throw new IllegalArgumentException("INVALID_INPUT: thief aimRad must be null");
-            }
+            new InputFrame(command.moveX, command.moveY, command.interactHeld, command.dropId != null);
             if (command.dropId != null && command.dropId < 1) {
                 throw new IllegalArgumentException("dropId must be >= 1");
             }
@@ -103,9 +92,8 @@ final class InputMerger {
             if (step == null) {
                 boolean nonZero = actor.moveX != 0 || actor.moveY != 0;
                 plan.players.put(actor.playerId,
-                        new PlayerStep(actor.moveX, actor.moveY, nonZero, actor.held,
-                                false, false, null, Collections.emptyList(),
-                                actor.lastInputSeq));
+                        new PlayerStep(actor.moveX, actor.moveY, nonZero, actor.held, false, false,
+                                Collections.emptyList()));
             } else {
                 plan.players.put(actor.playerId, step.toPlayerStep());
             }
@@ -140,8 +128,6 @@ final class InputMerger {
         boolean held;
         boolean pressEdge;
         boolean releaseEdge;
-        Double aimRad;
-        long inputSeq;
         final List<Long> dropIds = new ArrayList<>();
 
         MutableStep(boolean held) {
@@ -151,12 +137,8 @@ final class InputMerger {
         void accept(PlayerCommand command) {
             moveX = command.moveX;
             moveY = command.moveY;
-            inputSeq = Math.max(inputSeq, command.inputSeq);
             if (command.moveX != 0 || command.moveY != 0) {
                 anyNonZeroMove = true;
-            }
-            if (command.aimRad != null) {
-                aimRad = RuleMath.normalizeAngle(command.aimRad);
             }
             if (held && !command.interactHeld) {
                 releaseEdge = true;
@@ -171,8 +153,7 @@ final class InputMerger {
         }
 
         PlayerStep toPlayerStep() {
-            return new PlayerStep(moveX, moveY, anyNonZeroMove, held, pressEdge, releaseEdge,
-                    aimRad, dropIds, inputSeq);
+            return new PlayerStep(moveX, moveY, anyNonZeroMove, held, pressEdge, releaseEdge, dropIds);
         }
     }
 }

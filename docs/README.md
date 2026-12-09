@@ -14,11 +14,11 @@
 
 ## 阅读顺序
 
-1. 经典玩法看[本轮开发需求与开工说明](requirements/本轮开发需求与开工说明.md)，在原 v1 工程上增加功能。
+1. 经典玩法见[V1.0 基础联机版需求](requirements/V1.0_基础联机版需求.md)。
 2. 按[开发文档总目录](development/README.md)查分工、实现落点、接口和验收。
 3. 环境和运行方式见[仓库首页](../README.md)与[启动说明](delivery/01_启动说明.md)。
 
-开发实地追光查看[实地追光开发交接](development/field-chase/README.md)。S0–S5、A/B 旧交接、V2/V3 需求草案和独立 v2 原型报告分别记录当时的阶段。当前经典开发按 J0–J6、单一经典入口及 AIM 触控执行。
+实地追光的范围和联机契约见[实地追光开发交接](development/field-chase/README.md)。
 
 ## 约定
 

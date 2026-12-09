@@ -17,7 +17,7 @@
 **严格保持未修改范围：**
 - 未改动 A 的 `game-core`、`game-data`（测试中通过 `FakeFieldGeometryService` 与桩 `FieldMatchEngine` 独立验证）；
 - 未改动 C 的 `app`、`client-core`；
-- 当时的提交保留了经典入口及独立 R3 原型，因此两类旧测试能随实地网络改动一起回归。当前经典入口与原型收敛见[经典升级设计](../development/13_R3共享代码基线与接入说明.md)。
+- 当时的提交保留了经典入口及独立 R3 原型，因此两类旧测试能随实地网络改动一起回归。当前经典入口见[经典接口契约](../development/02_接口契约.md)。
 
 ---
 

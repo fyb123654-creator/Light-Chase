@@ -397,7 +397,7 @@ final class WorldRenderer {
                 actors.thiefActor(shapes, ox, oy, clock, 0.30f,
                         interpolator.opponentCarrying() ? 1f : 0f, exitsOpen ? 1f : 0f);
             } else {
-                drawBadge(ox, oy, theirs, interpolator.policeAim(), 0.22f);
+                drawBadge(ox, oy, theirs, interpolator.policeHeading(), 0.22f);
             }
         }
         if (selfThief) {
@@ -405,7 +405,7 @@ final class WorldRenderer {
                     clock, 0.30f, gemCarry, sackCarry);
         } else {
             drawBadge((float) interpolator.selfX(), (float) interpolator.selfY(), view.role,
-                    interpolator.policeAim(), 0.20f);
+                    interpolator.policeHeading(), 0.20f);
         }
     }
 

@@ -6,7 +6,5 @@ void onConnection(ConnectionStatus status);
 void onRoom(RoomState state);
 void onView(PlayerView view);
 void onResult(MatchResult result);
-default void onAction(ActionStatus status) {}
-default void onEvent(PublicEvent event) {}
 void onError(GatewayError error);
 }

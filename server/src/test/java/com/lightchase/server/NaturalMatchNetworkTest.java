@@ -31,7 +31,6 @@ public class NaturalMatchNetworkTest {
         String id, match;
         long seq, inputSeq, dropId;
         double x, y;
-        Double aimRad;
         boolean held;
         Peer() { super(URI.create("ws://127.0.0.1:" + server.getPort() + "/game")); }
         public void onOpen(ServerHandshake h) {}
@@ -70,7 +69,7 @@ public class NaturalMatchNetworkTest {
         void input(boolean drop) {
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("inputSeq", ++inputSeq); body.put("moveX", x); body.put("moveY", y);
-            body.put("aimRad", aimRad); body.put("interactHeld", held); body.put("dropId", drop ? ++dropId : null);
+            body.put("interactHeld", held); body.put("dropId", drop ? ++dropId : null);
             sendMessage("INPUT", null, match, body);
         }
     }
@@ -94,7 +93,6 @@ public class NaturalMatchNetworkTest {
         police.view = thief.view = null; police.result = thief.result = null;
         police.inputSeq = thief.inputSeq = police.dropId = thief.dropId = 0;
         police.x = police.y = thief.x = thief.y = 0; police.held = thief.held = false;
-        police.aimRad = thief.aimRad = null;
         police.control("SET_READY", Map.of("ready", true)); thief.control("SET_READY", Map.of("ready", true));
         await(() -> thief.room.phase == RoomPhase.COUNTDOWN);
         now.addAndGet(3000); server.checkTimeouts().get(3, TimeUnit.SECONDS);
@@ -172,16 +170,9 @@ public class NaturalMatchNetworkTest {
         try {
             join(police, Role.POLICE); join(thief, Role.THIEF);
             String first = startRound();
-            police.aimRad = Math.PI;
             travel(police, 17.2, 8.5);
-            assertNull(police.view.opponent);
             assertNotNull(thief.view.opponent);
-            assertEquals(Math.PI, thief.view.opponent.aimRad, 1e-9);
-            assertEquals(data.rules.beamRange, thief.view.opponent.beam.range, 1e-9);
-
-            police.aimRad = 0.0;
-            advance();
-            assertEquals(0.0, thief.view.opponent.aimRad, 1e-9);
+            assertEquals(0.0, thief.view.opponent.headingRad, 1e-9);
             assertNotNull(police.view.opponent);
             advance();
             await(() -> police.view.tick == thief.view.tick);
@@ -189,14 +180,17 @@ public class NaturalMatchNetworkTest {
             assertTrue(litProgress > 0.0);
             assertEquals(litProgress, thief.view.markProgress, 0.0);
 
-            police.aimRad = Math.PI;
+            police.x = -1.0;
             advance();
             await(() -> police.view.tick == thief.view.tick);
             assertNull(police.view.opponent);
+            assertEquals(-Math.PI, thief.view.opponent.headingRad, 1e-9);
             assertTrue(police.view.markProgress > 0.0 && police.view.markProgress < litProgress);
             assertEquals(police.view.markProgress, thief.view.markProgress, 0.0);
 
-            police.aimRad = 0.0;
+            police.x = 1.0;
+            advance();
+            police.x = 0.0;
             for (int i = 0; i < 12 && thief.view.thief.protection == Protection.NORMAL; i++) advance();
             assertEquals(Protection.INVISIBLE, thief.view.thief.protection);
             await(() -> police.view.tick >= thief.view.tick);

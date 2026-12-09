@@ -8,16 +8,11 @@ final class RuleMath {
     }
 
     static double normalizeHeading(double radians) {
-        return normalizeAngle(radians);
-    }
-
-    /** Contract angle range [0, 2*pi). */
-    static double normalizeAngle(double radians) {
-        if (!Double.isFinite(radians)) {
-            throw new IllegalArgumentException("angle must be finite");
-        }
         double value = radians % (2.0 * Math.PI);
-        if (value < 0) {
+        if (value >= Math.PI) {
+            value -= 2.0 * Math.PI;
+        }
+        if (value < -Math.PI) {
             value += 2.0 * Math.PI;
         }
         return value;

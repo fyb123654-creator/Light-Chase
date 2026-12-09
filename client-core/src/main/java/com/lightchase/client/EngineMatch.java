@@ -71,10 +71,10 @@ final class EngineMatch {
             if (frame.dropPressed) {
                 dropId = ++dropSeq;
                 // Consume the pulse: one tap is one drop, not one per tick it stays latched.
-                frame = new InputFrame(frame.moveX, frame.moveY, frame.aimRad, frame.interactHeld, false);
+                frame = new InputFrame(frame.moveX, frame.moveY, frame.interactHeld, false);
             }
             commands.add(new PlayerCommand(selfId, seq, frame.moveX, frame.moveY,
-                    frame.aimRad, frame.interactHeld, dropId));
+                    frame.interactHeld, dropId));
             commands.add(new PlayerCommand(opponentId, seq, 0, 0, false, null));
             StepResult step = engine.step(new StepInput(seq, commands, new ArrayList<>()));
             if (step.ended) {

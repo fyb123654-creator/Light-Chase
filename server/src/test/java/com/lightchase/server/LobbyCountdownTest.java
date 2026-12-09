@@ -66,9 +66,7 @@ public class LobbyCountdownTest {
                     boolean police = init.policePlayerId.equals(playerId);
                     assertTrue(police || init.thiefPlayerId.equals(playerId));
                     return new PlayerView(init.matchId, tick, 0, 0, police ? Role.POLICE : Role.THIEF,
-                            5400, 0, 0, false,
-                            new ActorPose(playerId, police ? 7.5 : 17.5, 4.5, 0,
-                                    police ? 0.0 : null, police ? new BeamView(6.0, 0.5) : null, Motion.GROUND),
+                            5400, 0, 0, false, new ActorPose(playerId, police ? 7.5 : 17.5, 4.5, 0),
                             null, Arrays.asList(new OriginStatus("M1", false), new OriginStatus("M2", false),
                             new OriginStatus("M3", false)), police ? null : new ThiefPrivate(null,
                             Protection.NORMAL, 0, Collections.emptyList(), Collections.emptyList(),

@@ -182,7 +182,7 @@ public class ServerSessionHealthTest {
         send(b, "INPUT", null, match, input(inputSeq, move, drop));
         send(b, "SET_READY", "input-barrier-" + b.seq, null, fields("ready", false)); error(b, "INVALID_PHASE");
     }
-    private Map<String, Object> input(long inputSeq, double move, Long drop) { return fields("inputSeq", inputSeq, "moveX", move, "moveY", 0, "aimRad", null, "interactHeld", false, "dropId", drop); }
+    private Map<String, Object> input(long inputSeq, double move, Long drop) { return fields("inputSeq", inputSeq, "moveX", move, "moveY", 0, "interactHeld", false, "dropId", drop); }
     private void assertExpiresAt5000() throws Exception {
         beat(a); clock.set(4999); sweep(); beat(a); assertTrue(b.isOpen());
         clock.set(5000); sweep(); assertTrue("Invalid packets must not postpone expiry", b.closed.await(1, TimeUnit.SECONDS));

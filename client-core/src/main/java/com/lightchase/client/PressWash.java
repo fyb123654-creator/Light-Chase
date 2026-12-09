@@ -36,6 +36,7 @@ final class PressWash {
             return;
         }
         filling[id] = true;
+        falling[id] = false;
         level[id] = 0f;
     }
 

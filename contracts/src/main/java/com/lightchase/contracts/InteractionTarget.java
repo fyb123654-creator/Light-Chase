@@ -1,25 +1,10 @@
 package com.lightchase.contracts;
-
-/** A locked interaction target. expectedCardId is set only for UNLOCK_PORTAL. */
+/** Immutable wire/domain DTO. Nullability is defined in docs/development/02_接口契约.md. */
 public final class InteractionTarget {
     public final InteractionType type;
     public final String targetId;
-    public final String expectedCardId;
-
-    /** Legacy constructor used by the base game and old tests. */
     public InteractionTarget(InteractionType type, String targetId) {
-        this(type, targetId, null);
-    }
-
-    public InteractionTarget(InteractionType type, String targetId, String expectedCardId) {
-        if (type == null) {
-            throw new IllegalArgumentException("type must not be null");
-        }
-        if (targetId == null || targetId.trim().isEmpty()) {
-            throw new IllegalArgumentException("targetId must not be blank");
-        }
         this.type = type;
         this.targetId = targetId;
-        this.expectedCardId = expectedCardId;
     }
 }
