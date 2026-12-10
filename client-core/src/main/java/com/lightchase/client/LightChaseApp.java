@@ -414,6 +414,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     if (!fieldMode && LightChaseApp.this.room != null
                             && LightChaseApp.this.room.mode() == GameMode.FIELD) resetFieldSetup();
                     LightChaseApp.this.room = room;
+                    if (fieldMode && session != null) fieldDemo.updateNetworkSetup(room, session.playerId);
                     if (room.phase() == RoomPhase.LOBBY
                             && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
                         lobby.suppressRoomRole = false;
@@ -438,21 +439,8 @@ public final class LightChaseApp extends ApplicationAdapter {
             }
 
             @Override public void onFieldDrawPreview(com.lightchase.contracts.field.FieldDrawPreview preview) {
-                if (preview == null || preview.trail().isEmpty()) {
-                    callbacks.add(() -> {
-                        if (gateway != boundGateway) return;
-                        fieldDemo.acceptPreview(java.util.List.of());
-                    });
-                    return;
-                }
-                java.util.List<com.lightchase.contracts.field.PointMm> pts =
-                        new java.util.ArrayList<>(preview.trail().size());
-                for (com.lightchase.contracts.field.PointM p : preview.trail()) {
-                    pts.add(com.lightchase.client.field.FieldCoordinates.quantize(p.x(), p.y()));
-                }
                 callbacks.add(() -> {
-                    if (gateway != boundGateway) return;
-                    fieldDemo.acceptPreview(pts);
+                    if (gateway == boundGateway && fieldMode) fieldDemo.acceptPreview(preview);
                 });
             }
 
@@ -524,6 +512,11 @@ public final class LightChaseApp extends ApplicationAdapter {
 
             @Override public boolean touchDown(int sx, int sy, int pointer, int button) {
                 Vector2 p = unproject(sx, sy);
+                if (fieldSetupInputVisible()) {
+                    fieldDemo.canvasTouchDown(p.x, p.y, pointer);
+                    tap(p, pointer);
+                    return true;
+                }
                 if (p.x < 0 || p.x > ui.getWorldWidth() || p.y < 0 || p.y > TouchController.UI_HEIGHT) return false;
                 if (page() != Page.MATCH) return tap(p, pointer);
                 actionDownMs = System.nanoTime() / 1_000_000L;
@@ -533,11 +526,21 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return touch.down(pointer, p.x, p.y, lobby.selectedRole == Role.THIEF, carrying());
             }
             @Override public boolean touchDragged(int sx, int sy, int pointer) {
+                if (fieldSetupInputVisible()) {
+                    Vector2 p = unproject(sx, sy);
+                    fieldDemo.canvasTouchDragged(p.x, p.y, pointer);
+                    return true;
+                }
                 if (page() != Page.MATCH) return false;
                 Vector2 p = unproject(sx, sy);
                 return touch.drag(pointer, p.x, p.y);
             }
             @Override public boolean touchUp(int sx, int sy, int pointer, int button) {
+                if (fieldSetupInputVisible()) {
+                    Vector2 p = unproject(sx, sy);
+                    fieldDemo.canvasTouchUp(p.x, p.y, pointer);
+                    return true;
+                }
                 boolean wasAction = touch.holdPointer() == pointer;
                 long heldMs = System.nanoTime() / 1_000_000L - actionDownMs;
                 touch.up(pointer);
@@ -548,6 +551,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 return true;
             }
             @Override public boolean touchCancelled(int sx, int sy, int pointer, int button) {
+                fieldDemo.cancelCanvasInput();
                 touch.cancel(pointer);
                 return true;
             }
@@ -829,6 +833,13 @@ public final class LightChaseApp extends ApplicationAdapter {
         return ui.unproject(new Vector2(screenX, screenY));
     }
 
+    private boolean fieldSetupInputVisible() {
+        return !curtain.busy() && !editorOpen && !lobby.leaveQueued && !pending("LEAVE_ROOM")
+                && !fieldDemo.showMatchView()
+                && (fieldDemo.active() || (shownPage == Page.FIELD && fieldMode
+                && room != null && room.phase() == RoomPhase.LOBBY));
+    }
+
     private void selectRole(Role role) {
         gateway.selectRole(role);
     }
@@ -991,7 +1002,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     private boolean tap(Vector2 p, int pointer) {
-        if (curtain.busy() || editorOpen) return true;
+        if (curtain.busy() || editorOpen || fieldDemo.active()) return true;
         Page page = shownPage == null ? page() : shownPage;
         float width = ui.getWorldWidth();
         int hit;
@@ -1008,6 +1019,16 @@ public final class LightChaseApp extends ApplicationAdapter {
                 break;
             case MATCH:
                 hit = UiHitTest.match(hitGeometry, width, p.x, p.y);
+                break;
+            case FIELD:
+                hit = UiHitTest.NONE;
+                if (room != null && fieldMode) {
+                    int quitHit = UiHitTest.match(hitGeometry, width, p.x, p.y);
+                    if (quitHit == UiHitTest.QUIT) {
+                        if (room.phase() == RoomPhase.RUNNING) hit = UiHitTest.QUIT;
+                        if (room.phase() == RoomPhase.LOBBY) hit = UiHitTest.LEAVE;
+                    }
+                }
                 break;
             default:
                 hit = UiHitTest.NONE;
@@ -1244,11 +1265,12 @@ public final class LightChaseApp extends ApplicationAdapter {
             updateFieldSession();
         }
 
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
+        if (room == null && Gdx.input.isKeyJustPressed(Input.Keys.F1)) {
             fieldDemo.toggle();
         }
         if (fieldDemo.active() || shownPage == Page.FIELD) {
-            if (!curtain.busy()) fieldDemo.handleInput(ui, dt);
+            if (curtain.busy() || lobby.leaveQueued || pending("LEAVE_ROOM")) fieldDemo.suspendInput();
+            else fieldDemo.handleInput(ui, dt);
             fieldDemo.draw(shapes, batch, fonts, ui);
             drawText(Page.FIELD);
             return;
@@ -1391,6 +1413,14 @@ public final class LightChaseApp extends ApplicationAdapter {
                         marksFade, deliveredFade, exitsFade, quit, (float) ticksPerSecond(),
                         feed.interpolator().markProgress(),
                         quitX(ui.getWorldWidth()), QUIT_TOP, QUIT_W, QUIT_H);
+                break;
+            case FIELD:
+                if (room != null) {
+                    String label = room.phase() == RoomPhase.RUNNING ? "QUIT MATCH" : "LEAVE ROOM";
+                    float left = quitX(ui.getWorldWidth()) + (QUIT_W - UiDraw.width(fonts.cta, label, 1f)) / 2f;
+                    UiDraw.text(batch, fonts.cta, label, left,
+                            QUIT_TOP + (QUIT_H - UiDraw.capHeight(fonts.cta)) / 2f, UiTheme.TEXT, 1f);
+                }
                 break;
             case RESULT: ResultView.draw(pageContext(), resultFrame()); break;
             default: break;

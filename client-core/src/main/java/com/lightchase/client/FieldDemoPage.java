@@ -6,12 +6,17 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import com.badlogic.gdx.utils.viewport.Viewport;
+import com.lightchase.client.field.FieldCanvas;
 import com.lightchase.client.field.FieldCoordinates;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldDrawFlow;
-import com.lightchase.client.field.FieldHandles;
-import com.lightchase.client.field.HoldBar;
+import com.lightchase.client.field.FieldPenSource;
+import com.lightchase.client.field.ManualPenSource;
+import com.lightchase.client.field.PosePenSource;
 import com.lightchase.client.field.FieldMaterialSpawner;
 import com.lightchase.client.field.FieldHold;
 import com.lightchase.client.field.FieldSector;
@@ -22,6 +27,7 @@ import com.lightchase.client.field.WallSegments;
 import com.lightchase.contracts.InteractionType;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldBlock;
+import com.lightchase.contracts.field.FieldDrawPreview;
 import com.lightchase.contracts.field.FieldInteraction;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldTarget;
@@ -33,6 +39,9 @@ import com.lightchase.contracts.field.Wall;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
+
+import static com.lightchase.client.FieldSetupControls.Action.*;
 
 /**
  * The field page: draw the floor, then walk it.
@@ -41,14 +50,21 @@ import java.util.List;
  * from {@link PageChrome}. This class only knows its own content: the floor, the beam, the hold
  * button and the thumbnail. A change to the chrome lands here without touching this file.
  *
- * <p>Still a bypass: the classic flow is untouched and the page is reached with F1.
+ * <p>The room drives the production page. F1 opens a local editor from the connection screen.
  */
 final class FieldDemoPage {
 
     private static final float BAND_TOP = UiTheme.RULE_TOP + 64f;
     private static final float BAND_BOTTOM = UiTheme.RULE2_TOP - 40f;
     private static final float FLOOR_LIFT = UiTheme.H - BAND_BOTTOM;
+    private static final float FLOOR_HEIGHT = BAND_BOTTOM - BAND_TOP;
+    private static final float MATCH_BAND_TOP = UiTheme.COL1_TOP + PageChrome.CHIP_H + 12f;
+    private static final float MATCH_BAND_BOTTOM = UiTheme.RULE2_TOP - 16f;
+    private static final float SLOT_BOTTOM = UiTheme.yFromTop(UiTheme.CTA_TOP, UiTheme.CTA_H);
+    private static final float SLOT_GAP = 20f;
     private static final float MINIMAP_MAX = 200f;
+    private static final int MAX_TRAIL_POINTS = 1024;
+    private static final List<PointMm> EMPTY_FRAME = List.of(new PointMm(0, 0), new PointMm(12000, 10000));
 
     private com.lightchase.client.field.FieldPoseSource externalPose;
     private String roomSetupDrawerId;
@@ -60,6 +76,8 @@ final class FieldDemoPage {
     private boolean previewDirty;
     /** True once the walker has closed the trail and is deciding what to do with it. */
     private boolean passFinished;
+    private boolean boundaryWalking;
+    private boolean manualTrail;
     /** True while a wall is being walked, so idle walking does not become a wall. */
     private boolean wallWalking;
     /** The wall just walked, waiting for keep or throw away. */
@@ -77,7 +95,24 @@ final class FieldDemoPage {
 
     private final FieldRules rules = com.lightchase.data.FieldDataFiles.bundledRules();
     private final SimulatedFieldPoseSource pose = new SimulatedFieldPoseSource(0L);
-    private final List<PointMm> pending = new ArrayList<>();
+    private final ManualPenSource manualPen = new ManualPenSource();
+    private final Color slotInk = new Color();
+    private FieldPenSource posePen;
+    private PointMm setupPen;
+    private final FieldCanvas canvas = new FieldCanvas();
+    private final FieldSetupControls setupControls = new FieldSetupControls();
+    private final Vector2 primaryTouch = new Vector2();
+    private final Vector2 canvasFirst = new Vector2();
+    private final Vector2 canvasSecond = new Vector2();
+    private final List<Vector2> canvasTaps = new ArrayList<>();
+    private final Rectangle floorBounds = new Rectangle(0f, FLOOR_LIFT, UiTheme.W, FLOOR_HEIGHT);
+    private final Rectangle floorScissor = new Rectangle();
+    private boolean fitCanvas = true;
+    private boolean matchCanvas;
+    private int canvasPointers;
+    private int firstFinger = -1;
+    private int secondFinger = -1;
+    private boolean canvasDragged;
 
     /** The room as the server last described it; the page derives every stage from it. */
     private com.lightchase.contracts.RoomSnapshot roomState;
@@ -112,8 +147,6 @@ final class FieldDemoPage {
     }
 
     private FieldEditorState editor = new FieldEditorState();
-    private FieldCoordinates.Fit lastFit;
-    private FieldHandles.Hit drag;
     private boolean active;
     private boolean matchView;
     private boolean touchedLastFrame;
@@ -127,19 +160,14 @@ final class FieldDemoPage {
     private com.lightchase.contracts.field.FieldSnapshot lastSnapshot;
     /** Which pass of the floor the room is in. */
     private FieldDrawFlow.Stage drawStage = FieldDrawFlow.Stage.NONE;
-    /** The hold that starts a drawing pass; every irreversible step is a hold. */
-    /** Two on-screen holds: the left one acts, the right one throws the pass away. */
-    private final HoldBar[] holdBars = {new HoldBar(900), new HoldBar(900)};
-    private float uiWidth = 1600f;
-    private float uiHeight = 900f;
     /** The viewport actually in use; the design size is only the layout grid. */
     private float worldW = UiTheme.W;
     private float worldH = UiTheme.H;
     /** The walk being recorded while the boundary pass is open. */
     private final FieldTrailRecorder trail = new FieldTrailRecorder(100);
     /** What the other player is drawing right now, as last reported by the server. */
-    private java.util.List<PointMm> previewTrail;
-    private List<PointMm> previewBoundary;
+    private List<PointMm> previewWall = List.of();
+    private List<PointMm> previewBoundary = List.of();
 
     boolean active() {
         return active;
@@ -180,9 +208,23 @@ final class FieldDemoPage {
      * drawing can watch, and has no way to change what is being drawn. A null or empty trail clears
      * it immediately, because a preview that lingers after the drawer stopped is a lie.
      */
-    void acceptPreview(java.util.List<PointMm> trail) {
-        this.previewTrail = trail == null || trail.isEmpty() ? null
-                : java.util.List.copyOf(trail);
+    void acceptPreview(FieldDrawPreview preview) {
+        if (roomState == null || preview == null || preview.fieldRevision() != roomState.fieldRevision()) return;
+        List<PointMm> points = new ArrayList<>(preview.trail().size());
+        for (PointM point : preview.trail()) points.add(FieldCoordinates.quantize(point.x(), point.y()));
+        switch (drawStage) {
+            case BOUNDARY_DRAWING, BOUNDARY_REVIEW, BOUNDARY_CONFIRMING -> {
+                if (preview.stage() != com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY) return;
+                if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING && !previewBoundary.equals(points)) {
+                    fitCanvas = true;
+                }
+                previewBoundary = points;
+            }
+            case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> {
+                if (preview.stage() == com.lightchase.contracts.field.FieldPreviewStage.WALL) previewWall = points;
+            }
+            default -> { }
+        }
     }
 
 
@@ -197,10 +239,11 @@ final class FieldDemoPage {
 
 
     void toggle() {
-        active = !active;
-        matchView = false;
-        drag = null;
-        hint = active ? "TAP ADDS A CORNER" : "";
+        boolean open = !active;
+        resetSession();
+        pose.stop();
+        active = open;
+        hint = open ? "HOLD START BOUNDARY" : "";
     }
 
     // ---- input ---------------------------------------------------------------------------
@@ -209,34 +252,39 @@ final class FieldDemoPage {
 
 
 
-    void handleInput(Viewport ui, float deltaSeconds) {
-        holdLogic(deltaSeconds);
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F4)) {
-            demoRoom();
-        }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F5) && !liveMatch) {
-            toggleMatch();
-        }
-        if (showMatchView()) {
-            if (Gdx.input.isKeyJustPressed(Input.Keys.F6)) {
+
+    void handleInput(Viewport ui, float dt) {
+        layoutCanvas(ui.getWorldWidth(), ui.getWorldHeight());
+        if (roomState == null) {
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F4)) demoRoom();
+            if (Gdx.input.isKeyJustPressed(Input.Keys.F5)) toggleMatch();
+            if (matchView && Gdx.input.isKeyJustPressed(Input.Keys.F6)) {
                 blip = blip == null ? new PointM(9.0, 7.0) : null;
-                hint = blip == null ? "POLICE HIDDEN" : "POLICE VISIBLE";
             }
-            matchHoldInput();
-        } else {
-            editorKeys();
+            if (!showMatchView()) editorKeys();
         }
-        touch(ui);
-        sampleWalkFromPose();
+        Vector2 touch = ui.unproject(primaryTouch.set(Gdx.input.getX(), Gdx.input.getY()));
+        boolean down = Gdx.input.isTouched(0);
+        boolean tap = Gdx.input.justTouched();
+        if (showMatchView()) {
+            matchTouch(touch.x, touch.y, down, tap);
+            return;
+        }
+        boolean multiple = Gdx.input.isTouched(1);
+        setupInput(touch.x, touch.y, down, multiple, dt);
     }
 
-    /** True while a real match is running; the room, not a key press, decides this. */
-    private boolean liveMatch() {
-        return liveMatch;
+    void suspendInput() {
+        boolean down = Gdx.input.isTouched();
+        setupControls.cancel(down);
+        cancelCanvasInput();
+        touchedLastFrame = down;
+        intentHeld = false;
+        intentDrop = false;
     }
 
     /** The match presentation: the debug preview or a real round. */
-    private boolean showMatchView() {
+    boolean showMatchView() {
         return matchView || liveMatch;
     }
 
@@ -244,25 +292,23 @@ final class FieldDemoPage {
      * The single match button: hold it to work the target under the player, tap it to drop what is
      * being carried. Only the thief has a hold; the police only aims.
      */
-    private void matchHoldInput() {
+
+    private void matchHoldInput(float x, float y, boolean down, boolean tap) {
         long now = System.nanoTime() / 1_000_000L;
-        float touchX = Gdx.input.getX() / Math.max(1f, uiWidth) * worldW;
-        float touchY = (1f - Gdx.input.getY() / Math.max(1f, uiHeight)) * worldH;
-        boolean onButton = Gdx.input.isTouched()
-                && Math.hypot(touchX - holdButtonX(), touchY - holdButtonY()) < 70f;
-        if (onButton) {
-            if (!intentHeld) {
+        boolean onButton = selfRole == Role.THIEF && onMatchHold(x, y);
+        if (onButton && down) {
+            if (!intentHeld && (!touchedLastFrame || tap)) {
                 intentHeld = true;
                 intentPressedAtMs = now;
             }
             return;
         }
-        if (intentHeld) {
+        if (intentHeld || (onButton && tap)) {
             intentHeld = false;
             com.lightchase.contracts.field.FieldPlayerView view = fieldView();
             boolean carrying = view != null && view.thief() != null
                     && view.thief().carriedMaterialId() != null;
-            if (carrying && now - intentPressedAtMs < 350L) {
+            if (carrying && (tap || now - intentPressedAtMs < 350L)) {
                 intentDrop = true;
             }
         }
@@ -278,27 +324,46 @@ final class FieldDemoPage {
         return new com.lightchase.contracts.field.FieldIntentFrame(intentHeld, drop);
     }
 
-    /**
-     * Draw from the live position instead of from the map. With ARCore the trail is the real walk;
-     * the touch fallback remains only for the manual pose source used by emulators.
-     */
-    private void sampleWalkFromPose() {
-        boolean walking = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking);
-        if (!walking || activePose().isManualFallback()
-                || !FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
+
+    private void sampleSetupPen() {
+        boolean manual = manualSetup();
+        if (!drawingPassOpen() || manual) {
+            setupPen = null;
+            if (drawingPassOpen() && trail.size() > 0 && !manualTrail) {
+                hint = "POSE SOURCE CHANGED - DRAW THIS PASS AGAIN";
+            }
             return;
         }
-        com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
-        if (activePose().isManualFallback() || frame == null || !frame.tracking() || frame.position() == null) {
+        boolean wasTracking = setupPen != null;
+        setupPen = posePen.position();
+        if (setupPen == null && wasTracking) hint = "TRACKING LOST - PAUSE THE WALK";
+        else if (setupPen != null && !wasTracking) {
+            hint = boundaryWalking ? "WALK THE BOUNDARY AND RETURN TO THE START" : "WALK TO THE OTHER WALL END";
+        }
+        recordStep(setupPen, false);
+    }
+
+    private boolean manualSetup() {
+        return roomState == null || externalPose == null || externalPose.isManualFallback();
+    }
+
+    private boolean drawingPassOpen() {
+        return FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())
+                && (boundaryWalking || wallWalking);
+    }
+
+    private void recordStep(PointMm point, boolean manual) {
+        if (point == null) return;
+        if (trail.size() == 0) manualTrail = manual;
+        else if (manualTrail != manual) {
+            hint = "POSE SOURCE CHANGED - DRAW THIS PASS AGAIN";
             return;
         }
-        PointMm point = FieldCoordinates.quantize(frame.position().x(), frame.position().y());
-        if (trail.add(point)) {
-            previewDirty = true;
-            hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
-                    ? "BACK AT THE START - END THE PASS" : "");
+        if (trail.size() >= MAX_TRAIL_POINTS) {
+            hint = "TRAIL FULL - END THE PASS OR DRAW AGAIN";
+            return;
         }
+        if (trail.add(point)) previewDirty = true;
     }
 
     private void editorKeys() {
@@ -313,25 +378,8 @@ final class FieldDemoPage {
             editor.undo();
             hint = "UNDONE";
         }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F12)) {
-            runHold(0);                          // same as tapping the left hold
-        }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F9)) {
-            finishPass();
-        }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F10)) {
-            pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_REVIEW
-                    || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING
-                    ? com.lightchase.contracts.field.FieldPreviewStage.WALL
-                    : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
-            hint = "CONFIRMING...";
-        }
-        if (Gdx.input.isKeyJustPressed(Input.Keys.F11)) {
-            pendingRestart = true;
-            trail.clear();
-            passFinished = false;
-            hint = "REDRAWING...";
-        }
+
+
         if (Gdx.input.isKeyJustPressed(Input.Keys.F8)) {
             hint = editor.deleteBoundaryPoint(editor.boundary().size() - 1)
                     ? "CORNER REMOVED" : "THREE CORNERS ARE THE MINIMUM";
@@ -355,319 +403,301 @@ final class FieldDemoPage {
 
     /** The drawer is whoever the server picked; for now the host is the one who walks first. */
     private String drawerId() {
-        return roomSetupDrawerId != null ? roomSetupDrawerId : "drawer";
+        return roomState == null ? "drawer" : roomSetupDrawerId;
     }
 
     private String meId() {
-        return selfPlayerId != null ? selfPlayerId : (host ? "drawer" : "walker");
+        return roomState == null ? "drawer" : selfPlayerId;
     }
 
-    /**
-     * The two actions a pass ever offers, as holds.
-     *
-     * <p>Which action sits under which thumb depends only on the stage, so the page describes the
-     * two labels and one dispatcher instead of a button object per screen.
-     */
-    private String[] holdLabels() {
-        if (liveMatch) {
-            return new String[] {null, null};      // a running round has its own single hold
-        }
+
+    private void refreshSetupControls() {
+        boolean drawer = FieldDrawFlow.isDrawer(drawerId(), meId());
+        boolean mayConfirm = FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId());
+        FieldSetupControls.Action left = null;
+        FieldSetupControls.Action middle = null;
+        FieldSetupControls.Action right = null;
         switch (drawStage) {
-            case NONE:
-                return new String[] {"START DRAWING", null};
-            case BOUNDARY_DRAWING:
-                if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
-                    return new String[] {null, null};   // watching is not participating
-                }
-                return passFinished
-                        ? new String[] {"CONFIRM", "DRAW AGAIN"}
-                        : new String[] {"END DRAWING", null};
-            case WALL_DRAWING:
-                if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
-                    return new String[] {null, null};
-                }
-                if (selectedWallId != null) {
-                    return new String[] {"DELETE WALL", "DESELECT"};
-                }
-                if (pendingWallStart != null) {
-                    return new String[] {"KEEP WALL", "DISCARD WALL"};
-                }
-                return wallWalking
-                        ? new String[] {"END WALL", null}
-                        : new String[] {"START WALL", "END WALLS"};
-            case BOUNDARY_REVIEW:
-                return new String[] {"CONFIRM", "DRAW AGAIN"};
-            case WALL_REVIEW:
-                return new String[] {"KEEP WALL", "CANCEL WALL"};
-            case BOUNDARY_CONFIRMING:
-            case WALL_CONFIRMING:
-                return FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())
-                        ? new String[] {"CONFIRM", null} : new String[] {null, null};
-            case READY:
-                // Walls confirmed but no floor published yet: the submission was rejected, and
-                // walking it again is the only recovery. Both players may start that.
-                return roomState != null && roomState.fieldMap() == null
-                        ? new String[] {"REDRAW MAP", null} : new String[] {null, null};
-            default:
-                return new String[] {null, null};
-        }
-    }
-
-    private float holdX(int index) {
-        return UiTheme.MARGIN + 70f + index * 150f;
-    }
-
-    private float holdY() {
-        return UiTheme.H * 0.16f;
-    }
-
-    private void holdLogic(float deltaSeconds) {
-        long step = (long) (deltaSeconds * 1000f);
-        String[] labels = holdLabels();
-        for (int i = 0; i < 2; i++) {
-            HoldBar bar = holdBars[i];
-            float touchX = Gdx.input.getX() / Math.max(1f, uiWidth) * worldW;
-            float touchY = (1f - Gdx.input.getY() / Math.max(1f, uiHeight)) * worldH;
-            boolean onButton = labels[i] != null && Gdx.input.isTouched()
-                    && Math.hypot(touchX - holdX(i), touchY - holdY()) < 70f;
-            if (onButton) {
-                bar.press(step);
-                if (bar.consumeFired()) {
-                    runHold(i);
-                }
-            } else {
-                bar.release();
+            case NONE -> {
+                if (roomState == null && active) left = START_BOUNDARY;
             }
-        }
-    }
-
-    /** Runs whatever the hold at {@code index} means right now. */
-    private void runHold(int index) {
-        switch (drawStage) {
-            case NONE:
-                drawStage = FieldDrawFlow.next(drawStage, FieldDrawFlow.Event.START);
-                activePose().start("LC_FIELD_REF_1");
-                activePose().requestAlignment();
-                trail.clear();
-                previewDirty = false;
-                break;
-            case BOUNDARY_DRAWING:
-                if (passFinished) {
-                    pendingConfirmStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
-                    hint = "CONFIRMING...";
-                } else {
-                    finishPass();
+            case BOUNDARY_DRAWING -> {
+                if (drawer) {
+                    left = passFinished ? REDRAW_BOUNDARY : boundaryWalking ? FINISH_BOUNDARY : START_BOUNDARY;
+                    if (passFinished) right = CONFIRM_BOUNDARY;
+                    else if (boundaryWalking) right = REDRAW_BOUNDARY;
                 }
-                break;
-            case WALL_DRAWING:
-                holdWall(index);
-                break;
-            case BOUNDARY_REVIEW:
-            case WALL_REVIEW:
-                if (index == 0) {
-                    pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_REVIEW
-                            ? com.lightchase.contracts.field.FieldPreviewStage.WALL
-                            : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
-                    hint = "CONFIRMING...";
-                } else {
-                    pendingRestart = true;
-                    trail.clear();
-                    passFinished = false;
-                    hint = "REDRAWING...";
+            }
+            case BOUNDARY_REVIEW -> {
+                if (mayConfirm) {
+                    left = REDRAW_BOUNDARY;
+                    right = CONFIRM_BOUNDARY;
                 }
-                break;
-            case BOUNDARY_CONFIRMING:
-            case WALL_CONFIRMING:
-                pendingConfirmStage = drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING
-                        ? com.lightchase.contracts.field.FieldPreviewStage.WALL
-                        : com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
-                hint = "CONFIRMING...";
-                break;
-            case READY:
-                if (roomState != null && roomState.fieldMap() == null) {
-                    pendingRestart = true;
-                    hint = "REDRAWING THE FLOOR...";
-                }
-                break;
-            default:
-                break;
-        }
-        hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
-    }
-
-    private void touch(Viewport ui) {
-        boolean touched = Gdx.input.isTouched();
-        float uiX = Gdx.input.getX() / Math.max(1f, ui.getScreenWidth()) * ui.getWorldWidth();
-        float uiY = (1f - Gdx.input.getY() / Math.max(1f, ui.getScreenHeight())) * ui.getWorldHeight();
-        float floorY = uiY - FLOOR_LIFT;
-        boolean onFloor = lastFit != null && floorY >= 0f && floorY <= BAND_BOTTOM - BAND_TOP;
-        PointM metres = metresOf(lastFit, uiX, floorY);
-
-        // justTouched() catches a tap that went down and up between two frames, which is
-        // exactly what a quick click on a phone-sized screen is.
-        if ((touched && !touchedLastFrame) || Gdx.input.justTouched()) {
-            drag = null;
-            boolean onHoldButton = liveMatch
-                    && Math.hypot(uiX - holdButtonX(), uiY - holdButtonY()) < 70f;
-            if (matchView && onFloor) {
-                pose.placeAt(metres.x(), metres.y());
-                hint = "POSITION SET";
-            } else if (liveMatch) {
-                if (!onHoldButton && onFloor && activePose().isManualFallback()) {
-                    // No ARCore means no real position: tapping the map steps the player there so a
-                    // round can be played on an emulator.
-                    com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
-                    PointM at = frame != null && frame.position() != null ? frame.position() : new PointM(0, 0);
-                    activePose().nudgeManual(metres.x() - at.x(), metres.y() - at.y());
-                    hint = "POSITION SET";
-                }
-            } else if (onFloor) {
-                boolean mine = FieldDrawFlow.isDrawing(drawStage, drawerId(), meId());
-                if (mine && drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
-                    selectedWallId = wallAt(lastFit, uiX, floorY);
+            }
+            case BOUNDARY_CONFIRMING -> {
+                if (mayConfirm) right = CONFIRM_BOUNDARY;
+            }
+            case WALL_DRAWING -> {
+                if (drawer) {
                     if (selectedWallId != null) {
-                        hint = "WALL " + selectedWallId + " SELECTED";
-                        drag = null;
-                        touchedLastFrame = Gdx.input.isTouched();
-                        return;
-                    }
-                }
-                boolean walking = mine && (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                        || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking));
-                if (walking) {
-                    // A real pose drives the trail; only the manual source may be tapped in.
-                    if (activePose().isManualFallback()) addPoint(metres);
-                } else if (mine) {
-                    drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, floorY, 56f);
-                    if (drag.found()) {
-                        hint = "DRAGGING " + drag;
+                        left = DESELECT_WALL;
+                        middle = DELETE_WALL;
+                    } else if (pendingWallStart != null) {
+                        left = DISCARD_WALL;
+                        middle = KEEP_WALL;
+                    } else if (wallWalking) {
+                        left = DISCARD_WALL;
+                        middle = FINISH_WALL;
                     } else {
-                        addPoint(metres);
+                        middle = START_WALL;
+                        right = FINISH_WALLS;
                     }
                 }
             }
-        } else if (touched && onFloor && drag != null && drag.found()) {
-            moveHandle(FieldCoordinates.quantize(metres.x(), metres.y()));
-        } else if (!touched) {
-            drag = null;
-        }
-        touchedLastFrame = touched;
-    }
-
-    private PointM metresOf(FieldCoordinates.Fit fit, float uiX, float uiY) {
-        if (fit == null) {
-            return new PointM(0, 0);
-        }
-        return new PointM(FieldCoordinates.worldX(fit, uiX), FieldCoordinates.worldY(fit, uiY));
-    }
-
-    private void addPoint(PointM metres) {
-        PointMm point = FieldCoordinates.quantize(metres.x(), metres.y());
-        boolean walking = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                || (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && wallWalking);
-        if (walking) {
-            // While a pass is open every position is a step of the walk, not a corner.
-            if (trail.add(point)) {
-                previewDirty = true;
-                hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
-                        ? "BACK AT THE START - END THE PASS" : "");
+            case WALL_REVIEW, WALL_CONFIRMING -> {
+                if (mayConfirm) right = CONFIRM_WALLS;
             }
-            return;
+            case READY -> {
+                if (roomState != null && roomState.fieldMap() == null) left = REDRAW_MAP;
+            }
         }
-        if (!editor.boundaryClosed()) {
-            editor.addBoundaryPoint(point);
-            hint = "CORNER ADDED";
-            return;
+        setupControls.set(left, middle, right);
+    }
+
+    // Rendering uses these same bounds for the three slots.
+    private float slotWidth() {
+        return (worldW - 2f * UiTheme.MARGIN - 2f * SLOT_GAP) / FieldSetupControls.COUNT;
+    }
+
+    private float slotLeft(int index) {
+        return UiTheme.MARGIN + index * (slotWidth() + SLOT_GAP);
+    }
+
+    private int slotAt(float x, float y) {
+        if (y < SLOT_BOTTOM || y > SLOT_BOTTOM + UiTheme.CTA_H) return -1;
+        for (int i = 0; i < FieldSetupControls.COUNT; i++) {
+            float left = slotLeft(i);
+            if (x >= left && x <= left + slotWidth()) return i;
         }
-        pending.add(point);
-        if (pending.size() == 2) {
-            editor.addWall(pending.get(0), pending.get(1));
-            pending.clear();
-            hint = "WALL ADDED";
-        } else {
-            hint = "WALL START SET";
+        return -1;
+    }
+
+    void setupInput(float x, float y, boolean down, boolean multiple, float dt) {
+        refreshSetupControls();
+        int slot = multiple ? -1 : slotAt(x, y);
+        FieldSetupControls.Action action = setupControls.update(down || multiple, slot, dt);
+        if (action != null) runSetupAction(action);
+        for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
+        canvasTaps.clear();
+        sampleSetupPen();
+    }
+
+    private void runSetupAction(FieldSetupControls.Action action) {
+        switch (action) {
+            case START_BOUNDARY -> {
+                if (drawStage == FieldDrawFlow.Stage.NONE) {
+                    drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+                }
+                boundaryWalking = true;
+                trail.clear();
+                hint = manualSetup() ? "TAP THE CORNERS AND RETURN TO THE FIRST"
+                        : "WALK THE BOUNDARY AND RETURN TO THE START";
+            }
+            case FINISH_BOUNDARY -> finishPass();
+            case REDRAW_BOUNDARY -> {
+                resetDrawingPass();
+                editor.clear();
+                fitCanvas = true;
+                previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+                pendingRestart = roomState != null;
+                if (roomState == null) drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+                hint = "START THE BOUNDARY AGAIN";
+            }
+            case START_WALL -> {
+                wallWalking = true;
+                trail.clear();
+                hint = manualSetup() ? "TAP THE TWO WALL ENDS" : "WALK TO THE OTHER WALL END";
+            }
+            case FINISH_WALL -> finishWall();
+            case KEEP_WALL, DISCARD_WALL -> keepOrDiscardWall(action == KEEP_WALL);
+            case DELETE_WALL, DESELECT_WALL -> {
+                if (action == DELETE_WALL) {
+                    editor.removeWall(selectedWallId);
+                    clearWallPreview();
+                    hint = "WALL DELETED";
+                }
+                selectedWallId = null;
+            }
+            case CONFIRM_BOUNDARY, FINISH_WALLS, CONFIRM_WALLS -> {
+                if (roomState == null) {
+                    resetDrawingPass();
+                    drawStage = action == CONFIRM_BOUNDARY ? FieldDrawFlow.Stage.WALL_DRAWING
+                            : FieldDrawFlow.Stage.READY;
+                    if (drawStage == FieldDrawFlow.Stage.READY) spawnMaterials();
+                    hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
+                } else {
+                    pendingConfirmStage = action == CONFIRM_BOUNDARY
+                            ? com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY
+                            : com.lightchase.contracts.field.FieldPreviewStage.WALL;
+                    hint = "CONFIRMING...";
+                }
+            }
+            case REDRAW_MAP -> {
+                pendingRestart = true;
+                hint = "REDRAWING THE FLOOR...";
+            }
         }
     }
 
-    /** Closing the walk: the trail becomes the floor, and the pass moves to review. */
-    /** The wall under the finger, if any; the midpoint test is enough at thumb scale. */
-    private String wallAt(FieldCoordinates.Fit fit, float uiX, float uiY) {
+    private boolean onFloor(float x, float y) {
+        return x >= 0f && x <= canvas.viewWidth()
+                && y >= floorBottom() && y <= floorBottom() + canvas.viewHeight();
+    }
+
+    private float canvasY(float y) {
+        return floorBottom() + canvas.viewHeight() - y;
+    }
+
+    private float floorBottom() {
+        return matchCanvas ? UiTheme.H - MATCH_BAND_BOTTOM : FLOOR_LIFT;
+    }
+
+    // Take each tap from the input events. Several taps can start and finish between rendered frames.
+    void canvasTouchDown(float x, float y, int pointer) {
+        if (canvasPointers == 0) {
+            firstFinger = onFloor(x, y) ? pointer : -1;
+            canvasFirst.set(x, y);
+            canvasDragged = false;
+        } else {
+            canvasDragged = true;
+            if (firstFinger >= 0 && secondFinger < 0 && onFloor(x, y)) {
+                secondFinger = pointer;
+                canvasSecond.set(x, y);
+            }
+        }
+        canvasPointers |= 1 << pointer;
+    }
+
+    void canvasTouchDragged(float x, float y, int pointer) {
+        if (pointer != firstFinger && pointer != secondFinger) return;
+        if (secondFinger >= 0) {
+            Vector2 moving = pointer == firstFinger ? canvasFirst : canvasSecond;
+            float oldDistance = canvasFirst.dst(canvasSecond);
+            canvas.pan((x - moving.x) / 2f, (moving.y - y) / 2f);
+            moving.set(x, y);
+            float distance = canvasFirst.dst(canvasSecond);
+            if (oldDistance > 1f && distance > 1f) {
+                canvas.zoomAt((canvasFirst.x + canvasSecond.x) / 2f,
+                        canvasY((canvasFirst.y + canvasSecond.y) / 2f), distance / oldDistance);
+            }
+        } else if (canvasDragged || canvasFirst.dst2(x, y) >= 144f) {
+            canvas.pan(x - canvasFirst.x, canvasFirst.y - y);
+            canvasFirst.set(x, y);
+            canvasDragged = true;
+        }
+    }
+
+    void canvasTouchUp(float x, float y, int pointer) {
+        if (pointer == firstFinger && !canvasDragged && canvasFirst.dst2(x, y) < 144f && onFloor(x, y)) {
+            canvasTaps.add(new Vector2(x, y));
+        }
+        if (pointer == firstFinger || pointer == secondFinger) {
+            firstFinger = -1;
+            secondFinger = -1;
+        }
+        canvasPointers &= ~(1 << pointer);
+    }
+
+    void cancelCanvasInput() {
+        canvasTaps.clear();
+        canvasPointers = 0;
+        firstFinger = -1;
+        secondFinger = -1;
+    }
+
+    private void tapFloor(float x, float y) {
+        if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) return;
+        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && !wallWalking && pendingWallStart == null) {
+            selectedWallId = wallAt(x, y);
+            hint = selectedWallId == null ? "ADD A WALL, OR END THE WALL PASS" : "WALL SELECTED";
+        } else if (drawingPassOpen() && manualSetup()) {
+            manualPen.moveTo(new PointMm((int) Math.round(canvas.xOf(x)),
+                    (int) Math.round(canvas.yOf(canvasY(y)))));
+            recordStep(manualPen.position(), true);
+        }
+    }
+
+    private void matchTouch(float x, float y, boolean down, boolean tap) {
+        if (liveMatch) matchHoldInput(x, y, down, tap);
+        boolean onHold = liveMatch && selfRole == Role.THIEF && onMatchHold(x, y);
+        if ((tap || (down && !touchedLastFrame)) && onFloor(x, y) && !onHold) {
+            double mapX = canvas.xOf(x) / 1000.0;
+            double mapY = canvas.yOf(canvasY(y)) / 1000.0;
+            if (matchView) {
+                pose.placeAt(mapX, mapY);
+            } else if (activePose().isManualFallback()) {
+                com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
+                PointM at = frame != null && frame.position() != null ? frame.position() : new PointM(0, 0);
+                activePose().nudgeManual(mapX - at.x(), mapY - at.y());
+                hint = "POSITION SET";
+            }
+        }
+        touchedLastFrame = down;
+    }
+
+    private boolean onMatchHold(float x, float y) {
+        return Math.hypot(x - holdButtonX(), y - holdButtonY()) < 70f;
+    }
+
+    private String wallAt(float x, float y) {
+        PointMm touch = new PointMm(Math.round(x), Math.round(y));
+        String nearest = null;
+        double limit = 40;
         for (Wall wall : editor.walls()) {
-            float ax = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(wall.a().xMm()));
-            float ay = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(wall.a().yMm()));
-            float bx = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(wall.b().xMm()));
-            float by = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(wall.b().yMm()));
-            if (com.lightchase.client.field.FieldMaterialSpawner.distanceToSegmentMm(
-                    new com.lightchase.contracts.field.PointMm((int) uiX, (int) uiY),
-                    new com.lightchase.contracts.field.PointMm((int) ax, (int) ay),
-                    new com.lightchase.contracts.field.PointMm((int) bx, (int) by)) <= 40) {
-                return wall.id();
+            double distance = FieldMaterialSpawner.distanceToSegmentMm(touch,
+                    new PointMm(Math.round(screenX(wall.a().xMm())), Math.round(screenY(wall.a().yMm()))),
+                    new PointMm(Math.round(screenX(wall.b().xMm())), Math.round(screenY(wall.b().yMm()))));
+            if (distance <= limit) {
+                nearest = wall.id();
+                limit = distance;
             }
         }
-        return null;
+        return nearest;
     }
 
-    /** One wall is walked, then kept or thrown away, then the pass ends or repeats. */
-    private void holdWall(int index) {
-        if (selectedWallId != null) {
-            if (index == 0) {
-                editor.removeWall(selectedWallId);
-                hint = "WALL DELETED";
-            } else {
-                hint = "SELECTION CLEARED";
-            }
-            selectedWallId = null;
-            return;
-        }
-        if (pendingWallStart != null) {
-            if (index == 0) {
-                String id = editor.addWall(pendingWallStart, pendingWallEnd);
-                hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " KEPT";
-                if (id == null) previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
-            } else {
-                previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
-                hint = "WALL DISCARDED";
-            }
-            pendingWallStart = null;
-            pendingWallEnd = null;
-            passFinished = false;
-            return;
-        }
-        if (wallWalking) {
-            finishWall();
-            return;
-        }
-        if (index == 0) {
-            wallWalking = true;
-            trail.clear();
-            passFinished = false;
-            hint = "WALK THE WALL, THEN END IT";
-        } else {
-            pendingConfirmStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
-            hint = "ENDING THE WALL PASS...";
-        }
+
+    private void keepOrDiscardWall(boolean keep) {
+        String id = keep ? editor.addWall(pendingWallStart, pendingWallEnd) : null;
+        hint = !keep ? "WALL DISCARDED" : id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " KEPT";
+        if (id == null) clearWallPreview();
+        wallWalking = false;
+        pendingWallStart = null;
+        pendingWallEnd = null;
+    }
+
+    private void clearWallPreview() {
+        trail.clear();
+        previewDirty = false;
+        previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
     }
 
     private void finishPass() {
-        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
-            hint = "NOTHING IS BEING DRAWN";
-            return;
-        }
         if (!trail.backAtStart(1200)) {
             hint = "WALK BACK TO THE START BEFORE ENDING THE PASS";
             return;
         }
         // Manual taps specify deliberate corners, while tracked walks need noise smoothing.
-        List<PointMm> ring = trail.boundary(300, activePose().isManualFallback() ? 0 : 2);
-        if (ring.size() < 3) {
+        List<PointMm> ring = trail.boundary(300, manualTrail ? 0 : 2);
+        if (!editor.setBoundary(ring)) {
             hint = "THE FLOOR NEEDS AT LEAST THREE CORNERS";
             return;
         }
-        editor.setBoundary(ring);
         hint = "BOUNDARY " + ring.size() + " CORNERS";
         trail.clear();
+        boundaryWalking = false;
         passFinished = true;
         previewDirty = true;
+        fitCanvas = true;
         // The room decides the stage from here; the page only reports what it walked.
     }
 
@@ -697,25 +727,7 @@ final class FieldDemoPage {
 
 
 
-    private void moveHandle(PointMm point) {
-        switch (drag.kind) {
-            case CORNER:
-                editor.moveBoundaryPoint(drag.cornerIndex, point);
-                break;
-            case WALL_A:
-                if (!editor.moveWallPoint(drag.wallId, false, point)) {
-                    hint = "WALL HAS A DOOR - DELETE IT FIRST";
-                }
-                break;
-            case WALL_B:
-                if (!editor.moveWallPoint(drag.wallId, true, point)) {
-                    hint = "WALL HAS A DOOR - DELETE IT FIRST";
-                }
-                break;
-            default:
-                break;
-        }
-    }
+
 
     private void toggleMatch() {
         String problem = editor.firstProblem(rules);
@@ -736,9 +748,7 @@ final class FieldDemoPage {
         activePose().start("LC_FIELD_REF_1");
         activePose().setRole(Role.THIEF);
         activePose().requestAlignment();
-        if (externalPose == null) {
-            pose.placeAt(2.0, 2.0);
-        }
+        pose.placeAt(2.0, 2.0);
         blip = null;
         hint = "TAP TO WALK";
         return;
@@ -747,15 +757,39 @@ final class FieldDemoPage {
 
 
     private com.lightchase.client.field.FieldPoseSource activePose() {
-        return externalPose != null ? externalPose : pose;
+        return roomState != null && externalPose != null ? externalPose : pose;
     }
 
     void usePoseSource(com.lightchase.client.field.FieldPoseSource source) {
         this.externalPose = source;
+        this.posePen = source == null ? null : new PosePenSource(source);
+    }
+
+    private void startDrawingPose() {
+        activePose().start("LC_FIELD_REF_1");
+        activePose().requestAlignment();
+    }
+
+    private void resetDrawingPass() {
+        setupControls.cancel();
+        cancelCanvasInput();
+        boundaryWalking = false;
+        passFinished = false;
+        wallWalking = false;
+        pendingWallStart = null;
+        pendingWallEnd = null;
+        selectedWallId = null;
+        pendingConfirmStage = null;
+        pendingRestart = false;
+        previewClearStage = null;
+        previewDirty = false;
+        setupPen = null;
+        trail.clear();
     }
 
     /** Forgets the room this page was drawing for; the next session starts from nothing. */
     void resetSession() {
+        active = false;
         roomState = null;
         liveMatch = false;
         matchView = false;
@@ -768,21 +802,18 @@ final class FieldDemoPage {
         selfRole = null;
         roomSetupDrawerId = null;
         selfPlayerId = null;
-        passFinished = false;
-        wallWalking = false;
-        pendingWallStart = null;
-        pendingWallEnd = null;
-        selectedWallId = null;
-        pendingConfirmStage = null;
-        pendingRestart = false;
-        previewClearStage = null;
+        resetDrawingPass();
+        setupControls.set(null, null, null);
+        setupControls.cancel(true);
+        fitCanvas = true;
         intentHeld = false;
         intentDrop = false;
-        trail.clear();
-        previewTrail = null;
-        previewBoundary = null;
-        previewDirty = false;
-        pending.clear();
+        touchedLastFrame = false;
+        lastPreviewSentAtMs = 0;
+        previewWall = List.of();
+        previewBoundary = List.of();
+        floorSubmitted = false;
+        blip = null;
         editor.clear();
         hint = "";
     }
@@ -800,54 +831,50 @@ final class FieldDemoPage {
      * the server's canonical copy replaces the local one, because that is what both phones render.
      */
     void updateNetworkSetup(com.lightchase.contracts.RoomSnapshot room, String selfId) {
-        if (room == null) {
-            return;
-        }
+        if (room == null || (roomState == room && Objects.equals(selfPlayerId, selfId))) return;
+        boolean drawerChanged = !Objects.equals(roomSetupDrawerId, room.setupDrawerId())
+                || !Objects.equals(selfPlayerId, selfId);
+        boolean revisionChanged = roomState != null && room.fieldRevision() != roomState.fieldRevision();
+        boolean enteringMatch = !liveMatch && (room.phase() == com.lightchase.contracts.RoomPhase.RUNNING
+                || room.phase() == com.lightchase.contracts.RoomPhase.COUNTDOWN);
         roomState = room;
+        active = false;
+        matchView = false;
         roomSetupDrawerId = room.setupDrawerId();
         selfPlayerId = selfId;
         liveMatch = room.phase() == com.lightchase.contracts.RoomPhase.RUNNING
                 || room.phase() == com.lightchase.contracts.RoomPhase.COUNTDOWN;
         Role role = roleOf(room, selfId);
-        if (role != null) {
-            selfRole = role;
-            activePose().setRole(role);
-        }
+        if (role != null && role != selfRole) activePose().setRole(role);
+        selfRole = role;
+        if (enteringMatch) fitCanvas = true;
+        if (room.phase() == com.lightchase.contracts.RoomPhase.LOBBY
+                || room.phase() == com.lightchase.contracts.RoomPhase.COUNTDOWN) lastSnapshot = null;
         applyPublishedMap(room);
-        if (room.setupStage() != lastServerSetupStage) {
+        if (room.setupStage() != lastServerSetupStage || drawerChanged || revisionChanged) {
             FieldDrawFlow.Stage previousStage = drawStage;
             lastServerSetupStage = room.setupStage();
             publishAttemptedRevision = -1;
             drawStage = mapServerSetupStage(room.setupStage());
-            passFinished = false;          // a new stage starts a new pass
-            wallWalking = false;
-            pendingWallStart = null;
-            pendingWallEnd = null;
-            selectedWallId = null;
-            pending.clear();
-            trail.clear();
-            if (previousStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
-                    && drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
-                previewBoundary = previewTrail;
-            }
-            if (drawStage != FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
-                    && drawStage != FieldDrawFlow.Stage.WALL_CONFIRMING) {
-                previewTrail = null;
-            }
+            resetDrawingPass();
+            if (previousStage != drawStage || drawerChanged) fitCanvas = true;
             if (drawStage == FieldDrawFlow.Stage.NONE || drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
                     || drawStage == FieldDrawFlow.Stage.READY) {
-                previewBoundary = null;
+                previewBoundary = List.of();
+                previewWall = List.of();
+            } else if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
+                previewWall = List.of();
             }
-            previewDirty = false;
             if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
                 // A new floor is walked from scratch; last round's walls do not belong on it.
                 editor.clear();
+                if (FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) startDrawingPose();
+            } else if (drawStage == FieldDrawFlow.Stage.NONE && room.fieldMap() == null) {
+                editor.clear();
+                intentHeld = false;
+                intentDrop = false;
             }
             hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
-            if (FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
-                activePose().start("LC_FIELD_REF_1");
-                activePose().requestAlignment();
-            }
         }
         maybePublishMap(room);
     }
@@ -861,9 +888,10 @@ final class FieldDemoPage {
         appliedMapRevision = room.fieldRevision();
         editor.applyDraft(map.map());
         trail.clear();
-        previewTrail = null;
-        previewBoundary = null;
+        previewWall = List.of();
+        previewBoundary = List.of();
         previewDirty = false;
+        fitCanvas = true;
         hint = "FLOOR ACCEPTED";
     }
 
@@ -935,7 +963,7 @@ final class FieldDemoPage {
             previewDirty = false;
             return new com.lightchase.contracts.field.FieldDrawPreview(fieldRevision, s, List.of());
         }
-        if (!previewDirty || nowMs - lastPreviewSentAtMs < 80L) {
+        if (!previewDirty || (pendingConfirmStage == null && nowMs - lastPreviewSentAtMs < 80L)) {
             return null;
         }
         com.lightchase.contracts.field.FieldPreviewStage stageName;
@@ -1023,21 +1051,18 @@ final class FieldDemoPage {
         fresh.addWall(new PointMm(6000, 0), new PointMm(6000, 4000));
         fresh.addDoor(new PointMm(6000, 1000), new PointMm(6000, 1900));
         editor = fresh;
-        pending.clear();
         matchView = false;
-        drag = null;
+        fitCanvas = true;
         hint = "DEMO ROOM 12 x 10 M";
     }
 
     // ---- drawing -------------------------------------------------------------------------
 
+
     void draw(ShapeRenderer shapes, Batch batch, UiFonts fonts, Viewport ui) {
         ui.apply();
-        float w = ui.getWorldWidth();
-        uiWidth = ui.getScreenWidth();
-        uiHeight = ui.getScreenHeight();
-        worldW = ui.getWorldWidth();
-        worldH = ui.getWorldHeight();
+        layoutCanvas(ui.getWorldWidth(), ui.getWorldHeight());
+        boolean match = showMatchView();
         PageChrome.Spec spec = spec();
 
         Gdx.gl.glEnable(GL20.GL_BLEND);
@@ -1045,20 +1070,16 @@ final class FieldDemoPage {
         shapes.setProjectionMatrix(ui.getCamera().combined);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         shapes.setColor(UiTheme.BG);
-        shapes.rect(0, 0, w, ui.getWorldHeight());
-        drawFloor(shapes, w);
-        String[] shapeLabels = holdLabels();
-        for (int i = 0; i < 2; i++) {
-            if (shapeLabels[i] == null) {
-                continue;
-            }
-            float cy = holdY();
-            shapes.setColor(UiTheme.LINE);
-            shapes.circle(holdX(i), cy, 54f, 40);
-            shapes.setColor(holdBars[i].progress01() > 0f ? UiTheme.TEXT : UiTheme.FAINT);
-            shapes.circle(holdX(i), cy, 46f, 40);
-            shapes.setColor(UiTheme.ACCENT);
-            shapes.circle(holdX(i), cy, 46f * holdBars[i].progress01(), 40);
+        shapes.rect(0, 0, worldW, worldH);
+        if (match) {
+            drawFloor(shapes);
+            drawBeam(shapes);
+            drawActors(shapes);
+            if (selfRole == Role.THIEF || matchView) drawHold(shapes);
+            drawMinimap(shapes, worldW, editor.boundary());
+        } else {
+            drawSetupFloor(shapes, ui);
+            drawSetupSlots(shapes);
         }
         PageChrome.drawSurfaces(shapes, ui, spec);
         shapes.end();
@@ -1066,88 +1087,111 @@ final class FieldDemoPage {
         batch.setProjectionMatrix(ui.getCamera().combined);
         batch.begin();
         PageChrome.drawText(batch, fonts, ui, spec);
-        if (showMatchView()) {
-            drawHoldLabel(batch, fonts, w);
+        if (match) {
+            drawHoldLabel(batch, fonts);
         } else {
-            String[] labels = holdLabels();
-            for (int i = 0; i < 2; i++) {
-                if (labels[i] == null) {
-                    continue;
-                }
-                float tw = UiDraw.width(fonts.mono, labels[i], 1f);
-                UiDraw.text(batch, fonts.mono, labels[i], holdX(i) - tw / 2f, UiTheme.H - holdY() + 70f,
-                        UiTheme.MUTED, 1f);
-            }
+            drawSetupLabels(batch, fonts);
         }
         batch.end();
     }
 
+    void layoutCanvas(float width, float height) {
+        boolean match = showMatchView();
+        if (worldW != width || matchCanvas != match) fitCanvas = true;
+        worldW = width;
+        worldH = height;
+        matchCanvas = match;
+        float canvasWidth = match ? width - MINIMAP_MAX - UiTheme.MARGIN : width;
+        float canvasHeight = match ? MATCH_BAND_BOTTOM - MATCH_BAND_TOP : FLOOR_HEIGHT;
+        canvas.resize(canvasWidth, canvasHeight);
+        if (fitCanvas) {
+            List<PointMm> frame = editor.boundary();
+            if (frame.size() < 2) frame = previewBoundary;
+            canvas.fit(frame.size() < 2 ? EMPTY_FRAME : frame, match ? 16f : 36f);
+            fitCanvas = false;
+        }
+    }
+
+    private void drawSetupFloor(ShapeRenderer shapes, Viewport ui) {
+        shapes.flush();
+        floorBounds.width = worldW;
+        ui.calculateScissors(shapes.getTransformMatrix(), floorBounds, floorScissor);
+        if (!ScissorStack.pushScissors(floorScissor)) return;
+        try {
+            shapes.setColor(0.075f, 0.075f, 0.08f, 1f);
+            shapes.rect(0, FLOOR_LIFT, worldW, FLOOR_HEIGHT);
+            drawFloor(shapes);
+            drawWalkedTrail(shapes);
+            boolean closed = drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+            shapes.setColor(1f, 1f, 1f, 0.40f);
+            drawPreviewLine(shapes, previewBoundary, closed);
+            drawPreviewLine(shapes, previewWall, false);
+            PointMm pen = manualSetup() && drawingPassOpen() && manualTrail && trail.size() > 0
+                    ? manualPen.position() : setupPen;
+            if (pen != null) {
+                shapes.setColor(UiTheme.ACCENT);
+                dot(shapes, pen, 9f);
+            }
+        } finally {
+            shapes.flush();
+            ScissorStack.popScissors();
+        }
+    }
+
+    private void drawSetupSlots(ShapeRenderer shapes) {
+        for (int i = 0; i < FieldSetupControls.COUNT; i++) {
+            var slot = setupControls.slot(i);
+            if (slot.label().isEmpty() && !slot.enabled) continue;
+            float left = slotLeft(i);
+            float width = slotWidth();
+            ShapeKit.rounded(shapes, left, SLOT_BOTTOM, width, UiTheme.CTA_H, 8f, UiTheme.LINE);
+            float fill = width * setupControls.progress(i);
+            if (fill > 0f) {
+                shapes.setColor(UiTheme.ACCENT);
+                shapes.rect(left + 5f, SLOT_BOTTOM + 5f, Math.min(width - 10f, fill), UiTheme.CTA_H - 10f);
+            }
+        }
+    }
+
+    private void drawSetupLabels(Batch batch, UiFonts fonts) {
+        for (int i = 0; i < FieldSetupControls.COUNT; i++) {
+            var slot = setupControls.slot(i);
+            if (slot.label().isEmpty()) continue;
+            String label = UiDraw.fit(fonts.cta, slot.label(), slotWidth() - 20f, 1f);
+            float width = UiDraw.width(fonts.cta, label, 1f);
+            Color color = slot.enabled ? UiTheme.TEXT : UiTheme.MUTED;
+            slotInk.set(color.r, color.g, color.b, slot.alpha());
+            UiDraw.text(batch, fonts.cta, label, slotLeft(i) + (slotWidth() - width) / 2f,
+                    UiTheme.CTA_TOP + (UiTheme.CTA_H - UiDraw.capHeight(fonts.cta)) / 2f, slotInk, 1f);
+        }
+    }
+
     private PageChrome.Spec spec() {
+        if (!showMatchView()) {
+            String message = hint.isEmpty() ? FieldDrawFlow.status(drawStage, drawerId(), meId()) : hint;
+            String footer = manualSetup() ? message + "   /   MANUAL INPUT" : message;
+            return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MAP / " + stageWord(),
+                    List.of(), "", false, "", "", footer);
+        }
+
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
         boolean carrying = view != null && view.thief() != null
                 && view.thief().carriedMaterialId() != null;
-        boolean match = showMatchView();
-        List<PageChrome.Chip> chips = match
-                ? List.of(new PageChrome.Chip("MARKS",
-                            (view == null ? 0 : view.marks()) + " / 3"),
-                          new PageChrome.Chip("CARRIED", carrying ? "1" : "NONE"),
-                          new PageChrome.Chip("DELIVERED",
-                            (view == null ? 0 : view.deliveredCount()) + " / 3"))
-                : List.of(new PageChrome.Chip("CORNERS", Integer.toString(editor.boundary().size())),
-                          new PageChrome.Chip("WALLS", Integer.toString(editor.walls().size())),
-                          new PageChrome.Chip("RING", ringWord()));
-
-        String problem = editor.firstProblem(rules);
-        FieldSetupFlow.Stage stage = FieldSetupFlow.stage(host, floorSubmitted);
-        boolean canStart = match
-                || FieldSetupFlow.canSubmit(stage, problem) || stage == FieldSetupFlow.Stage.READY;
-
-        String footer;
-        if (!match && drawStage != FieldDrawFlow.Stage.NONE) {
-            chips = List.of(new PageChrome.Chip("STAGE", stageWord()),
-                    new PageChrome.Chip("WALLS", Integer.toString(editor.walls().size())),
-                    new PageChrome.Chip("RING", ringWord()));
-        }
-        if (match && view != null) {
+        List<PageChrome.Chip> chips = List.of(new PageChrome.Chip("MARKS",
+                        (view == null ? 0 : view.marks()) + " / 3"),
+                new PageChrome.Chip("CARRIED", carrying ? "1" : "NONE"),
+                new PageChrome.Chip("DELIVERED", (view == null ? 0 : view.deliveredCount()) + " / 3"));
+        String footer = hint.isEmpty() ? "WAITING FOR THE FIRST FRAME" : hint;
+        if (view != null) {
             String exits = view.exitsOpen() ? "EXITS OPEN" : "EXITS CLOSED";
-            String guard = view.thief() != null
-                    && view.thief().protectionRemainingTicks() > 0
+            String guard = view.thief() != null && view.thief().protectionRemainingTicks() > 0
                     ? "  PROTECTED " + Math.round(view.thief().protectionRemainingTicks()
                         / (double) Math.max(1, rules.tickRate())) + "S" : "";
-            String clock = liveMatch
-                    ? "  " + (view.remainingTicks() / Math.max(1, rules.tickRate())) + "S"
-                    : "";
-            footer = hint.isEmpty() ? exits + guard + clock : hint + "   " + exits + guard + clock;
-            return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
-                    selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);
+            String clock = liveMatch ? "  " + view.remainingTicks() / Math.max(1, rules.tickRate()) + "S" : "";
+            footer = (hint.isEmpty() ? "" : hint + "   ") + exits + guard + clock;
         }
-        if (match) {
-            // The room says a round is on but no frame has arrived yet.
-            footer = hint.isEmpty() ? "WAITING FOR THE FIRST FRAME" : hint;
-            if (activePose().isManualFallback()) {
-                footer = footer + "   POSE: MANUAL";
-            }
-            return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
-                    selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);
-        }
-        if (problem != null) {
-            footer = problem;
-        } else {
-            footer = FieldSetupFlow.status(stage);
-        }
-        if (activePose().isManualFallback()) {
-            footer = footer.isEmpty() ? "POSE: MANUAL" : footer + "   POSE: MANUAL";
-        }
-
-        return new PageChrome.Spec(
-                "LIGHT \u00B7 CHASE",
-                "FIELD MAP",
-                chips,
-                "WALK IT",
-                canStart,
-                "F2 CLOSE",
-                "F8 REMOVE",
-                footer);
+        return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
+                selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);
     }
 
     private String stageWord() {
@@ -1163,59 +1207,20 @@ final class FieldDemoPage {
         }
     }
 
-    private String ringWord() {
-        if (editor.firstProblem(rules) != null) {
-            return "CHECK";
-        }
-        return editor.boundaryClosed() ? "CLOSED" : "OPEN";
-    }
 
-    private void drawFloor(ShapeRenderer shapes, float w) {
-        // Once the room carries a floor, the server's copy is already in the editor and is the truth.
+    private void drawFloor(ShapeRenderer shapes) {
         List<PointMm> ring = editor.boundary();
-        float bandH = BAND_BOTTOM - BAND_TOP;
-        // An empty floor still needs a coordinate frame, otherwise the first tap has nowhere to go
-        // and the walk being recorded cannot be drawn.
-        List<PointMm> frame = ring.size() >= 2 ? ring : java.util.List.of(
-                new PointMm(0, 0), new PointMm(12000, 10000));
-        if (ring.isEmpty() && previewBoundary != null && previewBoundary.size() >= 2) {
-            frame = previewBoundary;
-        } else if (ring.isEmpty() && drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
-                && previewTrail != null && previewTrail.size() >= 3) {
-            frame = previewTrail;
-        }
-        FieldCoordinates.Fit fit = FieldCoordinates.fit(frame, w, bandH, 48f);
-        lastFit = fit;
-        float lift = FLOOR_LIFT;
-
         shapes.setColor(UiTheme.LINE);
         for (int i = 0; i < ring.size(); i++) {
-            thickLine(shapes, fit, ring.get(i), ring.get((i + 1) % ring.size()), 2f, lift);
+            thickLine(shapes, ring.get(i), ring.get((i + 1) % ring.size()), 2f);
         }
-        shapes.setColor(UiTheme.ACCENT);
         for (Wall wall : editor.walls()) {
+            shapes.setColor(wall.id().equals(selectedWallId) ? UiTheme.TEXT : UiTheme.ACCENT);
             for (WallSegments.Piece piece : WallSegments.solid(wall)) {
-                thickLine(shapes, fit, piece.a, piece.b, 6f, lift);
+                thickLine(shapes, piece.a, piece.b, 6f);
             }
         }
-        drawProps(shapes, fit, lift);
-        drawWalkedTrail(shapes, fit, lift);
-        drawPreview(shapes, fit, lift);
-        if (showMatchView()) {
-            drawBeam(shapes, fit, lift);
-            drawActors(shapes, fit, lift);
-            drawHold(shapes, w);
-            drawMinimap(shapes, w, ring);
-        } else {
-            shapes.setColor(UiTheme.TEXT);
-            for (PointMm p : ring) {
-                dot(shapes, fit, p, 5f, lift);
-            }
-            shapes.setColor(UiTheme.ACCENT);
-            for (PointMm p : pending) {
-                dot(shapes, fit, p, 7f, lift);
-            }
-        }
+        if (showMatchView()) drawProps(shapes);
     }
 
     /**
@@ -1223,28 +1228,28 @@ final class FieldDemoPage {
      * where it is dropped, and a square for each exit. Shapes rather than colours alone, so the two
      * kinds stay apart for a colour-blind player.
      */
-    private void drawProps(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+    private void drawProps(ShapeRenderer shapes) {
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
         if (view != null) {
-            drawContractProps(shapes, fit, lift, view);
+            drawContractProps(shapes, view);
             return;
         }
         for (MaterialSite site : editor.materials()) {
             if (site.pickup() != null) {
                 shapes.setColor(UiTheme.MUTED);
-                dot(shapes, fit, site.pickup(), 7f, lift);
+                dot(shapes, site.pickup(), 7f);
             }
             if (site.delivery() != null) {
                 shapes.setColor(SELF_RED);
-                dot(shapes, fit, site.delivery(), 7f, lift);
+                dot(shapes, site.delivery(), 7f);
             }
         }
         for (ExitSite exit : editor.exits()) {
             if (exit.point() == null) {
                 continue;
             }
-            float x = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(exit.point().xMm()));
-            float y = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(exit.point().yMm())) + lift;
+            float x = screenX(exit.point().xMm());
+            float y = screenY(exit.point().yMm());
             shapes.setColor(ACCENT_SOFT);
             shapes.rect(x - 9f, y - 9f, 18f, 18f);
         }
@@ -1256,7 +1261,7 @@ final class FieldDemoPage {
      * <p>Both roles see the static points; only the thief is told where a dropped item actually is,
      * because a police player who could see that would simply walk to it.
      */
-    private void drawContractProps(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift,
+    private void drawContractProps(ShapeRenderer shapes,
                                    com.lightchase.contracts.field.FieldPlayerView view) {
         java.util.Set<String> picked = new java.util.HashSet<>();
         for (com.lightchase.contracts.field.MaterialOrigin origin : view.origins()) {
@@ -1268,18 +1273,18 @@ final class FieldDemoPage {
             boolean taken = picked.contains(site.id());
             if (site.pickup() != null) {
                 shapes.setColor(taken ? UiTheme.FAINT : UiTheme.MUTED);
-                dot(shapes, fit, site.pickup(), taken ? 4f : 7f, lift);
+                dot(shapes, site.pickup(), taken ? 4f : 7f);
             }
             if (site.delivery() != null) {
                 shapes.setColor(SELF_RED);
-                dot(shapes, fit, site.delivery(), 7f, lift);
+                dot(shapes, site.delivery(), 7f);
             }
         }
         if (view.role() == Role.THIEF && view.thief() != null) {
             for (com.lightchase.contracts.field.FieldGround ground : view.thief().groundMaterials()) {
                 if (ground.position() != null) {
                     shapes.setColor(UiTheme.TEXT);
-                    dot(shapes, fit, millimetres(ground.position()), 6f, lift);
+                    dot(shapes, millimetres(ground.position()), 6f);
                 }
             }
         }
@@ -1287,38 +1292,34 @@ final class FieldDemoPage {
 
     /** The other player's line in progress, faint and thin so it cannot be mistaken for the floor. */
     /** The line being walked right now: the player must see what they are drawing. */
-    private void drawWalkedTrail(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+    private void drawWalkedTrail(ShapeRenderer shapes) {
         java.util.List<PointMm> walked = trail.trail();
         if (walked.size() < 2) {
             return;
         }
         shapes.setColor(UiTheme.TEXT);
         for (int i = 0; i + 1 < walked.size(); i++) {
-            thickLine(shapes, fit, walked.get(i), walked.get(i + 1), 4f, lift);
+            thickLine(shapes, walked.get(i), walked.get(i + 1), 4f);
         }
         shapes.setColor(UiTheme.ACCENT);
-        dot(shapes, fit, walked.get(0), 9f, lift);                       // where it started
-        dot(shapes, fit, walked.get(walked.size() - 1), 7f, lift);       // and where we are now
+        dot(shapes, walked.get(0), 9f);                       // where it started
+        dot(shapes, walked.get(walked.size() - 1), 7f);       // and where we are now
     }
 
-    private void drawPreview(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
-        shapes.setColor(1f, 1f, 1f, 0.28f);
-        drawPreviewLine(shapes, fit, lift, previewBoundary, true);
-        drawPreviewLine(shapes, fit, lift, previewTrail, drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING);
-    }
 
-    private void drawPreviewLine(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift,
+
+    private void drawPreviewLine(ShapeRenderer shapes,
                                  List<PointMm> points, boolean closed) {
         if (points == null || points.size() < 2) return;
         for (int i = 1; i < points.size(); i++) {
-            thickLine(shapes, fit, points.get(i - 1), points.get(i), 3f, lift);
+            thickLine(shapes, points.get(i - 1), points.get(i), 3f);
         }
         if (closed && points.size() >= 3) {
-            thickLine(shapes, fit, points.get(points.size() - 1), points.get(0), 3f, lift);
+            thickLine(shapes, points.get(points.size() - 1), points.get(0), 3f);
         }
     }
 
-    private void drawBeam(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+    private void drawBeam(ShapeRenderer shapes) {
         // The cone is the server's, not ours: its aim decides where the beam points and its
         // FieldBeam decides how far the marking has got. A local guess here would show a player a
         // beam the authority does not agree exists.
@@ -1333,9 +1334,9 @@ final class FieldDemoPage {
         if (self == null || aim == null) {
             return;
         }
-        float ox = FieldCoordinates.screenX(fit, self.x());
-        float oy = FieldCoordinates.screenY(fit, self.y()) + lift;
-        float range = (float) (rules.beamRangeM() * fit.scale());
+        float ox = screenX(self.x() * 1000.0);
+        float oy = screenY(self.y() * 1000.0);
+        float range = (float) (rules.beamRangeM() * 1000 * canvas.scale());
         float[] fan = FieldSector.fan(ox, oy, aim, range, rules.beamHalfAngleRad(), 24);
         // A beam that is making progress brightens, so the player sees the mark filling up.
         float progress = 0f;
@@ -1348,7 +1349,7 @@ final class FieldDemoPage {
         }
     }
 
-    private void drawActors(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
+    private void drawActors(ShapeRenderer shapes) {
         com.lightchase.contracts.field.FieldPlayerView view = fieldView();
         // Only the thief is ever sent a police blip, and only while the server decides it is visible.
         // The local toggle exists for the editor preview alone.
@@ -1364,18 +1365,18 @@ final class FieldDemoPage {
 
         if (seenPolice != null) {
             shapes.setColor(POLICE_BLUE);
-            dot(shapes, fit, millimetres(seenPolice), 11f, lift);
+            dot(shapes, millimetres(seenPolice), 11f);
         }
         if (self != null) {
             shapes.setColor(SELF_RED);
-            dot(shapes, fit, millimetres(self), 11f, lift);
+            dot(shapes, millimetres(self), 11f);
         }
     }
 
-    private void drawHold(ShapeRenderer shapes, float w) {
+    private void drawHold(ShapeRenderer shapes) {
         FieldInteraction interaction = interaction();
-        float cx = w - UiTheme.MARGIN - 64f;
-        float cy = UiTheme.H * 0.28f;
+        float cx = holdButtonX();
+        float cy = holdButtonY();
         shapes.setColor(UiTheme.LINE);
         shapes.circle(cx, cy, 64f, 48);
         shapes.setColor(FieldHold.pressable(interaction) ? UiTheme.TEXT : UiTheme.FAINT);
@@ -1393,25 +1394,25 @@ final class FieldDemoPage {
     }
 
     private float holdButtonY() {
-        return UiTheme.H * 0.28f;
+        return SLOT_BOTTOM + UiTheme.CTA_H / 2f;
     }
 
-    private void drawHoldLabel(Batch batch, UiFonts fonts, float w) {
+    private void drawHoldLabel(Batch batch, UiFonts fonts) {
         String label = FieldHold.label(interaction());
         if (label.isEmpty()) {
             return;
         }
-        float cx = w - UiTheme.MARGIN - 64f;
-        float top = UiTheme.H - (UiTheme.H * 0.28f - 76f);
+        float cx = holdButtonX();
+        float top = UiTheme.H - holdButtonY() + 76f;
         float width = UiDraw.width(fonts.cta, label, 1.5f);
         UiDraw.text(batch, fonts.cta, label, cx - width / 2f, top,
                 FieldHold.pressable(interaction()) ? UiTheme.TEXT : UiTheme.MUTED, 1.5f);
     }
 
     private void drawMinimap(ShapeRenderer shapes, float w, List<PointMm> ring) {
-        float size = Math.min(w * 0.16f, MINIMAP_MAX);
+        float size = Math.min(MINIMAP_MAX, canvas.viewHeight());
         float left = w - UiTheme.MARGIN - size;
-        float bottom = UiTheme.H - UiTheme.RULE_TOP - 24f - size;
+        float bottom = floorBottom();
         shapes.setColor(0.10f, 0.11f, 0.13f, 0.92f);
         shapes.rect(left, bottom, size, size);
 
@@ -1491,19 +1492,21 @@ final class FieldDemoPage {
         return Math.hypot(self.x() - point.xMm() / 1000.0, self.y() - point.yMm() / 1000.0);
     }
 
-    private static void dot(ShapeRenderer shapes, FieldCoordinates.Fit fit, PointMm p,
-                            float radius, float lift) {
-        shapes.circle(FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(p.xMm())),
-                FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(p.yMm())) + lift, radius, 20);
+
+    private float screenX(double xMm) {
+        return canvas.screenX(xMm);
     }
 
-    private static void thickLine(ShapeRenderer shapes, FieldCoordinates.Fit fit, PointMm a, PointMm b,
-                                  float thickness, float lift) {
-        float ax = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(a.xMm()));
-        float ay = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(a.yMm())) + lift;
-        float bx = FieldCoordinates.screenX(fit, FieldCoordinates.toMetres(b.xMm()));
-        float by = FieldCoordinates.screenY(fit, FieldCoordinates.toMetres(b.yMm())) + lift;
-        shapes.rectLine(ax, ay, bx, by, thickness);
+    private float screenY(double yMm) {
+        return floorBottom() + canvas.viewHeight() - canvas.screenY(yMm);
+    }
+
+    private void dot(ShapeRenderer shapes, PointMm p, float radius) {
+        shapes.circle(screenX(p.xMm()), screenY(p.yMm()), radius, 20);
+    }
+
+    private void thickLine(ShapeRenderer shapes, PointMm a, PointMm b, float thickness) {
+        shapes.rectLine(screenX(a.xMm()), screenY(a.yMm()), screenX(b.xMm()), screenY(b.yMm()), thickness);
     }
 
     private static void miniLine(ShapeRenderer shapes, FieldCoordinates.Fit fit, PointMm a, PointMm b,

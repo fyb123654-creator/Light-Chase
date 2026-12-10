@@ -76,11 +76,13 @@ final class PageChrome {
                     CHIP_W, CHIP_H, 18f, Color.WHITE);
         }
 
-        ShapeKit.rounded(shapes, UiTheme.MARGIN, UiTheme.yFromTop(UiTheme.CTA_TOP, UiTheme.CTA_H),
-                UiTheme.CTA_W, UiTheme.CTA_H, 8f,
-                spec.primaryEnabled() ? UiTheme.TEXT : UiTheme.FAINT);
-        UiDraw.underline(shapes, secondaryLeft(), UiTheme.CTA_TOP + 34f, 132f);
-        UiDraw.underline(shapes, secondaryLeft() + 196f, UiTheme.CTA_TOP + 34f, 78f);
+        if (!spec.primary().isEmpty()) {
+            ShapeKit.rounded(shapes, UiTheme.MARGIN, UiTheme.yFromTop(UiTheme.CTA_TOP, UiTheme.CTA_H),
+                    UiTheme.CTA_W, UiTheme.CTA_H, 8f,
+                    spec.primaryEnabled() ? UiTheme.TEXT : UiTheme.FAINT);
+        }
+        if (!spec.secondaryA().isEmpty()) UiDraw.underline(shapes, secondaryLeft(), UiTheme.CTA_TOP + 34f, 132f);
+        if (!spec.secondaryB().isEmpty()) UiDraw.underline(shapes, secondaryLeft() + 196f, UiTheme.CTA_TOP + 34f, 78f);
     }
 
     /** Masthead, chip words, button word, secondary words and the footer. Batch must be begun. */

@@ -32,12 +32,20 @@ public final class HoldBar {
         }
     }
 
-    /** Letting go before the bar is full throws the progress away; a half press means nothing. */
+    /**
+     * Letting go before the bar is full makes it fall back, and it does so over a few frames so the
+     * player can see that the press did not take.
+     */
     public void release() {
         pressing = false;
-        if (!fired) {
-            heldMs = 0;
+    }
+
+    /** Falls back towards zero; call it every frame with the frame time. */
+    public void settle(long deltaMs) {
+        if (pressing || fired || deltaMs <= 0) {
+            return;
         }
+        heldMs = Math.max(0, heldMs - deltaMs * 4);      // a quarter of a second to empty
     }
 
     /** True exactly once, on the frame the bar filled. */
