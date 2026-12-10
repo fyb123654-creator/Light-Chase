@@ -11,7 +11,7 @@ final class HealthBroadcastFilter {
     private JsonObject previous;
 
     boolean healthOnly(String text) {
-        WireCodec.Message message = codec.decodeServer(text);
+        WireCodec.Message message = codec.decodeFrame(text);
         if (!"ROOM_STATE".equals(message.type)) return false;
         JsonObject current = message.body;
         boolean ignore = previous != null && !connections(previous).equals(connections(current))

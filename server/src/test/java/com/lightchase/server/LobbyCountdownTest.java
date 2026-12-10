@@ -456,7 +456,7 @@ public class LobbyCountdownTest {
         }
         client.incoming.addAll(before);
     }
-    private RoomState room(Client client) throws Exception { return codec.body(take(client, "ROOM_STATE"), RoomState.class); }
+    private RoomState room(Client client) throws Exception { return RoomState.from(codec.body(take(client, "ROOM_STATE"), RoomSnapshot.class)); }
     private WireCodec.Message error(Client client, String code) throws Exception {
         WireCodec.Message error = take(client, "ERROR"); assertEquals(code, WireCodec.string(error.body, "code")); return error;
     }

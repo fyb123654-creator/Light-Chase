@@ -6,6 +6,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.lightchase.contracts.MatchResult;
+import com.lightchase.contracts.Protocol;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.field.FieldDrawPreview;
@@ -15,8 +16,8 @@ import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PointM;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,27 +31,27 @@ public class ModeWireCodecTest {
     private static final String DEMO_HASH =
             "390d54b45cd2e7de0c081494210b8b90a6649a26d90d0919a734edb28fdf5f1b";
 
-    private final ModeWireCodec codec = new ModeWireCodec();
+    private final WireCodec codec = new WireCodec();
 
     @Test
     public void decodesAndRoundTripsAllFieldFixturesAndVerifiesCanonicalHash() throws IOException {
         JsonObject submitJson = JsonParser.parseString(fixture("submit-map.json")).getAsJsonObject();
         WireCodec.Message submitMsg = codec.decodeClient(submitJson.toString());
-        assertEquals(3, submitMsg.v);
-        ModeWireCodec.SubmitFieldMapBody submitBody =
-                codec.body(submitMsg, ModeWireCodec.SubmitFieldMapBody.class);
+        assertEquals(Protocol.VERSION, submitMsg.v);
+        WireCodec.SubmitFieldMapBody submitBody =
+                codec.body(submitMsg, WireCodec.SubmitFieldMapBody.class);
         assertEquals(1L, submitBody.baseFieldRevision());
         assertEquals(DEMO_HASH, FieldMapCanonicalizer.sha256Hex(submitBody.draft()));
 
         WireCodec.Message roomMsg = codec.decodeServer(fixture("room-running.json"));
-        ModeRoomState room = codec.body(roomMsg, ModeRoomState.class);
+        RoomSnapshot room = codec.body(roomMsg, RoomSnapshot.class);
         assertEquals(GameMode.FIELD, room.mode());
         assertEquals(RoomPhase.RUNNING, room.phase());
         assertEquals(DEMO_HASH, room.fieldMap().mapHash());
         assertEquals(FieldMapCanonicalizer.canonicalize(submitBody.draft()), room.fieldMap().map());
 
         String reencodedRoom = codec.encodeServer("ROOM_STATE", 12, null, null, room);
-        assertEquals(room, codec.body(codec.decodeServer(reencodedRoom), ModeRoomState.class));
+        assertEquals(room, codec.body(codec.decodeServer(reencodedRoom), RoomSnapshot.class));
 
         WireCodec.Message policePose = codec.decodeClient(fixture("pose-police.json"));
         WireCodec.Message lostPose = codec.decodeClient(fixture("pose-lost.json"));
@@ -90,7 +91,7 @@ public class ModeWireCodecTest {
         FieldMapDraft draft = FieldMapCanonicalizer.canonicalize(
                 codec.body(
                         codec.decodeClient(fixture("submit-map.json")),
-                        ModeWireCodec.SubmitFieldMapBody.class).draft());
+                        WireCodec.SubmitFieldMapBody.class).draft());
 
         FieldMapDraft reversed = new FieldMapDraft(
                 draft.schemaVersion(),
@@ -115,12 +116,12 @@ public class ModeWireCodecTest {
                 java.util.Map.of(
                         "sessionId", "s1",
                         "playerId", "p1",
-                        "protocolVersion", 3,
+                        "protocolVersion", Protocol.VERSION,
                         "mapHash", "m1",
                         "configHash", "c1",
                         "heartbeatMs", 1000,
                         "disconnectMs", 5000));
-        assertEquals(3, codec.decodeServer(welcome).v);
+        assertEquals(Protocol.VERSION, codec.decodeServer(welcome).v);
 
         String setMode = codec.encodeClient("SET_MODE", 1, "req-2", null, java.util.Map.of("mode", "FIELD"));
         assertEquals("SET_MODE", codec.decodeClient(setMode).type);
@@ -143,7 +144,7 @@ public class ModeWireCodecTest {
         assertEquals("INPUT", codec.decodeClient(classicInput).type);
 
         // Classic ROOM_STATE has null fieldMap/fieldRules/fieldReady.
-        ModeRoomState classicRoom = new ModeRoomState(
+        RoomSnapshot classicRoom = new RoomSnapshot(
                 "R1",
                 1,
                 RoomPhase.LOBBY,
@@ -158,9 +159,9 @@ public class ModeWireCodecTest {
                 null,
                 null,
                 0,
-                List.of(new ModeRoomPlayer("p1", null, false, "CONNECTED", false, null)));
+                List.of(new RoomMember("p1", null, false, "CONNECTED", false, null)));
         String classicRoomJson = codec.encodeServer("ROOM_STATE", 3, null, null, classicRoom);
-        assertEquals(GameMode.CLASSIC, codec.body(codec.decodeServer(classicRoomJson), ModeRoomState.class).mode());
+        assertEquals(GameMode.CLASSIC, codec.body(codec.decodeServer(classicRoomJson), RoomSnapshot.class).mode());
 
         // Rejects v1 and v2 versions.
         JsonObject v2Frame = JsonParser.parseString(setMode).getAsJsonObject();
@@ -170,11 +171,11 @@ public class ModeWireCodecTest {
         assertEquals("VERSION_MISMATCH", verEx.getMessage());
 
         // Rejects R3 messages.
-        String r3UseItem = "{\"v\":3,\"type\":\"USE_ITEM\",\"seq\":1,\"requestId\":\"a:1\",\"matchId\":\"m1\",\"body\":{\"actionId\":1,\"slot\":0,\"expectedItemId\":\"I1\"}}";
+        String r3UseItem = "{\"v\":5,\"type\":\"USE_ITEM\",\"seq\":1,\"requestId\":\"a:1\",\"matchId\":\"m1\",\"body\":{\"actionId\":1,\"slot\":0,\"expectedItemId\":\"I1\"}}";
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(r3UseItem));
 
         // Rejects classic INPUT carrying aimRad.
-        String inputWithAim = "{\"v\":3,\"type\":\"INPUT\",\"seq\":2,\"requestId\":null,\"matchId\":\"m1\",\"body\":{\"inputSeq\":1,\"moveX\":0,\"moveY\":0,\"aimRad\":0.5,\"interactHeld\":false,\"dropId\":null}}";
+        String inputWithAim = "{\"v\":5,\"type\":\"INPUT\",\"seq\":2,\"requestId\":null,\"matchId\":\"m1\",\"body\":{\"inputSeq\":1,\"moveX\":0,\"moveY\":0,\"aimRad\":0.5,\"interactHeld\":false,\"dropId\":null}}";
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(inputWithAim));
     }
 
@@ -208,7 +209,7 @@ public class ModeWireCodecTest {
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(policeBadAck.toString()));
 
         // Duplicate keys rejected.
-        String dup = "{\"v\":3,\"v\":3,\"type\":\"HEARTBEAT\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"nonce\":1}}";
+        String dup = "{\"v\":5,\"v\":5,\"type\":\"HEARTBEAT\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"nonce\":1}}";
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(dup));
 
         // Rules JSON binds cleanly to FieldRules record.
@@ -232,11 +233,11 @@ public class ModeWireCodecTest {
         // Reject >40 trail points, unknown stage string, or requestId on preview.
         List<PointM> tooLongPts = new ArrayList<>();
         for (int i = 0; i < 41; i++) tooLongPts.add(new PointM(i, 0));
-        String tooLongJson = "{\"v\":3,\"type\":\"FIELD_DRAW_PREVIEW\",\"seq\":6,\"requestId\":null,\"matchId\":null,"
+        String tooLongJson = "{\"v\":5,\"type\":\"FIELD_DRAW_PREVIEW\",\"seq\":6,\"requestId\":null,\"matchId\":null,"
                 + "\"body\":{\"fieldRevision\":3,\"stage\":\"BOUNDARY\",\"trail\":"
                 + new com.google.gson.Gson().toJson(tooLongPts) + "}}";
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(tooLongJson));
-        String badStageJson = "{\"v\":3,\"type\":\"FIELD_DRAW_PREVIEW\",\"seq\":7,\"requestId\":null,\"matchId\":null,"
+        String badStageJson = "{\"v\":5,\"type\":\"FIELD_DRAW_PREVIEW\",\"seq\":7,\"requestId\":null,\"matchId\":null,"
                 + "\"body\":{\"fieldRevision\":3,\"stage\":\"OTHER\",\"trail\":[]}}";
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(badStageJson));
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(
@@ -267,10 +268,10 @@ public class ModeWireCodecTest {
         assertEquals("ACK", codec.decodeServer(ackRestart).type);
 
         // CLASSIC room with non-NONE setupStage or non-null setupDrawerId is rejected.
-        ModeRoomState badClassic = new ModeRoomState(
+        RoomSnapshot badClassic = new RoomSnapshot(
                 "R1", 1, RoomPhase.LOBBY, GameMode.CLASSIC, "p1", 1, 0,
                 "classic", "mh", "ch", null, null, null, 0,
-                List.of(new ModeRoomPlayer("p1", null, false, "CONNECTED", false, null)),
+                List.of(new RoomMember("p1", null, false, "CONNECTED", false, null)),
                 FieldSetupStage.BOUNDARY_DRAWING, "p1");
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(
                 codec.encodeServer("ROOM_STATE", 16, null, null, badClassic)));
@@ -292,7 +293,7 @@ public class ModeWireCodecTest {
     }
 
     private static String fixture(String name) throws IOException {
-        try (InputStream in = ModeWireCodecTest.class.getResourceAsStream("/field-v1/" + name)) {
+        try (InputStream in = WireCodecTest.class.getResourceAsStream("/field-v1/" + name)) {
             assertNotNull("Missing fixture /field-v1/" + name, in);
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }

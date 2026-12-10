@@ -204,8 +204,11 @@ public final class AndroidFieldPoseSource implements FieldPoseSource {
         if (!started) {
             return new FieldPoseFrame(false, null, null, null, null);
         }
-        if (fallbackActive || session == null) {
+        if (fallbackActive) {
             return manualFallback.latest();
+        }
+        if (session == null) {
+            return new FieldPoseFrame(false, null, null, null, null);
         }
         try {
             attachCameraTextureIfNeededLocked();

@@ -122,7 +122,7 @@ public class GatewayResultTest {
     }
     private void assertFirst(JsonObject expected) {
         assertEquals(1, results.size());
-        assertEquals(expected, codec.decode(codec.encode("GAME_OVER", 1, null, "m-1", results.get(0))).body);
+        assertEquals(expected, codec.decodeFrame(codec.encode("GAME_OVER", 1, null, "m-1", results.get(0))).body);
     }
     private void assertReturn(String match, String resultId) throws Exception {
         gateway.returnToLobby(); WireCodec.Message request = peer.pollMessage(3, TimeUnit.SECONDS);
@@ -163,12 +163,12 @@ public class GatewayResultTest {
                 phase == RoomPhase.COUNTDOWN ? 3000 : 0, Arrays.asList(
                 new RoomPlayer("p-1", Role.POLICE, ready, "CONNECTED", false),
                 new RoomPlayer("p-2", Role.THIEF, ready, "CONNECTED", false)));
-        peer.conn.send(codec.encode("ROOM_STATE", ++seq, null, null, state));
+        peer.conn.send(codec.encode("ROOM_STATE", ++seq, null, null, ProtocolContractTest.classicRoom(state)));
         assertNotNull("ROOM_STATE receive barrier", rooms.poll(3, TimeUnit.SECONDS));
     }
     private void send(String match, JsonObject body) { peer.conn.send(codec.encode("GAME_OVER", ++seq, null, match, body)); }
     private JsonObject body(String match) {
         MatchResult result = new MatchResult("result-first", match, Role.POLICE, ResultReason.QUIT, "p-2", 100, 1, 1, 100);
-        return codec.decode(codec.encode("GAME_OVER", 1, null, match, result)).body;
+        return codec.decodeFrame(codec.encode("GAME_OVER", 1, null, match, result)).body;
     }
 }

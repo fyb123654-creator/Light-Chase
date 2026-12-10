@@ -19,6 +19,16 @@ public class ProtocolContractTest {
         }
     }
 
+    static RoomSnapshot classicRoom(RoomState room) {
+        List<RoomMember> players = room.players.stream()
+                .map(p -> new RoomMember(p.playerId, p.role, p.ready, p.connection, p.returned, null))
+                .toList();
+        return new RoomSnapshot(room.roomId, room.revision, room.phase,
+                com.lightchase.contracts.field.GameMode.CLASSIC, players.get(0).playerId(),
+                0, 0, room.mapId, room.mapHash, room.configHash, null, null,
+                room.matchId, room.countdownRemainingMs, players);
+    }
+
     private Map<String, String> clientMessages() {
         Map<String, String> samples = new LinkedHashMap<>();
         samples.put("HELLO", codec.encode("HELLO", 1, "r1", null,
@@ -38,14 +48,14 @@ public class ProtocolContractTest {
     private Map<String, String> serverMessages() throws Exception {
         Map<String, String> samples = new LinkedHashMap<>();
         samples.put("WELCOME", codec.encode("WELCOME", 1, "r1", null,
-                fields("sessionId", "s1", "playerId", "p1", "protocolVersion", 1,
+                fields("sessionId", "s1", "playerId", "p1", "protocolVersion", Protocol.VERSION,
                         "mapHash", "test-map", "configHash", "test-rules", "heartbeatMs", 1000, "disconnectMs", 5000)));
         samples.put("ACK", codec.encode("ACK", 2, "r2", null, fields("action", "JOIN_ROOM")));
         samples.put("ERROR", codec.encode("ERROR", 3, null, null,
                 fields("code", "BAD_MESSAGE", "message", "Invalid field", "fatal", false)));
         RoomState room = new RoomState("TEST", 1, RoomPhase.LOBBY, "test-room", "test-map", "test-rules",
                 null, 0, Arrays.asList(new RoomPlayer("p1", Role.POLICE, false, "CONNECTED", false)));
-        samples.put("ROOM_STATE", codec.encode("ROOM_STATE", 4, null, null, room));
+        samples.put("ROOM_STATE", codec.encode("ROOM_STATE", 4, null, null, classicRoom(room)));
         samples.put("SNAPSHOT", fixture("/protocol/police-hidden.json"));
         samples.put("GAME_OVER", fixture("/protocol/game-over.json"));
         samples.put("PONG", codec.encode("PONG", 7, null, null, fields("nonce", 7, "serverTimeMs", 1000)));
@@ -166,7 +176,7 @@ public class ProtocolContractTest {
     }
 
     @Test public void otherProtocolVersionIsLeftForReceiverToReportMismatch() {
-        WireCodec.Message m = codec.decodeClient("{\"v\":2,\"type\":\"FUTURE\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"future\":true}}");
+        WireCodec.Message m = codec.decodeFrame("{\"v\":2,\"type\":\"FUTURE\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"future\":true}}");
         assertEquals(2, m.v);
     }
 
@@ -194,7 +204,7 @@ public class ProtocolContractTest {
         assertEquals("SELECT_ROLE", codec.decodeClient(clear).type);
         assertTrue(codec.decodeClient(clear).body.get("role").isJsonNull());
         assertThrows(IllegalArgumentException.class, () -> codec.decodeServer(clear));
-        String invalidType = "{\"v\":4,\"type\":\"SELECT_ROLE\",\"seq\":11,\"requestId\":\"r11\",\"matchId\":null,\"body\":{\"role\":123}}";
+        String invalidType = "{\"v\":" + Protocol.VERSION + ",\"type\":\"SELECT_ROLE\",\"seq\":11,\"requestId\":\"r11\",\"matchId\":null,\"body\":{\"role\":123}}";
         assertThrows(IllegalArgumentException.class, () -> codec.decodeClient(invalidType));
     }
 

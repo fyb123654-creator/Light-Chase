@@ -1,5 +1,5 @@
 package com.lightchase.contracts;
-/** Immutable wire/domain DTO. Nullability is defined in docs/development/02_接口契约.md. */
+/** Classic room projection for existing test assertions. */
 public final class RoomState {
     public final String roomId;
     public final long revision;
@@ -20,5 +20,14 @@ public final class RoomState {
         this.matchId = matchId;
         this.countdownRemainingMs = countdownRemainingMs;
         this.players = java.util.Collections.unmodifiableList(new java.util.ArrayList<>(players));
+    }
+
+    public static RoomState from(RoomSnapshot room) {
+        java.util.List<RoomPlayer> players = room.players().stream()
+                .map(p -> new RoomPlayer(p.playerId(), p.role(), p.ready(), p.connection(), p.returned()))
+                .toList();
+        return new RoomState(room.roomId(), room.revision(), room.phase(), room.classicMapId(),
+                room.classicMapHash(), room.classicConfigHash(), room.matchId(),
+                room.countdownRemainingMs(), players);
     }
 }

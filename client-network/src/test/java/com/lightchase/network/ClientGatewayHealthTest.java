@@ -666,7 +666,7 @@ public class ClientGatewayHealthTest {
             if (active) players.add(new RoomPlayer("p-2", Role.THIEF, true, "CONNECTED", false));
             RoomState room = new RoomState("TEST", rev, phase, "test-room", MAP_HASH, CONFIG_HASH,
                     matchId, phase == RoomPhase.COUNTDOWN ? 3000 : 0, players);
-            conn.send(codec.encode("ROOM_STATE", ++seqCounter, null, null, room));
+            conn.send(codec.encode("ROOM_STATE", ++seqCounter, null, null, ProtocolContractTest.classicRoom(room)));
         }
 
         void sendPong(long seq, long nonce, long serverTimeMs) {

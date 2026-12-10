@@ -127,10 +127,10 @@ public class LobbyInboundBackpressureTest {
         server.onMessage(police.socket, codec.encode("RETURN_LOBBY", ++police.seq, "return", result.matchId,
                 Map.of("resultId", result.resultId))); sync();
         take(police, "ACK");
-        assertEquals(RoomPhase.LOBBY, codec.body(take(police, "ROOM_STATE"), RoomState.class).phase);
+        assertEquals(RoomPhase.LOBBY, RoomState.from(codec.body(take(police, "ROOM_STATE"), RoomSnapshot.class)).phase);
         send(replacement, "JOIN_ROOM", "join-again", Map.of("roomId", "TEST")); sync();
         take(replacement, "ACK");
-        assertEquals(2, codec.body(take(replacement, "ROOM_STATE"), RoomState.class).players.size());
+        assertEquals(2, RoomState.from(codec.body(take(replacement, "ROOM_STATE"), RoomSnapshot.class)).players.size());
     }
 
     @Test public void queuedControlsRemainOrderedBelowCapacity() throws Exception {
@@ -143,7 +143,7 @@ public class LobbyInboundBackpressureTest {
         release.countDown(); sync();
         for (String id : Arrays.asList("join", "role", "press", "release")) assertEquals(id, take(peer, "ACK").requestId);
         RoomState last = null;
-        for (WireCodec.Message m : peer.messages) if (m.type.equals("ROOM_STATE")) last = codec.body(m, RoomState.class);
+        for (WireCodec.Message m : peer.messages) if (m.type.equals("ROOM_STATE")) last = RoomState.from(codec.body(m, RoomSnapshot.class));
         assertNotNull(last); assertFalse(last.players.get(0).ready);
     }
 

@@ -1,5 +1,6 @@
 package com.lightchase.server;
 import com.lightchase.contracts.*;
+import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.data.DataFiles;
 import com.lightchase.network.WebSocketClientGateway;
 import java.util.concurrent.*;
@@ -13,12 +14,13 @@ public final class ProbeMain {
         AtomicReference<String> failure=new AtomicReference<>();
         WebSocketClientGateway client=new WebSocketClientGateway();
         try {
-            client.connect(new ConnectionOptions(host,port,"PROBE","s0-probe",d.mapHash,d.configHash),new GatewayListener(){
+            client.connect(new ConnectionOptions(host,port,"PROBE","s0-probe",d.mapHash,d.configHash),new GameGatewayListener(){
                 public void onSession(SessionInfo session) {}
         public void onControl(ControlStatus status) {}
         public void onConnection(ConnectionStatus s){System.out.println("Connection: "+s.state);}
-                public void onRoom(RoomState r){System.out.println("PASS: joined "+r.roomId+" ("+r.players.size()+" player(s)); protocol and resource hashes agree.");done.countDown();}
-                public void onView(PlayerView v){}
+                public void onRoom(RoomSnapshot r){System.out.println("PASS: joined "+r.roomId()+" ("+r.players().size()+" player(s)); protocol and resource hashes agree.");done.countDown();}
+                public void onClassicView(PlayerView v){}
+                public void onFieldView(FieldSnapshot snapshot){}
                 public void onResult(MatchResult r){}
                 public void onError(GatewayError e){failure.set(e.code+": "+e.message);done.countDown();}
             });

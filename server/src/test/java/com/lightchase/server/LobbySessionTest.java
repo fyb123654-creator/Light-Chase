@@ -319,7 +319,7 @@ public class LobbySessionTest {
 
     private void raw(Peer peer, String text) throws Exception { server.onMessage(peer.socket, text); sync(); }
     private void sync() throws Exception { server.checkTimeouts().get(3, TimeUnit.SECONDS); }
-    private RoomState room(Peer peer) { return codec.body(take(peer, "ROOM_STATE"), RoomState.class); }
+    private RoomState room(Peer peer) { return RoomState.from(codec.body(take(peer, "ROOM_STATE"), RoomSnapshot.class)); }
 
     private WireCodec.Message error(Peer peer, String code, boolean fatal) {
         WireCodec.Message message = take(peer, "ERROR");

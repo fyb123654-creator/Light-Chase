@@ -1,17 +1,20 @@
-package com.lightchase.contracts.field;
+package com.lightchase.contracts;
 
-import com.lightchase.contracts.ConnectionOptions;
-import com.lightchase.contracts.InputFrame;
-import com.lightchase.contracts.Role;
+import com.lightchase.contracts.field.ConfirmFieldSetup;
+import com.lightchase.contracts.field.FieldDrawPreview;
+import com.lightchase.contracts.field.FieldIntentFrame;
+import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.GameMode;
 
-public interface ModeGateway {
-    void connect(ConnectionOptions options, ModeGatewayListener listener);
+public interface GameGateway {
+    void connect(ConnectionOptions options, GameGatewayListener listener);
 
     void setMode(GameMode mode);
 
     void submitMap(long baseFieldRevision, FieldMapDraft draft);
 
-    /** Optional setup-preview channel; the default keeps older fake gateways source-compatible. */
+    /** Optional channel for the live drawing preview. */
     default void submitFieldDrawPreview(FieldDrawPreview preview) {
     }
 
@@ -29,7 +32,7 @@ public interface ModeGateway {
 
     void submitFieldIntent(FieldIntentFrame frame);
 
-    void submitClassicInput(InputFrame frame);
+    void submitInput(InputFrame frame);
 
     void returnToLobby();
 

@@ -56,12 +56,6 @@ final class MatchState {
     long tick;
     MatchResult result;
     int marks;
-    /**
-     * Compatibility mirror of {@link #protectionTracker} for V1MatchEngine's
-     * visibility-broadcast diff (Phase 1 keeps V1MatchEngine untouched). The tracker is the
-     * only authority; this field is refreshed after every tracker mutation in this class.
-     */
-    Protection protection = Protection.NORMAL;
     int beamProgress;
     boolean captured;
     boolean escaped;
@@ -239,7 +233,6 @@ final class MatchState {
             // A finished protection window restarts the partial-mark progress.
             beamProgress = 0;
         }
-        publishProtection();
     }
 
     /** Called after movement. */
@@ -269,12 +262,6 @@ final class MatchState {
         } else {
             beamProgress = Math.max(0, beamProgress - 1);
         }
-        publishProtection();
-    }
-
-    /** Keeps the compatibility mirror read by V1MatchEngine in sync with the tracker. */
-    private void publishProtection() {
-        protection = protectionTracker.protection();
     }
 
     int protectionRemainingTicks() {

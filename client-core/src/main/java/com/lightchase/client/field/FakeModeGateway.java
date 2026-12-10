@@ -19,10 +19,10 @@ import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeGateway;
-import com.lightchase.contracts.field.ModeGatewayListener;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.GameGateway;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,7 +35,7 @@ import java.util.List;
  * one thing the client is responsible for: a submitted map must be based on the field revision the
  * client last saw, otherwise the room rejects it the way the server would.
  */
-final class FakeModeGateway implements ModeGateway {
+final class FakeModeGateway implements GameGateway {
 
     public static final String ROOM_ID = "R-FIELD";
     static final String LOCAL_PLAYER = "p-self";
@@ -46,7 +46,7 @@ final class FakeModeGateway implements ModeGateway {
     private final List<InputFrame> classicInputs = new ArrayList<>();
     private final List<FieldMapDraft> submittedDrafts = new ArrayList<>();
 
-    private ModeGatewayListener listener;
+    private GameGatewayListener listener;
     private FieldMap seededMap;
     private FieldRules seededRules;
     private Role role = Role.POLICE;
@@ -89,7 +89,7 @@ final class FakeModeGateway implements ModeGateway {
         return intents.isEmpty() ? null : intents.get(intents.size() - 1);
     }
 
-    ModeRoomState room() {
+    RoomSnapshot room() {
         return room(RoomPhase.LOBBY);
     }
 
@@ -97,10 +97,10 @@ final class FakeModeGateway implements ModeGateway {
         return fieldRevision;
     }
 
-    // ---- ModeGateway -----------------------------------------------------------------------
+    // ---- GameGateway -----------------------------------------------------------------------
 
     @Override
-    public void connect(ConnectionOptions options, ModeGatewayListener listener) {
+    public void connect(ConnectionOptions options, GameGatewayListener listener) {
         this.listener = listener;
         listener.onConnection(new ConnectionStatus("CONNECTED", null));
         listener.onSession(new SessionInfo("s-fake", LOCAL_PLAYER));
@@ -156,7 +156,7 @@ final class FakeModeGateway implements ModeGateway {
     }
 
     @Override
-    public void submitClassicInput(InputFrame frame) {
+    public void submitInput(InputFrame frame) {
         classicInputs.add(frame);
     }
 
@@ -232,13 +232,13 @@ final class FakeModeGateway implements ModeGateway {
         listener.onRoom(room(phase, matchId));
     }
 
-    private ModeRoomState room(RoomPhase phase) {
+    private RoomSnapshot room(RoomPhase phase) {
         return room(phase, null);
     }
 
-    private ModeRoomState room(RoomPhase phase, String matchId) {
-        ModeRoomPlayer me = new ModeRoomPlayer(LOCAL_PLAYER, role, ready, "CONNECTED", false, null);
-        return new ModeRoomState(ROOM_ID, ++roomRevision, phase, mode, HOST_PLAYER, 1,
+    private RoomSnapshot room(RoomPhase phase, String matchId) {
+        RoomMember me = new RoomMember(LOCAL_PLAYER, role, ready, "CONNECTED", false, null);
+        return new RoomSnapshot(ROOM_ID, ++roomRevision, phase, mode, HOST_PLAYER, 1,
                 fieldRevision, "classic", "h1", "h2",
                 mode == GameMode.FIELD ? publishedMap : null,
                 seededRules, matchId, 0, List.of(me));

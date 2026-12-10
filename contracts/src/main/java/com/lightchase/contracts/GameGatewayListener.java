@@ -1,20 +1,16 @@
-package com.lightchase.contracts.field;
+package com.lightchase.contracts;
 
-import com.lightchase.contracts.ConnectionStatus;
-import com.lightchase.contracts.ControlStatus;
-import com.lightchase.contracts.GatewayError;
-import com.lightchase.contracts.MatchResult;
-import com.lightchase.contracts.PlayerView;
-import com.lightchase.contracts.SessionInfo;
+import com.lightchase.contracts.field.FieldDrawPreview;
+import com.lightchase.contracts.field.FieldSnapshot;
 
-public interface ModeGatewayListener {
+public interface GameGatewayListener {
     void onSession(SessionInfo session);
 
     void onControl(ControlStatus status);
 
     void onConnection(ConnectionStatus status);
 
-    void onRoom(ModeRoomState room);
+    void onRoom(RoomSnapshot room);
 
     void onClassicView(PlayerView view);
 

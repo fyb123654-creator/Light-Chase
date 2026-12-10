@@ -2,6 +2,10 @@ package com.lightchase.client;
 
 import com.lightchase.contracts.*;
 import com.lightchase.data.DataFiles;
+import com.lightchase.contracts.field.GameMode;
+import com.lightchase.contracts.field.FieldIntentFrame;
+import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldPoseFrame;
 import com.lightchase.contracts.geometry.WorldGeometry;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,11 +14,15 @@ import java.util.List;
  * C's offline UI fixture.
  *
  * <p>It reproduces the room phase sequence (LOBBY → COUNTDOWN → RUNNING → FINISHED), the
- * {@link GatewayListener} callback order and a set of representative error codes, so the whole
+ * {@link GameGatewayListener} callback order and a set of representative error codes, so the whole
  * client flow can be built and demonstrated without a server. It is deliberately NOT a rule
  * engine and NOT the real network: no collisions, no lighting, no win/lose computation.
  */
-public final class FakeGateway implements ClientGateway {
+public final class FakeGateway implements GameGateway {
+    @Override public void setMode(GameMode mode) {}
+    @Override public void submitMap(long baseFieldRevision, FieldMapDraft draft) {}
+    @Override public void submitFieldPose(FieldPoseFrame frame) {}
+    @Override public void submitFieldIntent(FieldIntentFrame frame) {}
 
     /**
      * Selectable fixtures. The first five replay transport/room failures; the last two replay a
@@ -40,7 +48,7 @@ public final class FakeGateway implements ClientGateway {
     DataFiles data;
     /** Drives A's rule engine; the fixture only stages it and projects its view. */
     private EngineMatch match;
-    private GatewayListener listener;
+    private GameGatewayListener listener;
     private Scenario scenario = Scenario.NORMAL;
 
     private Role selfRole = Role.THIEF;
@@ -91,7 +99,7 @@ public final class FakeGateway implements ClientGateway {
     public Scenario scenario() { return scenario; }
 
 
-    @Override public void connect(ConnectionOptions options, GatewayListener listener) {
+    @Override public void connect(ConnectionOptions options, GameGatewayListener listener) {
         if (data == null) throw new IllegalStateException("Configure fixture data first");
         this.listener = listener;
         resetState();
@@ -423,16 +431,16 @@ public final class FakeGateway implements ClientGateway {
     }
 
     private void emitRoom() {
-        List<RoomPlayer> players = new ArrayList<>(2);
-        players.add(new RoomPlayer(SELF_ID, selfRole, ready, ConnectionStates.CONNECTED, false));
+        List<RoomMember> players = new ArrayList<>(2);
+        players.add(new RoomMember(SELF_ID, selfRole, ready, ConnectionStates.CONNECTED, false, null));
         Role opponentRole = selfRole == Role.POLICE ? Role.THIEF : Role.POLICE;
-        players.add(new RoomPlayer(OPPONENT_ID, opponentRole, opponentReady,
-                ConnectionStates.CONNECTED, false));
+        players.add(new RoomMember(OPPONENT_ID, opponentRole, opponentReady,
+                ConnectionStates.CONNECTED, false, null));
 
         String liveMatchId = phase == RoomPhase.RUNNING || phase == RoomPhase.FINISHED
                 ? matchId : null;
-        listener.onRoom(new RoomState(ROOM_ID, ++revision, phase, data.map.mapId, data.mapHash,
-                data.configHash, liveMatchId, countdownMs, players));
+        listener.onRoom(new RoomSnapshot(ROOM_ID, ++revision, phase, GameMode.CLASSIC, SELF_ID,
+                0, 0, data.map.mapId, data.mapHash, data.configHash, null, null, liveMatchId, countdownMs, players));
     }
 
     private void emitView() {
@@ -441,7 +449,7 @@ public final class FakeGateway implements ClientGateway {
                 Math.round((demoLength - matchSeconds) * data.rules.tickRate));
         if (scenario == Scenario.NORMAL) {
             PlayerView engineView = match.view(SELF_ID);
-            listener.onView(engineView.withTiming(tick * 33L, engineView.ackInputSeq, remaining));
+            listener.onClassicView(engineView.withTiming(tick * 33L, engineView.ackInputSeq, remaining));
             return;
         }
         List<OriginStatus> origins = new ArrayList<>();
@@ -465,7 +473,7 @@ public final class FakeGateway implements ClientGateway {
 
         ActorPose self = new ActorPose(SELF_ID, x, y, headingRad);
         VisibleOpponent opponent = scriptedOpponent(self);
-        listener.onView(new PlayerView(matchId, tick, tick * 33L, 0, selfRole, remaining, marks, delivered,
+        listener.onClassicView(new PlayerView(matchId, tick, tick * 33L, 0, selfRole, remaining, marks, delivered,
                 exitsOpen, self, opponent, origins, thief,
                 Math.max(0.0, Math.min(1.0, markProgress))));
     }

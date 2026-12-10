@@ -36,7 +36,7 @@ public class ServerSessionHealthTest {
         public void onOpen(ServerHandshake h) {}
         public void onMessage(String text) {
             WireCodec.Message message = codec.decodeServer(text);
-            if ("ROOM_STATE".equals(message.type)) { room = codec.body(message, RoomState.class); history.add(room); }
+            if ("ROOM_STATE".equals(message.type)) { room = RoomState.from(codec.body(message, RoomSnapshot.class)); history.add(room); }
             incoming.add(message);
         }
         public void onClose(int code, String reason, boolean remote) { closeReason = reason; closed.countDown(); }

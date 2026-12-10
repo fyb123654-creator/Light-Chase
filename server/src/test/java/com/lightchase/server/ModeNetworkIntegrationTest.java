@@ -38,15 +38,15 @@ import com.lightchase.contracts.field.FieldStepResult;
 import com.lightchase.contracts.field.FieldThief;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.field.MaterialOrigin;
-import com.lightchase.contracts.field.ModeGatewayListener;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PoliceBlip;
 import com.lightchase.contracts.field.PoseStatus;
 import com.lightchase.data.DataFiles;
 import com.lightchase.game.V1EngineFactory;
-import com.lightchase.network.ModeWebSocketClientGateway;
+import com.lightchase.network.WebSocketClientGateway;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,10 +67,10 @@ public class ModeNetworkIntegrationTest {
     private FieldMapDraft sampleDraft;
     private LobbyServer server;
 
-    private static final class TestListener implements ModeGatewayListener {
+    private static final class TestListener implements GameGatewayListener {
         volatile SessionInfo session;
         final BlockingQueue<ControlStatus> controls = new LinkedBlockingQueue<>();
-        final BlockingQueue<ModeRoomState> rooms = new LinkedBlockingQueue<>();
+        final BlockingQueue<RoomSnapshot> rooms = new LinkedBlockingQueue<>();
         final BlockingQueue<FieldDrawPreview> previews = new LinkedBlockingQueue<>();
         final BlockingQueue<PlayerView> classicViews = new LinkedBlockingQueue<>();
         final BlockingQueue<FieldSnapshot> fieldViews = new LinkedBlockingQueue<>();
@@ -80,7 +80,7 @@ public class ModeNetworkIntegrationTest {
         @Override public void onSession(SessionInfo session) { this.session = session; }
         @Override public void onControl(ControlStatus status) { controls.add(status); }
         @Override public void onConnection(ConnectionStatus status) {}
-        @Override public void onRoom(ModeRoomState room) { rooms.add(room); }
+        @Override public void onRoom(RoomSnapshot room) { rooms.add(room); }
         @Override public void onFieldDrawPreview(FieldDrawPreview preview) { previews.add(preview); }
         @Override public void onClassicView(PlayerView view) { classicViews.add(view); }
         @Override public void onFieldView(FieldSnapshot snapshot) { fieldViews.add(snapshot); }
@@ -184,8 +184,8 @@ public class ModeNetworkIntegrationTest {
 
     @Test
     public void runsClassicAndFieldEndToEndAcrossTwoRealGateways() throws Exception {
-        ModeWebSocketClientGateway host = new ModeWebSocketClientGateway();
-        ModeWebSocketClientGateway guest = new ModeWebSocketClientGateway();
+        WebSocketClientGateway host = new WebSocketClientGateway();
+        WebSocketClientGateway guest = new WebSocketClientGateway();
         TestListener hostL = new TestListener();
         TestListener guestL = new TestListener();
         try {
@@ -195,7 +195,7 @@ public class ModeNetworkIntegrationTest {
             host.connect(opts, hostL);
             guest.connect(opts, guestL);
 
-            ModeRoomState hJoined = awaitRoom(hostL, r -> r.players().size() == 2);
+            RoomSnapshot hJoined = awaitRoom(hostL, r -> r.players().size() == 2);
             awaitRoom(guestL, r -> r.players().size() == 2);
             assertEquals(GameMode.CLASSIC, hJoined.mode());
 
@@ -212,7 +212,7 @@ public class ModeNetworkIntegrationTest {
 
             assertNotNull(hostL.classicViews.poll(3, TimeUnit.SECONDS));
             assertNotNull(guestL.classicViews.poll(3, TimeUnit.SECONDS));
-            host.submitClassicInput(new InputFrame(1, 0, false, false));
+            host.submitInput(new InputFrame(1, 0, false, false));
 
             guest.leaveRoom();
             MatchResult classicResult = hostL.results.poll(4, TimeUnit.SECONDS);
@@ -225,8 +225,8 @@ public class ModeNetworkIntegrationTest {
         }
 
         // 2. Full FIELD lifecycle in room F2 with real gateways and stub FieldMatchEngine.
-        ModeWebSocketClientGateway police = new ModeWebSocketClientGateway();
-        ModeWebSocketClientGateway thief = new ModeWebSocketClientGateway();
+        WebSocketClientGateway police = new WebSocketClientGateway();
+        WebSocketClientGateway thief = new WebSocketClientGateway();
         TestListener policeL = new TestListener();
         TestListener thiefL = new TestListener();
         try {
@@ -242,12 +242,12 @@ public class ModeNetworkIntegrationTest {
 
             police.setMode(GameMode.FIELD);
             awaitControl(policeL, "SET_MODE");
-            ModeRoomState fieldLobby = awaitRoom(policeL, r -> r.mode() == GameMode.FIELD);
+            RoomSnapshot fieldLobby = awaitRoom(policeL, r -> r.mode() == GameMode.FIELD);
             awaitRoom(thiefL, r -> r.mode() == GameMode.FIELD);
 
             police.submitMap(fieldLobby.fieldRevision(), sampleDraft);
             awaitControl(policeL, "SUBMIT_FIELD_MAP");
-            ModeRoomState mapReady = awaitRoom(policeL, r -> r.fieldMap() != null);
+            RoomSnapshot mapReady = awaitRoom(policeL, r -> r.fieldMap() != null);
             assertEquals(DEMO_HASH, mapReady.fieldMap().mapHash());
             awaitRoom(thiefL, r -> r.fieldMap() != null && DEMO_HASH.equals(r.fieldMap().mapHash()));
 
@@ -267,7 +267,7 @@ public class ModeNetworkIntegrationTest {
             police.setReady(true);
             thief.setReady(true);
 
-            ModeRoomState running = awaitRoom(policeL, r -> r.phase() == RoomPhase.RUNNING);
+            RoomSnapshot running = awaitRoom(policeL, r -> r.phase() == RoomPhase.RUNNING);
             awaitRoom(thiefL, r -> r.phase() == RoomPhase.RUNNING);
             assertNotNull(running.matchId());
 
@@ -309,7 +309,7 @@ public class ModeNetworkIntegrationTest {
 
             police.returnToLobby();
             thief.returnToLobby();
-            ModeRoomState afterReturn = awaitRoom(policeL,
+            RoomSnapshot afterReturn = awaitRoom(policeL,
                     r -> r.phase() == RoomPhase.LOBBY && r.fieldMap() == null && r.fieldRevision() > mapReady.fieldRevision());
             assertEquals(GameMode.FIELD, afterReturn.mode());
             awaitRoom(thiefL, r -> r.phase() == RoomPhase.LOBBY && r.fieldMap() == null);
@@ -323,8 +323,8 @@ public class ModeNetworkIntegrationTest {
 
     @Test
     public void twoClientsCompleteBoundaryAndWallSetupConfirmationsToReady() throws Exception {
-        ModeWebSocketClientGateway c1 = new ModeWebSocketClientGateway();
-        ModeWebSocketClientGateway c2 = new ModeWebSocketClientGateway();
+        WebSocketClientGateway c1 = new WebSocketClientGateway();
+        WebSocketClientGateway c2 = new WebSocketClientGateway();
         TestListener l1 = new TestListener();
         TestListener l2 = new TestListener();
         try {
@@ -339,7 +339,7 @@ public class ModeNetworkIntegrationTest {
 
             c1.setMode(GameMode.FIELD);
             awaitControl(l1, "SET_MODE");
-            ModeRoomState fieldLobby = awaitRoom(l1, r -> r.mode() == GameMode.FIELD);
+            RoomSnapshot fieldLobby = awaitRoom(l1, r -> r.mode() == GameMode.FIELD);
             awaitRoom(l2, r -> r.mode() == GameMode.FIELD);
             // Choosing the mode does not start a drawing pass: the players have not agreed yet.
             assertEquals(FieldSetupStage.NONE, fieldLobby.setupStage());
@@ -352,7 +352,7 @@ public class ModeNetworkIntegrationTest {
 
             c1.setReady(true);
             c2.setReady(true);
-            ModeRoomState start = awaitRoom(l1,
+            RoomSnapshot start = awaitRoom(l1,
                     r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
             awaitRoom(l2, r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
             assertNotNull(start.setupDrawerId());
@@ -360,8 +360,8 @@ public class ModeNetworkIntegrationTest {
                     l1.session.playerId, start.setupDrawerId());
 
             boolean c1DrawsBoundary = start.setupDrawerId().equals(l1.session.playerId);
-            ModeWebSocketClientGateway drawer = c1DrawsBoundary ? c1 : c2;
-            ModeWebSocketClientGateway other = c1DrawsBoundary ? c2 : c1;
+            WebSocketClientGateway drawer = c1DrawsBoundary ? c1 : c2;
+            WebSocketClientGateway other = c1DrawsBoundary ? c2 : c1;
             TestListener drawerL = c1DrawsBoundary ? l1 : l2;
             TestListener otherL = c1DrawsBoundary ? l2 : l1;
 
@@ -384,10 +384,11 @@ public class ModeNetworkIntegrationTest {
             drawer.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.BOUNDARY));
             awaitControl(drawerL, "CONFIRM_FIELD_SETUP");
             awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.BOUNDARY_CONFIRMING);
+            assertEquals(receivedBoundary, otherL.previews.poll(3, TimeUnit.SECONDS));
 
             other.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.BOUNDARY));
             awaitControl(otherL, "CONFIRM_FIELD_SETUP");
-            ModeRoomState wallDrawing = awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+            RoomSnapshot wallDrawing = awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
             assertTrue(wallDrawing.fieldRevision() > start.fieldRevision());
             awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
 
@@ -407,6 +408,7 @@ public class ModeNetworkIntegrationTest {
             drawer.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
             awaitControl(drawerL, "CONFIRM_FIELD_SETUP");
             awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
+            assertEquals(receivedWall, otherL.previews.poll(3, TimeUnit.SECONDS));
 
             // The peer can throw the confirmed walls away and redraw them.
             other.restartFieldDraw();
@@ -424,7 +426,7 @@ public class ModeNetworkIntegrationTest {
 
             other.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
             awaitControl(otherL, "CONFIRM_FIELD_SETUP");
-            ModeRoomState ready = awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.READY);
+            RoomSnapshot ready = awaitRoom(otherL, r -> r.setupStage() == FieldSetupStage.READY);
             awaitRoom(drawerL, r -> r.setupStage() == FieldSetupStage.READY);
             assertTrue(ready.fieldRevision() > wallDrawing.fieldRevision());
             assertNull("the floor is published by the drawer, not by the confirmation handshake",
@@ -449,8 +451,8 @@ public class ModeNetworkIntegrationTest {
      */
     @Test
     public void twoClientsRunAWholeFieldRoundFromSetupToResult() throws Exception {
-        ModeWebSocketClientGateway police = new ModeWebSocketClientGateway();
-        ModeWebSocketClientGateway thief = new ModeWebSocketClientGateway();
+        WebSocketClientGateway police = new WebSocketClientGateway();
+        WebSocketClientGateway thief = new WebSocketClientGateway();
         TestListener policeL = new TestListener();
         TestListener thiefL = new TestListener();
         try {
@@ -475,7 +477,7 @@ public class ModeNetworkIntegrationTest {
             awaitRoom(thiefL, r -> r.players().stream().allMatch(p -> p.role() != null));
             police.setReady(true);
             thief.setReady(true);
-            ModeRoomState boundary = awaitRoom(policeL,
+            RoomSnapshot boundary = awaitRoom(policeL,
                     r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
             awaitRoom(thiefL, r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
             assertEquals(policeL.session.playerId, boundary.setupDrawerId());
@@ -495,28 +497,28 @@ public class ModeNetworkIntegrationTest {
             awaitRoom(thiefL, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
             thief.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
             awaitControl(thiefL, "CONFIRM_FIELD_SETUP");
-            ModeRoomState accepted = awaitRoom(policeL, r -> r.setupStage() == FieldSetupStage.READY);
+            RoomSnapshot accepted = awaitRoom(policeL, r -> r.setupStage() == FieldSetupStage.READY);
             awaitRoom(thiefL, r -> r.setupStage() == FieldSetupStage.READY);
             assertNull(accepted.fieldMap());
 
             // 4. The drawer publishes the assembled floor; both sides receive the same canonical map.
             police.submitMap(accepted.fieldRevision(), sampleDraft);
             awaitControl(policeL, "SUBMIT_FIELD_MAP");
-            ModeRoomState mapped = awaitRoom(policeL,
+            RoomSnapshot mapped = awaitRoom(policeL,
                     r -> r.fieldMap() != null && r.phase() == RoomPhase.LOBBY);
             awaitRoom(thiefL, r -> r.fieldMap() != null && DEMO_HASH.equals(r.fieldMap().mapHash()));
             assertEquals(DEMO_HASH, mapped.fieldMap().mapHash());
             assertEquals(2, mapped.fieldMap().geometry().wallBands().size());
 
             // 5. Second READY: the server only starts once both poses are fresh inside their zones.
-            ModeRoomState posing = awaitRoomWhilePosing(police, thief, policeL, thiefL,
+            RoomSnapshot posing = awaitRoomWhilePosing(police, thief, policeL, thiefL,
                     r -> r.players().stream().allMatch(
                             p -> p.fieldReady() != null && p.fieldReady().inStartZone()));
             assertEquals(FieldSetupStage.READY, posing.setupStage());
             police.setReady(true);
             thief.setReady(true);
 
-            ModeRoomState running = awaitRoomWhilePosing(police, thief, policeL, thiefL,
+            RoomSnapshot running = awaitRoomWhilePosing(police, thief, policeL, thiefL,
                     r -> r.phase() == RoomPhase.RUNNING);
             assertNotNull(running.matchId());
 
@@ -538,13 +540,13 @@ public class ModeNetworkIntegrationTest {
             //    walk the next one from a clean slate.
             police.returnToLobby();
             thief.returnToLobby();
-            ModeRoomState lobby = awaitRoom(policeL,
+            RoomSnapshot lobby = awaitRoom(policeL,
                     r -> r.phase() == RoomPhase.LOBBY && r.fieldMap() == null);
             awaitRoom(thiefL, r -> r.phase() == RoomPhase.LOBBY && r.fieldMap() == null);
             assertEquals(GameMode.FIELD, lobby.mode());
             assertEquals(FieldSetupStage.NONE, lobby.setupStage());
             assertNull(lobby.setupDrawerId());
-            for (ModeRoomPlayer p : lobby.players()) {
+            for (RoomMember p : lobby.players()) {
                 assertFalse(p.ready());
             }
             assertTrue("Unexpected errors: " + policeL.errors + " / " + thiefL.errors,
@@ -564,8 +566,8 @@ public class ModeNetworkIntegrationTest {
      */
     @Test
     public void theFirstReadyAgreementSurvivesTheLobbyRefresh() throws Exception {
-        ModeWebSocketClientGateway c1 = new ModeWebSocketClientGateway();
-        ModeWebSocketClientGateway c2 = new ModeWebSocketClientGateway();
+        WebSocketClientGateway c1 = new WebSocketClientGateway();
+        WebSocketClientGateway c2 = new WebSocketClientGateway();
         TestListener l1 = new TestListener();
         TestListener l2 = new TestListener();
         try {
@@ -596,19 +598,19 @@ public class ModeNetworkIntegrationTest {
             // Let several lobby refresh ticks run with no pose and no map: READY must stay put.
             long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1500);
             while (System.nanoTime() < until) {
-                ModeRoomState state = l1.rooms.poll(100, TimeUnit.MILLISECONDS);
+                RoomSnapshot state = l1.rooms.poll(100, TimeUnit.MILLISECONDS);
                 if (state != null) {
                     assertEquals("a floor-less lobby must stay in the drawing stage",
                             FieldSetupStage.BOUNDARY_DRAWING, state.setupStage());
-                    for (ModeRoomPlayer p : state.players()) {
+                    for (RoomMember p : state.players()) {
                         assertTrue("READY was cleared without a map: " + state.players(),
                                 p.ready());
                     }
                 }
-                ModeRoomState peerState = l2.rooms.poll(20, TimeUnit.MILLISECONDS);
+                RoomSnapshot peerState = l2.rooms.poll(20, TimeUnit.MILLISECONDS);
                 if (peerState != null) {
                     assertEquals(FieldSetupStage.BOUNDARY_DRAWING, peerState.setupStage());
-                    for (ModeRoomPlayer p : peerState.players()) {
+                    for (RoomMember p : peerState.players()) {
                         assertTrue("READY was cleared without a map: " + peerState.players(),
                                 p.ready());
                     }
@@ -622,13 +624,13 @@ public class ModeNetworkIntegrationTest {
         }
     }
 
-    private static ModeRoomState awaitRoom(TestListener l, Predicate<ModeRoomState> predicate) throws Exception {
+    private static RoomSnapshot awaitRoom(TestListener l, Predicate<RoomSnapshot> predicate) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < until) {
-            ModeRoomState state = l.rooms.poll(100, TimeUnit.MILLISECONDS);
+            RoomSnapshot state = l.rooms.poll(100, TimeUnit.MILLISECONDS);
             if (state != null && predicate.test(state)) return state;
         }
-        fail("Expected ModeRoomState condition not met; errors=" + l.errors);
+        fail("Expected RoomSnapshot condition not met; errors=" + l.errors);
         return null;
     }
 
@@ -660,8 +662,8 @@ public class ModeNetworkIntegrationTest {
     }
 
     /** One room state from the listener that matches, or null without blocking. */
-    private static ModeRoomState takeRoom(TestListener l, Predicate<ModeRoomState> predicate) {
-        ModeRoomState state;
+    private static RoomSnapshot takeRoom(TestListener l, Predicate<RoomSnapshot> predicate) {
+        RoomSnapshot state;
         while ((state = l.rooms.poll()) != null) {
             if (predicate.test(state)) return state;
         }
@@ -675,17 +677,17 @@ public class ModeNetworkIntegrationTest {
      * countdown the moment a player's pose goes stale, so a test that stops standing still would
      * never reach RUNNING.
      */
-    private static ModeRoomState awaitRoomWhilePosing(
-            ModeWebSocketClientGateway police, ModeWebSocketClientGateway thief,
-            TestListener policeL, TestListener thiefL, Predicate<ModeRoomState> predicate) throws Exception {
+    private static RoomSnapshot awaitRoomWhilePosing(
+            WebSocketClientGateway police, WebSocketClientGateway thief,
+            TestListener policeL, TestListener thiefL, Predicate<RoomSnapshot> predicate) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
-        ModeRoomState found = null;
+        RoomSnapshot found = null;
         while (System.nanoTime() < until) {
             long now = System.nanoTime() / 1_000_000;
             police.submitFieldPose(new FieldPoseFrame(true, new PointM(-6, 4), now, 0.0, now));
             thief.submitFieldPose(new FieldPoseFrame(true, new PointM(6, 4), now, null, null));
-            ModeRoomState fromPolice = takeRoom(policeL, predicate);
-            ModeRoomState fromThief = takeRoom(thiefL, predicate);
+            RoomSnapshot fromPolice = takeRoom(policeL, predicate);
+            RoomSnapshot fromThief = takeRoom(thiefL, predicate);
             if (fromPolice != null && fromThief != null) {
                 found = fromPolice;
                 break;

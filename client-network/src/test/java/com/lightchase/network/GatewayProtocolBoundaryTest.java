@@ -22,7 +22,7 @@ public class GatewayProtocolBoundaryTest {
     }
 
     @Test public void duplicateIdentityFieldsNeverReachTheUi() throws Exception {
-        reject("BAD_MESSAGE", "{\"v\":4,\"type\":\"WELCOME\",\"seq\":1,\"requestId\":\"r-1\",\"matchId\":null,\"body\":{\"sessionId\":\"s1\",\"playerId\":\"forged\",\"playerId\":\"p1\",\"protocolVersion\":4,\"mapHash\":\"map\",\"configHash\":\"config\",\"heartbeatMs\":1000,\"disconnectMs\":5000}}");
+        reject("BAD_MESSAGE", "{\"v\":5,\"type\":\"WELCOME\",\"seq\":1,\"requestId\":\"r-1\",\"matchId\":null,\"body\":{\"sessionId\":\"s1\",\"playerId\":\"forged\",\"playerId\":\"p1\",\"protocolVersion\":5,\"mapHash\":\"map\",\"configHash\":\"config\",\"heartbeatMs\":1000,\"disconnectMs\":5000}}");
     }
 
     @Test public void malformedWelcomeIsRejectedBeforePublishingIdentity() throws Exception {

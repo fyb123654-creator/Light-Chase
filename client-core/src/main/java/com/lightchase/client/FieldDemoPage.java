@@ -47,6 +47,7 @@ final class FieldDemoPage {
 
     private static final float BAND_TOP = UiTheme.RULE_TOP + 64f;
     private static final float BAND_BOTTOM = UiTheme.RULE2_TOP - 40f;
+    private static final float FLOOR_LIFT = UiTheme.H - BAND_BOTTOM;
     private static final float MINIMAP_MAX = 200f;
 
     private com.lightchase.client.field.FieldPoseSource externalPose;
@@ -79,7 +80,7 @@ final class FieldDemoPage {
     private final List<PointMm> pending = new ArrayList<>();
 
     /** The room as the server last described it; the page derives every stage from it. */
-    private com.lightchase.contracts.field.ModeRoomState roomState;
+    private com.lightchase.contracts.RoomSnapshot roomState;
     /** The field revision whose published map is already in the editor. */
     private long appliedMapRevision = -1;
     /** The field revision this client already tried to publish; reset when the stage moves. */
@@ -138,6 +139,7 @@ final class FieldDemoPage {
     private final FieldTrailRecorder trail = new FieldTrailRecorder(100);
     /** What the other player is drawing right now, as last reported by the server. */
     private java.util.List<PointMm> previewTrail;
+    private List<PointMm> previewBoundary;
 
     boolean active() {
         return active;
@@ -288,7 +290,7 @@ final class FieldDemoPage {
             return;
         }
         com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
-        if (frame == null || frame.position() == null) {
+        if (activePose().isManualFallback() || frame == null || !frame.tracking() || frame.position() == null) {
             return;
         }
         PointMm point = FieldCoordinates.quantize(frame.position().x(), frame.position().y());
@@ -497,7 +499,9 @@ final class FieldDemoPage {
         boolean touched = Gdx.input.isTouched();
         float uiX = Gdx.input.getX() / Math.max(1f, ui.getScreenWidth()) * ui.getWorldWidth();
         float uiY = (1f - Gdx.input.getY() / Math.max(1f, ui.getScreenHeight())) * ui.getWorldHeight();
-        PointM metres = metresOf(lastFit, uiX, uiY);
+        float floorY = uiY - FLOOR_LIFT;
+        boolean onFloor = lastFit != null && floorY >= 0f && floorY <= BAND_BOTTOM - BAND_TOP;
+        PointM metres = metresOf(lastFit, uiX, floorY);
 
         // justTouched() catches a tap that went down and up between two frames, which is
         // exactly what a quick click on a phone-sized screen is.
@@ -505,11 +509,11 @@ final class FieldDemoPage {
             drag = null;
             boolean onHoldButton = liveMatch
                     && Math.hypot(uiX - holdButtonX(), uiY - holdButtonY()) < 70f;
-            if (matchView) {
+            if (matchView && onFloor) {
                 pose.placeAt(metres.x(), metres.y());
                 hint = "POSITION SET";
             } else if (liveMatch) {
-                if (!onHoldButton && activePose().isManualFallback() && lastFit != null) {
+                if (!onHoldButton && onFloor && activePose().isManualFallback()) {
                     // No ARCore means no real position: tapping the map steps the player there so a
                     // round can be played on an emulator.
                     com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
@@ -517,10 +521,10 @@ final class FieldDemoPage {
                     activePose().nudgeManual(metres.x() - at.x(), metres.y() - at.y());
                     hint = "POSITION SET";
                 }
-            } else if (lastFit != null) {
+            } else if (onFloor) {
                 boolean mine = FieldDrawFlow.isDrawing(drawStage, drawerId(), meId());
                 if (mine && drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
-                    selectedWallId = wallAt(lastFit, uiX, uiY);
+                    selectedWallId = wallAt(lastFit, uiX, floorY);
                     if (selectedWallId != null) {
                         hint = "WALL " + selectedWallId + " SELECTED";
                         drag = null;
@@ -534,7 +538,7 @@ final class FieldDemoPage {
                     // A real pose drives the trail; only the manual source may be tapped in.
                     if (activePose().isManualFallback()) addPoint(metres);
                 } else if (mine) {
-                    drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, uiY, 56f);
+                    drag = FieldHandles.at(editor.boundary(), editor.walls(), lastFit, uiX, floorY, 56f);
                     if (drag.found()) {
                         hint = "DRAGGING " + drag;
                     } else {
@@ -542,7 +546,7 @@ final class FieldDemoPage {
                     }
                 }
             }
-        } else if (touched && drag != null && drag.found() && lastFit != null) {
+        } else if (touched && onFloor && drag != null && drag.found()) {
             moveHandle(FieldCoordinates.quantize(metres.x(), metres.y()));
         } else if (!touched) {
             drag = null;
@@ -619,7 +623,9 @@ final class FieldDemoPage {
             if (index == 0) {
                 String id = editor.addWall(pendingWallStart, pendingWallEnd);
                 hint = id == null ? "THE WALL WAS REFUSED" : "WALL " + id + " KEPT";
+                if (id == null) previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
             } else {
+                previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.WALL;
                 hint = "WALL DISCARDED";
             }
             pendingWallStart = null;
@@ -628,8 +634,7 @@ final class FieldDemoPage {
             return;
         }
         if (wallWalking) {
-            wallWalking = false;
-            finishPass();
+            finishWall();
             return;
         }
         if (index == 0) {
@@ -644,8 +649,7 @@ final class FieldDemoPage {
     }
 
     private void finishPass() {
-        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                && drawStage != FieldDrawFlow.Stage.WALL_DRAWING) {
+        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
             hint = "NOTHING IS BEING DRAWN";
             return;
         }
@@ -653,37 +657,40 @@ final class FieldDemoPage {
             hint = "WALK BACK TO THE START BEFORE ENDING THE PASS";
             return;
         }
-        List<PointMm> ring = trail.boundary(300, 2);
+        // Manual taps specify deliberate corners, while tracked walks need noise smoothing.
+        List<PointMm> ring = trail.boundary(300, activePose().isManualFallback() ? 0 : 2);
         if (ring.size() < 3) {
-            hint = "THE WALK IS TOO SHORT TO MAKE A WALL";
+            hint = "THE FLOOR NEEDS AT LEAST THREE CORNERS";
             return;
         }
-        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
-            editor.setBoundary(ring);
-            hint = "BOUNDARY " + ring.size() + " CORNERS";
-        } else {
-            // A wall is a straight line: the walk that drew it becomes its two ends.
-            List<PointMm> walked = trail.trail();
-            PointMm start = walked.get(0);
-            PointMm end = walked.get(walked.size() - 1);
-            double length = Math.hypot(end.xMm() - start.xMm(), end.yMm() - start.yMm());
-            if (length < rules.minSegmentMm()) {
-                hint = "THE WALL IS TOO SHORT TO KEEP";
-                return;
-            }
-            if (length < rules.minSegmentMm()) {
-                hint = "THE WALL IS TOO SHORT TO KEEP";
-                return;
-            }
-            pendingWallStart = start;
-            pendingWallEnd = end;
-            hint = "KEEP THIS WALL, OR THROW IT AWAY";
-            passFinished = true;
-            return;
-        }
+        editor.setBoundary(ring);
+        hint = "BOUNDARY " + ring.size() + " CORNERS";
         trail.clear();
         passFinished = true;
+        previewDirty = true;
         // The room decides the stage from here; the page only reports what it walked.
+    }
+
+    private void finishWall() {
+        List<PointMm> walked = trail.trail();
+        if (walked.size() < 2) {
+            hint = "WALK TO THE OTHER END OF THE WALL";
+            return;
+        }
+        PointMm start = walked.get(0);
+        PointMm end = walked.get(walked.size() - 1);
+        if (Math.hypot(end.xMm() - start.xMm(), end.yMm() - start.yMm()) < rules.minSegmentMm()) {
+            hint = "THE WALL IS TOO SHORT TO KEEP";
+            return;
+        }
+        wallWalking = false;
+        pendingWallStart = start;
+        pendingWallEnd = end;
+        trail.clear();
+        trail.add(start);
+        trail.add(end);
+        previewDirty = true;
+        hint = "KEEP THIS WALL, OR THROW IT AWAY";
     }
 
 
@@ -773,6 +780,7 @@ final class FieldDemoPage {
         intentDrop = false;
         trail.clear();
         previewTrail = null;
+        previewBoundary = null;
         previewDirty = false;
         pending.clear();
         editor.clear();
@@ -791,7 +799,7 @@ final class FieldDemoPage {
      * collects what the drawer walked until the server accepts it - and once the map is published,
      * the server's canonical copy replaces the local one, because that is what both phones render.
      */
-    void updateNetworkSetup(com.lightchase.contracts.field.ModeRoomState room, String selfId) {
+    void updateNetworkSetup(com.lightchase.contracts.RoomSnapshot room, String selfId) {
         if (room == null) {
             return;
         }
@@ -807,6 +815,7 @@ final class FieldDemoPage {
         }
         applyPublishedMap(room);
         if (room.setupStage() != lastServerSetupStage) {
+            FieldDrawFlow.Stage previousStage = drawStage;
             lastServerSetupStage = room.setupStage();
             publishAttemptedRevision = -1;
             drawStage = mapServerSetupStage(room.setupStage());
@@ -817,7 +826,18 @@ final class FieldDemoPage {
             selectedWallId = null;
             pending.clear();
             trail.clear();
-            previewTrail = null;
+            if (previousStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
+                    && drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
+                previewBoundary = previewTrail;
+            }
+            if (drawStage != FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
+                    && drawStage != FieldDrawFlow.Stage.WALL_CONFIRMING) {
+                previewTrail = null;
+            }
+            if (drawStage == FieldDrawFlow.Stage.NONE || drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                    || drawStage == FieldDrawFlow.Stage.READY) {
+                previewBoundary = null;
+            }
             previewDirty = false;
             if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
                 // A new floor is walked from scratch; last round's walls do not belong on it.
@@ -830,11 +850,10 @@ final class FieldDemoPage {
             }
         }
         maybePublishMap(room);
-        pollActivePose();
     }
 
     /** Puts the server's accepted floor into the editor, once per field revision. */
-    private void applyPublishedMap(com.lightchase.contracts.field.ModeRoomState room) {
+    private void applyPublishedMap(com.lightchase.contracts.RoomSnapshot room) {
         com.lightchase.contracts.field.FieldMap map = room.fieldMap();
         if (map == null || map.map() == null || room.fieldRevision() == appliedMapRevision) {
             return;
@@ -843,6 +862,7 @@ final class FieldDemoPage {
         editor.applyDraft(map.map());
         trail.clear();
         previewTrail = null;
+        previewBoundary = null;
         previewDirty = false;
         hint = "FLOOR ACCEPTED";
     }
@@ -855,7 +875,7 @@ final class FieldDemoPage {
      * generated from the floor in {@link com.lightchase.client.field.FieldMapBuilder}, so the room
      * gets a playable map without anyone stopping to tap coordinates in.
      */
-    private void maybePublishMap(com.lightchase.contracts.field.ModeRoomState room) {
+    private void maybePublishMap(com.lightchase.contracts.RoomSnapshot room) {
         if (liveMatch || room.phase() != com.lightchase.contracts.RoomPhase.LOBBY
                 || room.setupStage() != com.lightchase.contracts.field.FieldSetupStage.READY
                 || room.fieldMap() != null
@@ -882,11 +902,11 @@ final class FieldDemoPage {
         hint = "PUBLISHING THE FLOOR";
     }
 
-    private static Role roleOf(com.lightchase.contracts.field.ModeRoomState room, String selfId) {
+    private static Role roleOf(com.lightchase.contracts.RoomSnapshot room, String selfId) {
         if (room == null || selfId == null) {
             return null;
         }
-        for (com.lightchase.contracts.field.ModeRoomPlayer p : room.players()) {
+        for (com.lightchase.contracts.RoomMember p : room.players()) {
             if (selfId.equals(p.playerId())) {
                 return p.role();
             }
@@ -912,6 +932,7 @@ final class FieldDemoPage {
         if (previewClearStage != null) {
             com.lightchase.contracts.field.FieldPreviewStage s = previewClearStage;
             previewClearStage = null;
+            previewDirty = false;
             return new com.lightchase.contracts.field.FieldDrawPreview(fieldRevision, s, List.of());
         }
         if (!previewDirty || nowMs - lastPreviewSentAtMs < 80L) {
@@ -925,7 +946,8 @@ final class FieldDemoPage {
         } else {
             return null;
         }
-        List<PointMm> raw = trail.trail();
+        List<PointMm> raw = drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING && passFinished
+                ? editor.boundary() : trail.trail();
         int maxPoints = 40;
         List<PointM> pts;
         if (raw.size() <= maxPoints) {
@@ -944,29 +966,6 @@ final class FieldDemoPage {
         previewDirty = false;
         lastPreviewSentAtMs = nowMs;
         return new com.lightchase.contracts.field.FieldDrawPreview(fieldRevision, stageName, pts);
-    }
-
-    private void pollActivePose() {
-        if (externalPose == null) return;
-        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && !wallWalking) {
-            return;                      // standing on the wall page is not drawing a wall
-        }
-        if (drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING
-                && drawStage != FieldDrawFlow.Stage.WALL_DRAWING) {
-            return;
-        }
-        if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) {
-            return;
-        }
-        com.lightchase.contracts.field.FieldPoseFrame frame = externalPose.latest();
-        if (frame != null && frame.tracking() && frame.position() != null) {
-            PointMm pt = FieldCoordinates.quantize(frame.position().x(), frame.position().y());
-            if (trail.add(pt)) {
-                previewDirty = true;
-                hint = trail.size() + " STEPS   " + (trail.backAtStart(1200)
-                        ? "BACK AT START - HOLD TO FINISH" : "WALK THE LINE");
-            }
-        }
     }
 
     private static FieldDrawFlow.Stage mapServerSetupStage(com.lightchase.contracts.field.FieldSetupStage stage) {
@@ -1179,9 +1178,15 @@ final class FieldDemoPage {
         // and the walk being recorded cannot be drawn.
         List<PointMm> frame = ring.size() >= 2 ? ring : java.util.List.of(
                 new PointMm(0, 0), new PointMm(12000, 10000));
+        if (ring.isEmpty() && previewBoundary != null && previewBoundary.size() >= 2) {
+            frame = previewBoundary;
+        } else if (ring.isEmpty() && drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
+                && previewTrail != null && previewTrail.size() >= 3) {
+            frame = previewTrail;
+        }
         FieldCoordinates.Fit fit = FieldCoordinates.fit(frame, w, bandH, 48f);
         lastFit = fit;
-        float lift = UiTheme.H - BAND_BOTTOM;
+        float lift = FLOOR_LIFT;
 
         shapes.setColor(UiTheme.LINE);
         for (int i = 0; i < ring.size(); i++) {
@@ -1297,12 +1302,19 @@ final class FieldDemoPage {
     }
 
     private void drawPreview(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift) {
-        if (previewTrail == null || previewTrail.size() < 2) {
-            return;
-        }
         shapes.setColor(1f, 1f, 1f, 0.28f);
-        for (int i = 0; i + 1 < previewTrail.size(); i++) {
-            thickLine(shapes, fit, previewTrail.get(i), previewTrail.get(i + 1), 3f, lift);
+        drawPreviewLine(shapes, fit, lift, previewBoundary, true);
+        drawPreviewLine(shapes, fit, lift, previewTrail, drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING);
+    }
+
+    private void drawPreviewLine(ShapeRenderer shapes, FieldCoordinates.Fit fit, float lift,
+                                 List<PointMm> points, boolean closed) {
+        if (points == null || points.size() < 2) return;
+        for (int i = 1; i < points.size(); i++) {
+            thickLine(shapes, fit, points.get(i - 1), points.get(i), 3f, lift);
+        }
+        if (closed && points.size() >= 3) {
+            thickLine(shapes, fit, points.get(points.size() - 1), points.get(0), 3f, lift);
         }
     }
 

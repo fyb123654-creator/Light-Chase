@@ -12,8 +12,8 @@ import com.lightchase.contracts.field.FieldMap;
 import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeGatewayListener;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.PlayerView;
 
 import java.util.ArrayList;
@@ -27,7 +27,7 @@ import java.util.List;
  * {@link #publish} and everything downstream - the room, the revision check, the frame acceptance -
  * is already the production path.
  */
-public final class FieldPreviewSession implements ModeGatewayListener {
+public final class FieldPreviewSession implements GameGatewayListener {
 
     private final FakeModeGateway gateway = new FakeModeGateway();
     private final FieldClientState client = new FieldClientState();
@@ -68,7 +68,7 @@ public final class FieldPreviewSession implements ModeGatewayListener {
         return List.copyOf(controlLog);
     }
 
-    // ---- ModeGatewayListener ---------------------------------------------------------------
+    // ---- GameGatewayListener ---------------------------------------------------------------
 
     @Override
     public void onSession(SessionInfo session) {
@@ -86,7 +86,7 @@ public final class FieldPreviewSession implements ModeGatewayListener {
     }
 
     @Override
-    public void onRoom(ModeRoomState room) {
+    public void onRoom(RoomSnapshot room) {
         client.applyRoom(room);
     }
 

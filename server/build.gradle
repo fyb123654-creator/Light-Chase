@@ -9,6 +9,7 @@ dependencies {
     implementation 'org.slf4j:slf4j-api:2.0.16'
     runtimeOnly 'org.slf4j:slf4j-simple:2.0.16'
     testImplementation project(':client-network')
+    testImplementation testFixtures(project(':contracts'))
 }
 sourceSets.test.resources.srcDir(rootProject.file('docs/development/fixtures'))
 application { mainClass = 'com.lightchase.server.ServerMain' }
@@ -16,11 +17,6 @@ tasks.register('probe', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'com.lightchase.server.ProbeMain'
 }
-tasks.register('runModeServer', JavaExec) {
-    classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'com.lightchase.server.ModeServerMain'
-}
-
 distributions {
     main {
         contents {

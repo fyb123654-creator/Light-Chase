@@ -38,6 +38,18 @@ public class FieldTrailRecorderTest {
     }
 
     @Test
+    public void manualCornerTapsKeepTheAreaOfTheDrawnFloor() {
+        List<PointMm> corners = List.of(new PointMm(0, 0), new PointMm(12000, 0),
+                new PointMm(12000, 10000), new PointMm(0, 10000));
+        FieldTrailRecorder recorder = new FieldTrailRecorder(100);
+        corners.forEach(recorder::add);
+        recorder.add(corners.get(0));
+
+        assertEquals(corners, recorder.boundary(300, 0));
+        assertEquals(120.0, FieldCoordinates.signedArea(recorder.boundary(300, 0)), 0.0);
+    }
+
+    @Test
     public void standingStillDoesNotAddPoints() {
         FieldTrailRecorder recorder = new FieldTrailRecorder(100);
 

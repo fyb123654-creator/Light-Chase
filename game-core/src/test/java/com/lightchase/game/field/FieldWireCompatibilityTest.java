@@ -7,7 +7,7 @@ import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.PoseStatus;
-import com.lightchase.network.ModeWireCodec;
+import com.lightchase.network.WireCodec;
 import org.junit.Test;
 
 import static com.lightchase.game.field.FieldTestFixtures.MATCH_ID;
@@ -29,7 +29,7 @@ public class FieldWireCompatibilityTest {
 
     @Test
     public void fieldViewsAndResultsSurviveTheStrictCodec() {
-        ModeWireCodec codec = new ModeWireCodec();
+        WireCodec codec = new WireCodec();
         FieldRules rules = sampleRules();
         FieldLivePose police = aimPose(-6, 4, Math.PI);
         FieldLivePose thief = pose(6, 4);
@@ -69,7 +69,7 @@ public class FieldWireCompatibilityTest {
         roundTrip(codec, engine.viewFor(THIEF_ID), 10);
     }
 
-    private static void roundTrip(ModeWireCodec codec, FieldPlayerView view, long seq) {
+    private static void roundTrip(WireCodec codec, FieldPlayerView view, long seq) {
         FieldSnapshot snapshot = new FieldSnapshot(1_000L, 0L, view);
         String text = codec.encodeServer("FIELD_SNAPSHOT", seq, null, view.matchId(), snapshot);
         FieldSnapshot decoded = codec.body(codec.decodeServer(text), FieldSnapshot.class);

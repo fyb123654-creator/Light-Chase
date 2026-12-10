@@ -4,28 +4,28 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.lightchase.contracts.ClientGateway;
 import com.lightchase.contracts.ConnectionOptions;
 import com.lightchase.contracts.ConnectionStatus;
 import com.lightchase.contracts.GatewayError;
-import com.lightchase.contracts.GatewayListener;
 import com.lightchase.contracts.InputFrame;
 import com.lightchase.contracts.Role;
 import com.lightchase.contracts.RoomPhase;
-import com.lightchase.contracts.RoomPlayer;
-import com.lightchase.contracts.RoomState;
 import com.lightchase.contracts.SessionInfo;
 import com.lightchase.contracts.field.ConfirmFieldSetup;
 import com.lightchase.contracts.field.FieldDrawPreview;
+import com.lightchase.contracts.field.FieldGeometry;
 import com.lightchase.contracts.field.FieldIntentFrame;
+import com.lightchase.contracts.field.FieldMap;
 import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeGateway;
-import com.lightchase.contracts.field.ModeGatewayListener;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.GameGateway;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.data.DataFiles;
+import com.lightchase.data.FieldDataFiles;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.Test;
@@ -38,61 +38,14 @@ public class ConnectFlowTest {
 
     private static final float DT = 1f / 60f;
 
-    private static final class StubClassicGateway implements ClientGateway {
+    private static final class StubGateway implements GameGateway {
         int connectCalls;
         int closeCalls;
         boolean closed;
-        GatewayListener listener;
+        GameGatewayListener listener;
         ConnectionOptions lastOptions;
 
-        @Override public void connect(ConnectionOptions options, GatewayListener listener) {
-            connectCalls++;
-            closed = false;
-            lastOptions = options;
-            this.listener = listener;
-            listener.onConnection(new ConnectionStatus(ConnectionStates.CONNECTING, null));
-        }
-
-        void completeJoin(DataFiles data) {
-            listener.onConnection(new ConnectionStatus(ConnectionStates.HANDSHAKING, null));
-            listener.onSession(new SessionInfo("s-1", "p-1"));
-            listener.onConnection(new ConnectionStatus(ConnectionStates.JOINING, null));
-            listener.onConnection(new ConnectionStatus(ConnectionStates.CONNECTED, null));
-            listener.onRoom(new RoomState(
-                    lastOptions.roomId, 1L, RoomPhase.LOBBY, data.map.mapId,
-                    data.mapHash, data.configHash, null, 0,
-                    List.of(new RoomPlayer("p-1", null, false, ConnectionStates.CONNECTED, false))));
-        }
-
-        @Override public void selectRole(Role role) { }
-        @Override public void setReady(boolean ready) { }
-        @Override public void submitInput(InputFrame frame) { }
-        @Override public void returnToLobby() { }
-        @Override public void leaveRoom() {
-            close();
-        }
-        @Override public void background() {
-            close();
-        }
-        @Override public void close() {
-            closeCalls++;
-            if (closed) return;
-            closed = true;
-            if (listener != null) {
-                listener.onSession(null);
-                listener.onConnection(new ConnectionStatus(ConnectionStates.CLOSED, "closed"));
-            }
-        }
-    }
-
-    private static final class StubModeGateway implements ModeGateway {
-        int connectCalls;
-        int closeCalls;
-        boolean closed;
-        ModeGatewayListener listener;
-        ConnectionOptions lastOptions;
-
-        @Override public void connect(ConnectionOptions options, ModeGatewayListener listener) {
+        @Override public void connect(ConnectionOptions options, GameGatewayListener listener) {
             connectCalls++;
             closed = false;
             lastOptions = options;
@@ -105,10 +58,10 @@ public class ConnectFlowTest {
             listener.onSession(new SessionInfo("s-field-1", "p-field-1"));
             listener.onConnection(new ConnectionStatus(ConnectionStates.JOINING, null));
             listener.onConnection(new ConnectionStatus(ConnectionStates.CONNECTED, null));
-            listener.onRoom(new ModeRoomState(
-                    lastOptions.roomId, 1L, RoomPhase.LOBBY, GameMode.FIELD, "p-field-1",
+            listener.onRoom(new RoomSnapshot(
+                    lastOptions.roomId, 1L, RoomPhase.LOBBY, lastOptions.gameMode, "p-field-1",
                     1L, 0L, data.map.mapId, data.mapHash, data.configHash, null, null, null, 0,
-                    List.of(new ModeRoomPlayer(
+                    List.of(new RoomMember(
                             "p-field-1", null, false, ConnectionStates.CONNECTED, false, null))));
         }
 
@@ -121,7 +74,7 @@ public class ConnectFlowTest {
         @Override public void setReady(boolean ready) { }
         @Override public void submitFieldPose(FieldPoseFrame frame) { }
         @Override public void submitFieldIntent(FieldIntentFrame frame) { }
-        @Override public void submitClassicInput(InputFrame frame) { }
+        @Override public void submitInput(InputFrame frame) { }
         @Override public void returnToLobby() { }
         @Override public void leaveRoom() {
             close();
@@ -149,9 +102,9 @@ public class ConnectFlowTest {
     @Test
     public void repeatedConnectTapsInClassicLanShowAlreadyConnectedWithoutBreakingFirstSession() {
         DataFiles data = DataFiles.bundled();
-        List<StubClassicGateway> created = new ArrayList<>();
+        List<StubGateway> created = new ArrayList<>();
         LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> {
-            StubClassicGateway gw = new StubClassicGateway();
+            StubGateway gw = new StubGateway();
             created.add(gw);
             return gw;
         }, null);
@@ -161,7 +114,7 @@ public class ConnectFlowTest {
         app.tapConnectForTest();
         stepFrames(app, 14);
         assertEquals(1, created.size());
-        StubClassicGateway first = created.get(0);
+        StubGateway first = created.get(0);
         assertEquals(1, first.connectCalls);
         assertEquals(ConnectionStates.CONNECTING, app.connectionStateForTest());
 
@@ -188,18 +141,18 @@ public class ConnectFlowTest {
     @Test
     public void repeatedConnectTapsInFieldLanStillEnterLobbyAndAllowReconnectAfterLeaving() {
         DataFiles data = DataFiles.bundled();
-        List<StubModeGateway> created = new ArrayList<>();
-        LightChaseApp app = new LightChaseApp(new FakeGateway(), StubClassicGateway::new, null, () -> {
-            StubModeGateway gw = new StubModeGateway();
+        List<StubGateway> created = new ArrayList<>();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> {
+            StubGateway gw = new StubGateway();
             created.add(gw);
             return gw;
-        });
+        }, null);
         app.configureForTest(data, true, true);
 
         app.tapConnectForTest();
         stepFrames(app, 14);
         assertEquals(1, created.size());
-        StubModeGateway first = created.get(0);
+        StubGateway first = created.get(0);
         assertEquals(ConnectionStates.CONNECTING, app.connectionStateForTest());
 
         // Repeated taps report ALREADY_CONNECTED while leaving the first connection intact.
@@ -228,7 +181,7 @@ public class ConnectFlowTest {
         app.tapConnectForTest();
         stepFrames(app, 14);
         assertEquals(2, created.size());
-        StubModeGateway second = created.get(1);
+        StubGateway second = created.get(1);
         second.completeJoin(data);
         stepFrames(app, 130);
         assertEquals("LOBBY", app.shownPageForTest());
@@ -237,21 +190,15 @@ public class ConnectFlowTest {
     @Test
     public void switchingModeOrGameWhileConnectingAllowsImmediateReconnect() {
         DataFiles data = DataFiles.bundled();
-        List<StubClassicGateway> classicCreated = new ArrayList<>();
-        List<StubModeGateway> fieldCreated = new ArrayList<>();
+        List<StubGateway> classicCreated = new ArrayList<>();
         LightChaseApp app = new LightChaseApp(
                 new FakeGateway(),
                 () -> {
-                    StubClassicGateway gw = new StubClassicGateway();
+                    StubGateway gw = new StubGateway();
                     classicCreated.add(gw);
                     return gw;
                 },
-                null,
-                () -> {
-                    StubModeGateway gw = new StubModeGateway();
-                    fieldCreated.add(gw);
-                    return gw;
-                });
+                null);
         app.configureForTest(data, true, false);
 
         app.tapConnectForTest();
@@ -266,8 +213,10 @@ public class ConnectFlowTest {
 
         app.tapConnectForTest();
         stepFrames(app, 14);
-        assertEquals(1, fieldCreated.size());
-        fieldCreated.get(0).completeJoin(data);
+        assertEquals(2, classicCreated.size());
+        assertEquals(GameMode.CLASSIC, classicCreated.get(0).lastOptions.gameMode);
+        assertEquals(GameMode.FIELD, classicCreated.get(1).lastOptions.gameMode);
+        classicCreated.get(1).completeJoin(data);
         stepFrames(app, 110);
         assertEquals("LOBBY", app.shownPageForTest());
     }
@@ -275,9 +224,9 @@ public class ConnectFlowTest {
     @Test
     public void recoverableJoinOrAddressErrorWhileConnectingDoesNotLockOutFutureConnects() {
         DataFiles data = DataFiles.bundled();
-        List<StubClassicGateway> classicCreated = new ArrayList<>();
+        List<StubGateway> classicCreated = new ArrayList<>();
         LightChaseApp classicApp = new LightChaseApp(new FakeGateway(), () -> {
-            StubClassicGateway gw = new StubClassicGateway();
+            StubGateway gw = new StubGateway();
             classicCreated.add(gw);
             return gw;
         }, null);
@@ -286,7 +235,7 @@ public class ConnectFlowTest {
         classicApp.tapConnectForTest();
         stepFrames(classicApp, 14);
         assertEquals(1, classicCreated.size());
-        StubClassicGateway firstClassic = classicCreated.get(0);
+        StubGateway firstClassic = classicCreated.get(0);
         firstClassic.listener.onConnection(new ConnectionStatus(ConnectionStates.JOINING, null));
         // Server rejects join with a non-fatal (recoverable=true) ROOM_BUSY / ROOM_FULL error.
         firstClassic.listener.onError(new GatewayError("ROOM_BUSY", "Room is not in the lobby", true, "r-2"));
@@ -304,12 +253,12 @@ public class ConnectFlowTest {
         assertEquals("LOBBY", classicApp.shownPageForTest());
 
         // Same recovery check for Field V2 transport on CONNECTION_LOST.
-        List<StubModeGateway> fieldCreated = new ArrayList<>();
-        LightChaseApp fieldApp = new LightChaseApp(new FakeGateway(), StubClassicGateway::new, null, () -> {
-            StubModeGateway gw = new StubModeGateway();
+        List<StubGateway> fieldCreated = new ArrayList<>();
+        LightChaseApp fieldApp = new LightChaseApp(new FakeGateway(), () -> {
+            StubGateway gw = new StubGateway();
             fieldCreated.add(gw);
             return gw;
-        });
+        }, null);
         fieldApp.configureForTest(data, true, true);
 
         fieldApp.tapConnectForTest();
@@ -326,6 +275,49 @@ public class ConnectFlowTest {
         fieldCreated.get(1).completeJoin(data);
         stepFrames(fieldApp, 35);
         assertEquals("LOBBY", fieldApp.shownPageForTest());
+    }
+
+    @Test
+    public void fieldRoomMovesFromDrawingThroughLobbyAndResultOnTheSameGateway() {
+        DataFiles data = DataFiles.bundled();
+        StubGateway gateway = new StubGateway();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
+        app.configureForTest(data, true, false);
+        app.tapConnectForTest();
+        stepFrames(app, 20);
+        gateway.completeJoin(data);
+
+        gateway.listener.onRoom(fieldRoom(data, 2, RoomPhase.LOBBY, FieldSetupStage.BOUNDARY_DRAWING, null));
+        stepFrames(app, 100);
+        assertEquals("FIELD", app.shownPageForTest());
+
+        FieldMap floor = new FieldMap(new FieldMapDraft(1, "test", List.of(), List.of(),
+                List.of(), List.of(), List.of()), "test-hash", new FieldGeometry(List.of()));
+        gateway.listener.onRoom(fieldRoom(data, 3, RoomPhase.LOBBY, FieldSetupStage.READY, floor));
+        stepFrames(app, 100);
+        assertEquals("LOBBY", app.shownPageForTest());
+
+        gateway.listener.onRoom(fieldRoom(data, 4, RoomPhase.RUNNING, FieldSetupStage.READY, floor));
+        stepFrames(app, 100);
+        assertEquals("FIELD", app.shownPageForTest());
+
+        gateway.listener.onRoom(fieldRoom(data, 5, RoomPhase.FINISHED, FieldSetupStage.READY, floor));
+        stepFrames(app, 100);
+        assertEquals("RESULT", app.shownPageForTest());
+
+        gateway.listener.onRoom(fieldRoom(data, 6, RoomPhase.LOBBY, FieldSetupStage.NONE, null));
+        stepFrames(app, 100);
+        assertEquals("LOBBY", app.shownPageForTest());
+        assertEquals(1, gateway.connectCalls);
+    }
+
+    private static RoomSnapshot fieldRoom(DataFiles data, long revision, RoomPhase phase,
+                                          FieldSetupStage setup, FieldMap floor) {
+        return new RoomSnapshot("DEMO", revision, phase, GameMode.FIELD, "p-field-1", 1, revision,
+                data.map.mapId, data.mapHash, data.configHash, floor, FieldDataFiles.bundledRules(),
+                phase == RoomPhase.LOBBY ? null : "field-round", 0,
+                List.of(new RoomMember("p-field-1", Role.POLICE, false, ConnectionStates.CONNECTED, false, null)),
+                setup, setup == FieldSetupStage.NONE ? null : "p-field-1");
     }
 
     @Test

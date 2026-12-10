@@ -1,8 +1,8 @@
-package com.lightchase.contracts.field;
+package com.lightchase.contracts;
 
-import com.lightchase.contracts.Role;
+import com.lightchase.contracts.field.FieldReady;
 
-public record ModeRoomPlayer(
+public record RoomMember(
         String playerId,
         Role role,
         boolean ready,

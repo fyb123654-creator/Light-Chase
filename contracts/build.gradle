@@ -1,1 +1,1 @@
-plugins { id 'java-library' }
+plugins { id 'java-library'; id 'java-test-fixtures' }

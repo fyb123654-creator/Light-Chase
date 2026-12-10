@@ -1,5 +1,20 @@
 # main × v3 架构迁移交接
 
+## 集成进展
+
+- Phase 3B 已统一为协议 v5。两种模式通过 `WireCodec` 处理同一包络，房间广播使用 `RoomSnapshot`，经典输入和 FIELD 位姿继续按当前房间模式分发。首次创建房间时可以指定模式，加入已有房间时由服务器返回当前模式。
+- Phase 4 的 Android 联机路径共用 `WebSocketClientGateway` 和一套连接、房间与结算状态。场地绘制、双端确认和 Android ARCore 位姿源继续使用现有实现。
+- Phase 5 的生产服务端只从 `:server:run` 启动。旧 FIELD 引擎及旧经典房间投影仅用于测试对照。FIELD 保留专用位姿和意图租约调度，与 CLASSIC 一起进入共享规则核心。
+
+### 2026-12-10 验收
+
+- `checkJvm`、`:app:assembleDebug`、`:app:lintDebug` 和 FIELD JSON 样例校验均通过。JVM 联机回归覆盖 CLASSIC 抓捕、撤离、5400 tick 超时和重赛，以及 FIELD 场地流程和对局结算。
+- 双 Android 模拟器完成 CLASSIC 抓捕、结算和双方返回大厅。FIELD 使用手动位姿回退，完成矩形边界与一面墙的绘制、同伴预览与逐阶段确认、地图发布、二次准备、三次标记结算及双方返回大厅。两人再次准备后进入新的边界绘制流程。
+- FIELD 复测修复了边界描点混入初始定位、墙体收笔误要求闭合、确认阶段丢失预览和 FIELD 页面无法退出的情况。
+- ARCore 真机定位、实地步行描绘和双真机联机仍待设备验收。
+
+以下保留 `e2a271a` 阶段交接记录。当前协议与操作见 [v5 房间与网络协议](../field-chase/02_B_房间网络与协议.md) 和 [联调与验收](../field-chase/05_联调与验收.md)。
+
 - 交接日期：2026-12-09
 - 当前分支：`integration/v3-architecture`
 - 当前提交：`e2a271a`

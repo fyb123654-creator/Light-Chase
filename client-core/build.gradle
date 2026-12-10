@@ -1,6 +1,7 @@
 plugins { id 'java-library' }
 dependencies {
     api project(':contracts')
+    testImplementation testFixtures(project(':contracts'))
     implementation project(':game-data')
     // Offline demo only: it drives the shared rules engine instead of a second implementation of
     // the same rules. The online path never touches it - the client only ever sees PlayerView.

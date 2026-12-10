@@ -9,7 +9,7 @@
 | [submit-map.json](submit-map.json) / [room-running.json](room-running.json) | 包络。发布请求与最终锁定房间；中间省略 ACK、选角、就绪、倒计时；不是连续回放 |
 | [pose-police.json](pose-police.json) / [pose-lost.json](pose-lost.json) / [intent-held.json](intent-held.json) | 包络，C→B 输入，模拟新鲜定位、跟踪丢失和按住 |
 | [snapshot-police-wall.json](snapshot-police-wall.json) / [snapshot-thief-wall.json](snapshot-thief-wall.json) | 包络，B→C。同一时间两条独立连接的角色视图：隔墙读条是 0；小偷仍收到警察图标 |
-| [snapshot-thief-no-blip.json](snapshot-thief-no-blip.json) / [game-over-timeout.json](game-over-timeout.json) | 包络，B→C。先清角色图标，再单独测试过 5400 tick 的实地结算，不是相邻真实帧 |
+| [snapshot-thief-no-blip.json](snapshot-thief-no-blip.json) / [game-over-timeout.json](game-over-timeout.json) | 包络，B→C。先清角色图标，再单独测试 7200 tick 的实地超时结算，不是相邻真实帧 |
 
 ## 哈希向量
 

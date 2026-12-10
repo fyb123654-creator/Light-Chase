@@ -152,8 +152,8 @@ public class GatewayHandshakeContractTest {
         assertTrue("Identity must exist before automatic JOIN_ROOM", events.contains("SESSION"));
         connection.send(codec.encode("ACK", ackSeq, join.requestId, null, Map.of("action", "JOIN_ROOM")));
         connection.send(codec.encode("ROOM_STATE", roomSeq, null, null,
-                new RoomState("TEST", 1, RoomPhase.LOBBY, "test-room", "map", "config", null, 0,
-                        Collections.singletonList(new RoomPlayer("me", null, false, "CONNECTED", false)))));
+                ProtocolContractTest.classicRoom(new RoomState("TEST", 1, RoomPhase.LOBBY, "test-room", "map", "config", null, 0,
+                        Collections.singletonList(new RoomPlayer("me", null, false, "CONNECTED", false))))));
         state("CONNECTED");
         // onRoom follows the connection callback under the gateway lock.
         synchronized (gateway) { assertTrue(events.contains("ROOM")); }

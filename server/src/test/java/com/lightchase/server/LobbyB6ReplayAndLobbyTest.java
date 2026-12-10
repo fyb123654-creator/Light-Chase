@@ -208,7 +208,7 @@ public class LobbyB6ReplayAndLobbyTest {
     }
 
     private RoomState room(Peer peer) {
-        return codec.body(take(peer, "ROOM_STATE"), RoomState.class);
+        return RoomState.from(codec.body(take(peer, "ROOM_STATE"), RoomSnapshot.class));
     }
 
     private static Map<String, Object> fields(Object... pairs) {

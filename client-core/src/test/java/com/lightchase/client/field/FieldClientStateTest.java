@@ -20,7 +20,7 @@ import com.lightchase.contracts.field.FieldTarget;
 import com.lightchase.contracts.field.FieldThief;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.InteractionType;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PoliceBlip;
 import com.lightchase.contracts.field.PoseStatus;
@@ -34,8 +34,8 @@ public class FieldClientStateTest {
 
     private static final String MATCH = "m-field-1";
 
-    private static ModeRoomState room(GameMode mode, long fieldRevision, String matchId, String host) {
-        return new ModeRoomState("R1", 3, RoomPhase.RUNNING, mode, host, 1, fieldRevision,
+    private static RoomSnapshot room(GameMode mode, long fieldRevision, String matchId, String host) {
+        return new RoomSnapshot("R1", 3, RoomPhase.RUNNING, mode, host, 1, fieldRevision,
                 "classic", "h1", "h2", null, rules(), matchId, 0, List.of());
     }
 

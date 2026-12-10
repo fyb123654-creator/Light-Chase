@@ -43,7 +43,7 @@ final class V1MatchEngine implements MatchEngine {
         state.tick = input.tick;
         boolean beforePoliceSeesThief = state.policeSeesThief;
         boolean beforeThiefSeesPolice = state.thiefSeesPolice;
-        Protection beforeProtection = state.protection;
+        Protection beforeProtection = state.protectionTracker.protection();
         state.refreshProtection(state.tick);
         state.move(plan);
         state.updateLight();
@@ -57,7 +57,7 @@ final class V1MatchEngine implements MatchEngine {
         boolean visibilityChanged = state.tick == 1 || state.result != null
                 || beforePoliceSeesThief != state.policeSeesThief
                 || beforeThiefSeesPolice != state.thiefSeesPolice
-                || beforeProtection != state.protection;
+                || beforeProtection != state.protectionTracker.protection();
         return new StepResult(state.tick, visibilityChanged, state.result != null, state.result);
     }
 

@@ -22,14 +22,13 @@ import com.lightchase.contracts.field.FieldStepInput;
 import com.lightchase.contracts.field.FieldStepResult;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.field.MaterialOrigin;
-import com.lightchase.contracts.field.ModeProtocol;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.Protocol;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PoseStatus;
 import com.lightchase.data.DataFiles;
 import com.lightchase.network.FieldMapCanonicalizer;
-import com.lightchase.network.ModeWireCodec;
 import com.lightchase.network.WireCodec;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -56,7 +55,7 @@ public class ModeRoomServerTest {
     private LobbyServer server;
 
     private static final class RawModeClient {
-        final ModeWireCodec codec = new ModeWireCodec();
+        final WireCodec codec = new WireCodec();
         final BlockingQueue<WireCodec.Message> inbound = new LinkedBlockingQueue<>();
         final WebSocketClient ws;
         long seq;
@@ -151,7 +150,7 @@ public class ModeRoomServerTest {
         }
     }
 
-    private ModeRoomState helloAndJoin(RawModeClient client, String roomId) throws Exception {
+    private RoomSnapshot helloAndJoin(RawModeClient client, String roomId) throws Exception {
         client.sendControl("HELLO", null, Map.of(
                 "clientBuild", "test",
                 "mapHash", classicData.mapHash,
@@ -159,7 +158,7 @@ public class ModeRoomServerTest {
         assertEquals("WELCOME", client.awaitType("WELCOME").type);
         client.sendControl("JOIN_ROOM", null, Map.of("roomId", roomId));
         assertEquals("ACK", client.awaitType("ACK").type);
-        return client.codec.body(client.awaitType("ROOM_STATE"), ModeRoomState.class);
+        return client.codec.body(client.awaitType("ROOM_STATE"), RoomSnapshot.class);
     }
 
     @Test
@@ -182,11 +181,11 @@ public class ModeRoomServerTest {
         RawModeClient host = new RawModeClient(server.getPort());
         RawModeClient guest = new RawModeClient(server.getPort());
         try {
-            ModeRoomState hostJoined = helloAndJoin(host, "F1");
+            RoomSnapshot hostJoined = helloAndJoin(host, "F1");
             assertEquals(GameMode.CLASSIC, hostJoined.mode());
             assertEquals(hostJoined.players().get(0).playerId(), hostJoined.hostPlayerId());
 
-            ModeRoomState guestJoined = helloAndJoin(guest, "F1");
+            RoomSnapshot guestJoined = helloAndJoin(guest, "F1");
             assertEquals(hostJoined.hostPlayerId(), guestJoined.hostPlayerId());
             host.awaitType("ROOM_STATE"); // drain broadcast for guest join
 
@@ -198,7 +197,7 @@ public class ModeRoomServerTest {
             // Host switches to FIELD.
             host.sendControl("SET_MODE", null, Map.of("mode", "FIELD"));
             assertEquals("ACK", host.awaitType("ACK").type);
-            ModeRoomState fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             assertEquals(GameMode.FIELD, fieldLobby.mode());
             assertEquals(1L, fieldLobby.modeRevision());
             assertEquals(1L, fieldLobby.fieldRevision());
@@ -210,26 +209,26 @@ public class ModeRoomServerTest {
                     1, "REJECT_ME", sampleDraft.boundary(), sampleDraft.walls(),
                     sampleDraft.starts(), sampleDraft.materials(), sampleDraft.exits());
             host.sendControl("SUBMIT_FIELD_MAP", null,
-                    new ModeWireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), invalidDraft));
+                    new WireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), invalidDraft));
             WireCodec.Message invalidMapErr = host.awaitType("ERROR");
             assertEquals("INVALID_FIELD_MAP", invalidMapErr.body.get("code").getAsString());
             assertTrue(invalidMapErr.body.get("message").getAsString().contains("walls[0].doors[1]"));
 
             // Stale baseFieldRevision rejected.
             host.sendControl("SUBMIT_FIELD_MAP", null,
-                    new ModeWireCodec.SubmitFieldMapBody(0L, sampleDraft));
+                    new WireCodec.SubmitFieldMapBody(0L, sampleDraft));
             assertEquals("STALE_FIELD_MAP", host.awaitType("ERROR").body.get("code").getAsString());
 
             // Guest cannot submit map even if valid.
             guest.sendControl("SUBMIT_FIELD_MAP", null,
-                    new ModeWireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), sampleDraft));
+                    new WireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), sampleDraft));
             assertEquals("NOT_ROOM_HOST", guest.awaitType("ERROR").body.get("code").getAsString());
 
             // Host submits valid map -> both get canonical map + SHA-256 hash.
             String mapReq = host.sendControl("SUBMIT_FIELD_MAP", null,
-                    new ModeWireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), sampleDraft));
+                    new WireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), sampleDraft));
             assertEquals("ACK", host.awaitType("ACK").type);
-            ModeRoomState withMap = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot withMap = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             assertEquals(2L, withMap.fieldRevision());
             assertNotNull(withMap.fieldMap());
             assertEquals(DEMO_HASH, withMap.fieldMap().mapHash());
@@ -238,7 +237,7 @@ public class ModeRoomServerTest {
 
             // Duplicate requestId for SUBMIT_FIELD_MAP replays ACK without advancing fieldRevision.
             host.ws.send(host.codec.encodeClient("SUBMIT_FIELD_MAP", ++host.seq, mapReq, null,
-                    new ModeWireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), sampleDraft)));
+                    new WireCodec.SubmitFieldMapBody(fieldLobby.fieldRevision(), sampleDraft)));
             assertEquals("ACK", host.awaitType("ACK").type);
             assertEquals(0, host.inbound.size());
 
@@ -253,7 +252,7 @@ public class ModeRoomServerTest {
             clearRole.put("role", null);
             host.sendControl("SELECT_ROLE", null, clearRole);
             assertEquals("ACK", host.awaitType("ACK").type);
-            ModeRoomState clearedHost = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot clearedHost = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             guest.awaitType("ROOM_STATE");
             assertNull(clearedHost.players().get(0).role());
             assertNull(clearedHost.players().get(0).fieldReady());
@@ -266,8 +265,8 @@ public class ModeRoomServerTest {
             guest.sendControl("SELECT_ROLE", null, Map.of("role", "THIEF"));
             assertEquals("ACK", guest.awaitType("ACK").type);
             host.awaitType("ROOM_STATE");
-            ModeRoomState rolesAssigned = guest.codec.body(guest.awaitType("ROOM_STATE"), ModeRoomState.class);
-            for (ModeRoomPlayer p : rolesAssigned.players()) {
+            RoomSnapshot rolesAssigned = guest.codec.body(guest.awaitType("ROOM_STATE"), RoomSnapshot.class);
+            for (RoomMember p : rolesAssigned.players()) {
                 assertNotNull(p.fieldReady());
                 assertEquals(PoseStatus.NO_POSE, p.fieldReady().poseStatus());
             }
@@ -297,7 +296,7 @@ public class ModeRoomServerTest {
 
             guest.sendControl("SET_READY", null, Map.of("ready", true));
             assertEquals("ACK", guest.awaitType("ACK").type);
-            ModeRoomState countdown = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot countdown = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             assertEquals(RoomPhase.COUNTDOWN, countdown.phase());
             guest.awaitType("ROOM_STATE");
 
@@ -305,11 +304,11 @@ public class ModeRoomServerTest {
             clock.addAndGet(500L);
             server.checkTimeouts().get(3, TimeUnit.SECONDS);
 
-            ModeRoomState cancelled = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot cancelled = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             assertEquals(RoomPhase.LOBBY, cancelled.phase());
             assertNotNull(cancelled.fieldMap());
             assertEquals(2L, cancelled.fieldRevision());
-            for (ModeRoomPlayer p : cancelled.players()) {
+            for (RoomMember p : cancelled.players()) {
                 assertFalse(p.ready());
                 assertEquals(PoseStatus.STALE, p.fieldReady().poseStatus());
             }
@@ -320,7 +319,7 @@ public class ModeRoomServerTest {
             clock.addAndGet(20L);
             server.checkTimeouts().get(3, TimeUnit.SECONDS);
 
-            ModeRoomState afterHostLeft = guest.codec.body(guest.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot afterHostLeft = guest.codec.body(guest.awaitType("ROOM_STATE"), RoomSnapshot.class);
             assertEquals(1, afterHostLeft.players().size());
             assertEquals(afterHostLeft.players().get(0).playerId(), afterHostLeft.hostPlayerId());
             assertNull(afterHostLeft.fieldMap());
@@ -336,18 +335,18 @@ public class ModeRoomServerTest {
         RawModeClient host = new RawModeClient(server.getPort());
         RawModeClient guest = new RawModeClient(server.getPort());
         try {
-            ModeRoomState hostJoined = helloAndJoin(host, "F2");
-            ModeRoomState guestJoined = helloAndJoin(guest, "F2");
+            RoomSnapshot hostJoined = helloAndJoin(host, "F2");
+            RoomSnapshot guestJoined = helloAndJoin(guest, "F2");
             host.awaitType("ROOM_STATE");
             String hostId = hostJoined.hostPlayerId();
             String guestId = guestJoined.players().stream()
-                    .map(ModeRoomPlayer::playerId)
+                    .map(RoomMember::playerId)
                     .filter(id -> !id.equals(hostId))
                     .findFirst().orElseThrow();
 
             host.sendControl("SET_MODE", null, Map.of("mode", "FIELD"));
             assertEquals("ACK", host.awaitType("ACK").type);
-            ModeRoomState fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             guest.awaitType("ROOM_STATE");
             assertEquals(FieldSetupStage.NONE, fieldLobby.setupStage());
 
@@ -366,7 +365,7 @@ public class ModeRoomServerTest {
             guest.awaitType("ROOM_STATE");
             guest.sendControl("SET_READY", null, Map.of("ready", true));
             assertEquals("ACK", guest.awaitType("ACK").type);
-            fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            fieldLobby = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             guest.awaitType("ROOM_STATE");
 
             assertEquals(FieldSetupStage.BOUNDARY_DRAWING, fieldLobby.setupStage());
@@ -411,7 +410,7 @@ public class ModeRoomServerTest {
 
             drawer.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "BOUNDARY"));
             assertEquals("ACK", drawer.awaitType("ACK").type);
-            ModeRoomState confirming = drawer.codec.body(drawer.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot confirming = drawer.codec.body(drawer.awaitType("ROOM_STATE"), RoomSnapshot.class);
             assertEquals(FieldSetupStage.BOUNDARY_CONFIRMING, confirming.setupStage());
             other.awaitType("ROOM_STATE");
 
@@ -420,7 +419,7 @@ public class ModeRoomServerTest {
             server.checkTimeouts().get(3, TimeUnit.SECONDS);
 
             // Both receive updated health/fallback state (suspect falls back to BOUNDARY_DRAWING and clears preview).
-            ModeRoomState fallbackRoom = null;
+            RoomSnapshot fallbackRoom = null;
             boolean sawClearPreview = false;
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             while (System.nanoTime() < until && (fallbackRoom == null || !sawClearPreview)) {
@@ -430,7 +429,7 @@ public class ModeRoomServerTest {
                     FieldDrawPreview p = other.codec.body(m, FieldDrawPreview.class);
                     if (p.trail().isEmpty()) sawClearPreview = true;
                 } else if ("ROOM_STATE".equals(m.type)) {
-                    ModeRoomState candidate = other.codec.body(m, ModeRoomState.class);
+                    RoomSnapshot candidate = other.codec.body(m, RoomSnapshot.class);
                     if (candidate.setupStage() == FieldSetupStage.BOUNDARY_DRAWING) {
                         fallbackRoom = candidate;
                     }
@@ -444,9 +443,9 @@ public class ModeRoomServerTest {
             drawer.close();
             clock.addAndGet(20L);
             server.checkTimeouts().get(3, TimeUnit.SECONDS);
-            ModeRoomState afterLeave = null;
+            RoomSnapshot afterLeave = null;
             for (int i = 0; i < 6; i++) {
-                ModeRoomState s = other.codec.body(other.awaitType("ROOM_STATE"), ModeRoomState.class);
+                RoomSnapshot s = other.codec.body(other.awaitType("ROOM_STATE"), RoomSnapshot.class);
                 if (s.players().size() == 1) {
                     afterLeave = s;
                     break;
@@ -513,11 +512,11 @@ public class ModeRoomServerTest {
 
             guest.sendControl("CONFIRM_FIELD_SETUP", null, Map.of("stage", "WALL"));
             assertEquals("ACK", guest.awaitType("ACK").type);
-            ModeRoomState setupReady = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+            RoomSnapshot setupReady = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
             guest.awaitType("ROOM_STATE");
             assertEquals(FieldSetupStage.READY, setupReady.setupStage());
             assertNull(setupReady.fieldMap());
-            for (ModeRoomPlayer p : setupReady.players()) {
+            for (RoomMember p : setupReady.players()) {
                 assertFalse("First ready should clear once drawing setup finishes", p.ready());
             }
 
@@ -526,9 +525,9 @@ public class ModeRoomServerTest {
             clock.addAndGet(20L);
             server.checkTimeouts().get(3, TimeUnit.SECONDS);
 
-            ModeRoomState afterGuestLeft = null;
+            RoomSnapshot afterGuestLeft = null;
             for (int i = 0; i < 6; i++) {
-                ModeRoomState s = host.codec.body(host.awaitType("ROOM_STATE"), ModeRoomState.class);
+                RoomSnapshot s = host.codec.body(host.awaitType("ROOM_STATE"), RoomSnapshot.class);
                 if (s.players().size() == 1) {
                     afterGuestLeft = s;
                     break;

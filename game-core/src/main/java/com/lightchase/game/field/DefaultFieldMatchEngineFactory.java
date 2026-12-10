@@ -9,14 +9,7 @@ import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.game.FieldMatchEngineAdapter;
 import java.util.Objects;
 
-/**
- * A-side entry point for a field match. The v3 server loads this reflectively, so it is public
- * with a public no-argument constructor.
- *
- * <p>Since Phase 2B2 the returned engine is {@link FieldMatchEngineAdapter}: the shared
- * {@code MatchState}/{@code FieldMatchDriver} own the field rules and this factory keeps the
- * legacy {@code FieldMatchState} only as a parity reference in the game-core tests.
- */
+/** Creates the FIELD adapter over the shared match rules. */
 public final class DefaultFieldMatchEngineFactory implements FieldMatchEngineFactory {
 
     public DefaultFieldMatchEngineFactory() {

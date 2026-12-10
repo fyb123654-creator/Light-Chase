@@ -54,9 +54,9 @@ public class GatewayRoomStateTest {
         rejectLobby(v -> v.getAsJsonArray("players").get(0).getAsJsonObject().addProperty("ready", true), 10);
     }
     @Test public void wrongRoomIsRejected() throws Exception { rejectLobby(v -> v.addProperty("roomId", "OTHER"), 11); }
-    @Test public void wrongMapHashIsRejected() throws Exception { rejectLobby(v -> v.addProperty("mapHash", "wrong"), 11); }
-    @Test public void wrongConfigHashIsRejected() throws Exception { rejectLobby(v -> v.addProperty("configHash", "wrong"), 11); }
-    @Test public void mapIdCannotChangeWithinConnection() throws Exception { rejectLobby(v -> v.addProperty("mapId", "other-map"), 11); }
+    @Test public void wrongMapHashIsRejected() throws Exception { rejectLobby(v -> v.addProperty("classicMapHash", "wrong"), 11); }
+    @Test public void wrongConfigHashIsRejected() throws Exception { rejectLobby(v -> v.addProperty("classicConfigHash", "wrong"), 11); }
+    @Test public void mapIdCannotChangeWithinConnection() throws Exception { rejectLobby(v -> v.addProperty("classicMapId", "other-map"), 11); }
     @Test public void duplicateMembersAreRejected() throws Exception {
         rejectLobby(v -> v.getAsJsonArray("players").get(1).getAsJsonObject().addProperty("playerId", "p-1"), 11);
     }
@@ -232,7 +232,7 @@ public class GatewayRoomStateTest {
                 phase == RoomPhase.COUNTDOWN ? 3000 : 0, Arrays.asList(
                 new RoomPlayer("p-1", selfRole, ready, "CONNECTED", false),
                 new RoomPlayer("p-2", selfRole == Role.POLICE ? Role.THIEF : Role.POLICE, ready, "CONNECTED", false)));
-        return codec.decode(codec.encode("ROOM_STATE", 1, null, null, state)).body;
+        return codec.decodeFrame(codec.encode("ROOM_STATE", 1, null, null, ProtocolContractTest.classicRoom(state))).body;
     }
     private void swapRoles(JsonObject state) {
         state.getAsJsonArray("players").get(0).getAsJsonObject().addProperty("role", "THIEF");

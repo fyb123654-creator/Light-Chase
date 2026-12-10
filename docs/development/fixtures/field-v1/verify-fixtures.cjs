@@ -144,7 +144,7 @@ const roomTypes = new Set(['SUBMIT_FIELD_MAP', 'ROOM_STATE']);
 for (const [file, type] of Object.entries(types)) {
     const frame = read(file);
     exact(frame, 'v type seq requestId matchId body');
-    assert.equal(frame.v, 3, file);
+    assert.equal(frame.v, 5, file);
     assert.equal(frame.type, type, file);
     assert.ok(Number.isSafeInteger(frame.seq) && frame.seq > 0, file);
     assert.equal(frame.matchId, roomTypes.has(type) ? null : room.matchId, file);

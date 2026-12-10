@@ -2,6 +2,7 @@ package com.lightchase.server;
 
 import com.google.gson.*;
 import com.lightchase.contracts.*;
+import com.lightchase.contracts.field.GameMode;
 import com.lightchase.network.WireCodec;
 import java.util.*;
 import java.util.function.Consumer;
@@ -25,8 +26,9 @@ public class HealthBroadcastFilterTest {
     @Test public void everyBusinessFieldStillReachesTheOriginalAssertions() {
         List<Consumer<JsonObject>> changes = Arrays.asList(
                 v -> v.addProperty("roomId", "OTHER"), v -> v.addProperty("phase", "FINISHED"),
-                v -> v.addProperty("mapId", "other"), v -> v.addProperty("mapHash", "other"),
-                v -> v.addProperty("configHash", "other"), v -> v.addProperty("matchId", "other"),
+                v -> v.addProperty("classicMapId", "other"), v -> v.addProperty("classicMapHash", "other"),
+                v -> v.addProperty("classicConfigHash", "other"), v -> v.addProperty("matchId", "other"),
+                v -> v.addProperty("mode", "FIELD"), v -> v.addProperty("fieldRevision", 1),
                 v -> v.addProperty("countdownRemainingMs", 2000), v -> v.getAsJsonArray("players").remove(1),
                 v -> self(v).addProperty("playerId", "other"), v -> self(v).addProperty("role", "THIEF"),
                 v -> self(v).addProperty("ready", false), v -> self(v).addProperty("returned", true));
@@ -39,10 +41,11 @@ public class HealthBroadcastFilterTest {
     }
     private JsonObject self(JsonObject body) { return body.getAsJsonArray("players").get(0).getAsJsonObject(); }
     private JsonObject body() {
-        RoomState state = new RoomState("TEST", 1, RoomPhase.RUNNING, "map", "hash", "config", "m-1", 0,
-                Arrays.asList(new RoomPlayer("p-1", Role.POLICE, true, "CONNECTED", false),
-                        new RoomPlayer("p-2", Role.THIEF, true, "CONNECTED", false)));
-        return codec.decode(codec.encode("ROOM_STATE", 1, null, null, state)).body;
+        RoomSnapshot state = new RoomSnapshot("TEST", 1, RoomPhase.RUNNING, GameMode.CLASSIC,
+                "p-1", 0, 0, "map", "hash", "config", null, null, "m-1", 0,
+                List.of(new RoomMember("p-1", Role.POLICE, true, "CONNECTED", false, null),
+                        new RoomMember("p-2", Role.THIEF, true, "CONNECTED", false, null)));
+        return codec.decodeFrame(codec.encode("ROOM_STATE", 1, null, null, state)).body;
     }
     private String wire(JsonObject body) { return codec.encode("ROOM_STATE", 1, null, null, body); }
 }

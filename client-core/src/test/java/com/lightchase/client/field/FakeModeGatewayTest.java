@@ -15,8 +15,8 @@ import com.lightchase.contracts.field.FieldIntentFrame;
 import com.lightchase.contracts.field.FieldMap;
 import com.lightchase.contracts.field.FieldPoseFrame;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeGatewayListener;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PointM;
 
 import org.junit.Test;
@@ -27,8 +27,8 @@ import java.util.List;
 /** The scripted room: it must publish a map once, keep revisions straight, and record intents. */
 public class FakeModeGatewayTest {
 
-    private static final class Recorder implements ModeGatewayListener {
-        ModeRoomState lastRoom;
+    private static final class Recorder implements GameGatewayListener {
+        RoomSnapshot lastRoom;
         ControlStatus lastControl;
         final List<String> order = new ArrayList<>();
 
@@ -42,7 +42,7 @@ public class FakeModeGatewayTest {
         @Override public void onConnection(com.lightchase.contracts.ConnectionStatus status) {
             order.add("connection:" + status.state);
         }
-        @Override public void onRoom(ModeRoomState room) {
+        @Override public void onRoom(RoomSnapshot room) {
             lastRoom = room;
             order.add("room:" + room.phase());
         }

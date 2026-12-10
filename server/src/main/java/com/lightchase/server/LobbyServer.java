@@ -17,14 +17,12 @@ import com.lightchase.contracts.field.FieldReady;
 import com.lightchase.contracts.field.FieldRules;
 import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeProtocol;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PoseStatus;
 import com.lightchase.data.DataFiles;
 import com.lightchase.game.V1EngineFactory;
 import com.lightchase.network.FieldMapCanonicalizer;
-import com.lightchase.network.ModeWireCodec;
 import com.lightchase.network.WireCodec;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
@@ -34,8 +32,6 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.java_websocket.WebSocket;
 import org.java_websocket.exceptions.WebsocketNotConnectedException;
 import org.java_websocket.handshake.ClientHandshake;
@@ -58,31 +54,6 @@ public final class LobbyServer extends WebSocketServer {
     private static final int MAX_PREVIEW_PER_SEC = 30;
     private static final long START_NS = System.nanoTime();
 
-    /**
-     * Wire protocol family, negotiated once per connection from the version field of its first
-     * well-formed frame. A session keeps its family for the whole connection, so the same server
-     * port can host legacy classic clients ({@link Protocol#VERSION} = 4) and dual/field clients
-     * ({@link ModeProtocol#VERSION} = 3) at the same time.
-     */
-    enum ProtocolFamily {
-        /** Legacy classic client: {@link Protocol#VERSION} envelopes, classic schemas and RoomState. */
-        CLASSIC(Protocol.VERSION),
-        /** Dual-mode field client: {@link ModeProtocol#VERSION} envelopes, mode schemas and ModeRoomState. */
-        MODE(ModeProtocol.VERSION);
-
-        final int version;
-
-        ProtocolFamily(int version) {
-            this.version = version;
-        }
-    }
-
-    /**
-     * Last-resort version sniff for a frame whose envelope failed strict decoding (for example a
-     * duplicate key). It only picks the error-reply encoding, never trusts a body.
-     */
-    private static final Pattern FRAME_VERSION = Pattern.compile("\"v\"\\s*:\\s*(\\d{1,9})");
-
     /** Only transport admission uses atomics; session/game state stays on the logic thread. */
     private static final class InboundAdmission {
         final AtomicInteger pending = new AtomicInteger();
@@ -103,13 +74,7 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     private final WireCodec codec = new WireCodec();
-    private final ModeWireCodec modeCodec = new ModeWireCodec();
-    /**
-     * True when this server also hosts FIELD rooms and accepts the MODE protocol family.
-     *
-     * <p>Legacy classic-only construction keeps FIELD/RESTART/SET_MODE and the MODE envelope out,
-     * preserving the v4 deployment contract for old callers and tests.
-     */
+    // Classic-only fixtures can omit FIELD rules, independently of the wire version.
     private final boolean fieldEnabled;
     private final DataFiles data;
     private final FieldRules fieldRules;
@@ -138,8 +103,6 @@ public final class LobbyServer extends WebSocketServer {
         final Map<String, ControlResult> results = new LinkedHashMap<>();
         final Map<String, WireCodec.Message> pendingLeaves = new LinkedHashMap<>();
         final FieldPoseTracker poseTracker = new FieldPoseTracker();
-        /** Negotiated wire family; null until the first decodable frame (normally HELLO). */
-        ProtocolFamily family;
         String roomId;
         Role role;
         FieldReady lastFieldReady;
@@ -187,16 +150,11 @@ public final class LobbyServer extends WebSocketServer {
         long revision;
         RoomPhase phase = RoomPhase.LOBBY;
         GameMode mode = GameMode.CLASSIC;
-        /**
-         * Wire family of the session that created the room. Rooms are family-homogeneous: a
-         * classic session and a field/mode session never share one room, so a FIELD room also
-         * cannot contain a session that is unable to speak the field schema.
-         */
-        ProtocolFamily protocolFamily;
         String hostPlayerId;
         long modeRevision;
         long fieldRevision;
         FieldMap fieldMap;
+        FieldDrawPreview latestDrawPreview;
         FieldSetupStage setupStage = FieldSetupStage.NONE;
         String setupDrawerId;
         long countdownStartedAt, countdownBroadcastAt;
@@ -212,14 +170,7 @@ public final class LobbyServer extends WebSocketServer {
         this(address, data, LobbyServer::monotonicMs, true);
     }
 
-    /**
-     * Unified dual-protocol server: one listener/port accepts both the legacy classic family
-     * ({@link Protocol#VERSION}) and the dual-mode field family ({@link ModeProtocol#VERSION}),
-     * and hosts CLASSIC and FIELD rooms side by side.
-     *
-     * <p>The protocol family is negotiated per connection from its first frame; rooms are
-     * family-homogeneous so a classic session never receives the mode schema.
-     */
+    /** Starts a lobby that supports both modes through the same protocol. */
     public static LobbyServer dualMode(
             InetSocketAddress address,
             DataFiles classicData,
@@ -293,50 +244,6 @@ public final class LobbyServer extends WebSocketServer {
         this.automaticTimeouts = automaticTimeouts;
         setReuseAddr(true);
         setConnectionLostTimeout(0);
-    }
-
-    /** Family used for replies until the peer's first frame identifies it. */
-    private ProtocolFamily fallbackFamily() {
-        return fieldEnabled ? ProtocolFamily.MODE : ProtocolFamily.CLASSIC;
-    }
-
-    /** Family that encodes every reply for this session; known once its first frame decoded. */
-    private ProtocolFamily replyFamily(Session session) {
-        if (session != null && session.family != null) return session.family;
-        return fallbackFamily();
-    }
-
-    private ProtocolFamily detectFamily(int version) {
-        if (version == Protocol.VERSION) return ProtocolFamily.CLASSIC;
-        if (version == ModeProtocol.VERSION && fieldEnabled) return ProtocolFamily.MODE;
-        return null;
-    }
-
-    private String supportedVersions() {
-        return fieldEnabled
-                ? Protocol.VERSION + " (classic) or " + ModeProtocol.VERSION + " (dual-mode)"
-                : Integer.toString(Protocol.VERSION);
-    }
-
-    private void validateClient(Session session, WireCodec.Message message) {
-        if (session.family == ProtocolFamily.MODE) modeCodec.validateClient(message);
-        else codec.validateClient(message);
-    }
-
-    /**
-     * Recovers the wire family from a frame whose strict envelope decoding failed (for example a
-     * duplicate key). Only the error reply encoding is chosen from it; the body stays untrusted.
-     * Returns null when the text does not look like a supported frame.
-     */
-    private ProtocolFamily sniffFamily(String text) {
-        if (text == null) return null;
-        Matcher matcher = FRAME_VERSION.matcher(text);
-        if (!matcher.find()) return null;
-        try {
-            return detectFamily(Integer.parseInt(matcher.group(1)));
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
     }
 
     public void awaitStart() throws Exception {
@@ -413,22 +320,10 @@ public final class LobbyServer extends WebSocketServer {
         if (session == null || expire(connection, session, clock.getAsLong())) return;
         WireCodec.Message message = null;
         try {
-            // Envelope framing is shared by both families; the version field picks the family.
-            message = codec.decode(text);
-            if (session.family == null) {
-                ProtocolFamily detected = detectFamily(message.v);
-                if (detected == null) {
-                    fail(connection, session, message, "VERSION_MISMATCH",
-                            "Protocol version must be " + supportedVersions(), true);
-                    return;
-                }
-                session.family = detected;
-                log.info("[PROTOCOL] Session {} negotiated {} protocol version {}",
-                        session.id, detected, detected.version);
-            } else if (message.v != session.family.version) {
+            message = codec.decodeFrame(text);
+            if (message.v != Protocol.VERSION) {
                 fail(connection, session, message, "VERSION_MISMATCH",
-                        "Protocol version must be " + session.family.version
-                                + " for this " + session.family + " session", true);
+                        "Protocol version must be " + Protocol.VERSION, true);
                 return;
             }
             if (!session.welcomed && !"HELLO".equals(message.type)) {
@@ -449,7 +344,7 @@ public final class LobbyServer extends WebSocketServer {
             // A valid envelope consumes its sequence even when its body is rejected.
             // Liveness is refreshed only after semantic acceptance, not merely a valid body.
             session.inSeq = message.seq;
-            validateClient(session, message);
+            codec.validateClient(message);
             long now = clock.getAsLong();
             if (!checkRateLimit(connection, session, message, now)) return;
             ControlResult cached = session.results.get(message.requestId);
@@ -504,11 +399,6 @@ public final class LobbyServer extends WebSocketServer {
             }
             handle(connection, session, message);
         } catch (IllegalArgumentException ex) {
-            if (session.family == null) {
-                // A malformed first frame still hints at its family, so the BAD_MESSAGE reply is
-                // encoded in the version that client can actually read.
-                session.family = sniffFamily(text);
-            }
             malformed(connection, session, message, "MESSAGE_TOO_LARGE".equals(ex.getMessage()));
         } catch (RuntimeException ex) {
             // A server defect must not be misreported as malformed client input.
@@ -535,7 +425,7 @@ public final class LobbyServer extends WebSocketServer {
                     log.info("[HANDSHAKE] Handshake completed: sessionId={}, playerId={}, clientSeq={}",
                             session.id, session.playerId, message.seq);
                     reply(connection, session, message, "WELCOME", fields("sessionId", session.id,
-                            "playerId", session.playerId, "protocolVersion", replyFamily(session).version,
+                            "playerId", session.playerId, "protocolVersion", Protocol.VERSION,
                             "mapHash", data.mapHash, "configHash", data.configHash,
                             "heartbeatMs", 1000, "disconnectMs", DISCONNECT_MS));
                 }
@@ -622,10 +512,13 @@ public final class LobbyServer extends WebSocketServer {
         if (session.previewCount > MAX_PREVIEW_PER_SEC) {
             return; // Silently drop excess preview packets; never close or return ERROR.
         }
-        FieldDrawPreview preview = modeCodec.body(message, FieldDrawPreview.class);
-        if (preview.fieldRevision() != room.fieldRevision) {
+        FieldDrawPreview preview = codec.body(message, FieldDrawPreview.class);
+        if (preview.fieldRevision() != room.fieldRevision
+                || !Objects.equals(session.playerId, room.setupDrawerId)
+                || preview.stage() != previewStageName(room.setupStage)) {
             return;
         }
+        room.latestDrawPreview = preview;
         validPacket(connection, session);
         for (WebSocket peer : new ArrayList<>(room.members)) {
             if (peer == connection) continue;
@@ -717,6 +610,18 @@ public final class LobbyServer extends WebSocketServer {
         room.revision++;
         ack(connection, session, message);
         broadcastRoom(session.roomId);
+        FieldDrawPreview preview = room.latestDrawPreview;
+        if ((room.setupStage == FieldSetupStage.BOUNDARY_CONFIRMING
+                || room.setupStage == FieldSetupStage.WALL_CONFIRMING)
+                && preview != null && preview.fieldRevision() == room.fieldRevision
+                && preview.stage() == previewStageName(room.setupStage)) {
+            for (WebSocket peer : new ArrayList<>(room.members)) {
+                Session viewer = sessions.get(peer);
+                if (peer != connection && viewer != null) {
+                    sendReliable(peer, viewer, "FIELD_DRAW_PREVIEW", null, null, preview);
+                }
+            }
+        }
     }
 
     private void restartFieldDraw(WebSocket connection, Session session, WireCodec.Message message) {
@@ -827,6 +732,7 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     private void clearDrawPreview(Room room, FieldPreviewStage stage) {
+        room.latestDrawPreview = null;
         if (stage == null || room.members.isEmpty()) return;
         FieldDrawPreview clear = new FieldDrawPreview(room.fieldRevision, stage, List.of());
         for (WebSocket peer : new ArrayList<>(room.members)) {
@@ -893,7 +799,7 @@ public final class LobbyServer extends WebSocketServer {
             }
         }
 
-        FieldPoseBody body = modeCodec.body(message, FieldPoseBody.class);
+        FieldPoseBody body = codec.body(message, FieldPoseBody.class);
         if (body.modeRevision() != room.modeRevision || body.fieldRevision() != room.fieldRevision) {
             reportRateLimitedError(connection, session, message, "STALE_FIELD_MAP", "Pose revision does not match room",
                     now, session.lastStaleMapReport, ts -> session.lastStaleMapReport = ts);
@@ -971,7 +877,7 @@ public final class LobbyServer extends WebSocketServer {
             return;
         }
         com.lightchase.contracts.field.FieldIntentBody body =
-                modeCodec.body(message, com.lightchase.contracts.field.FieldIntentBody.class);
+                codec.body(message, com.lightchase.contracts.field.FieldIntentBody.class);
         String error = room.fieldMatch.intent(
                 session.playerId, body.intentSeq(), body.interactHeld(), body.dropId(), now);
         if (error == null) {
@@ -1172,15 +1078,6 @@ public final class LobbyServer extends WebSocketServer {
                 reject(connection, session, message, "SERVER_BUSY", "Maximum 8 rooms", true);
                 return;
             }
-            // Rooms are family-homogeneous: a classic client and a mode/field client never share
-            // one room, so a session only ever needs its own codec, schema and state projection.
-            if (room != null && room.protocolFamily != null && room.protocolFamily != session.family) {
-                reject(connection, session, message, "INCOMPATIBLE_PROTOCOL",
-                        "Room " + id + " uses the " + room.protocolFamily
-                                + " protocol family; this session speaks " + session.family,
-                        false);
-                return;
-            }
             if (room != null && room.members.size() >= 2) {
                 reject(connection, session, message, "ROOM_FULL", "Room has two players", false);
                 return;
@@ -1191,11 +1088,12 @@ public final class LobbyServer extends WebSocketServer {
             }
             if (room == null) {
                 room = new Room();
-                room.protocolFamily = session.family;
+                if (fieldEnabled && message.body.has("gameMode")) {
+                    room.mode = GameMode.valueOf(WireCodec.string(message.body, "gameMode"));
+                }
                 room.hostPlayerId = session.playerId;
                 rooms.put(id, room);
             } else if (room.hostPlayerId == null && room.members.isEmpty()) {
-                room.protocolFamily = session.family;
                 room.hostPlayerId = session.playerId;
             }
             room.members.add(connection);
@@ -1226,13 +1124,6 @@ public final class LobbyServer extends WebSocketServer {
             return;
         }
         GameMode target = GameMode.valueOf(WireCodec.string(message.body, "mode"));
-        // Defensive: only the MODE family is able to submit field setup and pose frames, so a
-        // classic-family room must stay CLASSIC even if a forged message got this far.
-        if (target == GameMode.FIELD && room.protocolFamily == ProtocolFamily.CLASSIC) {
-            reject(connection, session, message, "INCOMPATIBLE_PROTOCOL",
-                    "A classic protocol room cannot host FIELD matches", false);
-            return;
-        }
         if (room.mode == target) {
             ack(connection, session, message);
             sendRoom(connection, session);
@@ -1274,7 +1165,7 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "NOT_ROOM_HOST", "Only the room host can submit the field map", false);
             return;
         }
-        ModeWireCodec.SubmitFieldMapBody body = modeCodec.body(message, ModeWireCodec.SubmitFieldMapBody.class);
+        WireCodec.SubmitFieldMapBody body = codec.body(message, WireCodec.SubmitFieldMapBody.class);
         if (body.baseFieldRevision() != room.fieldRevision) {
             reject(connection, session, message, "STALE_FIELD_MAP", "Base field revision is stale", false);
             return;
@@ -1729,11 +1620,7 @@ public final class LobbyServer extends WebSocketServer {
     private void transmit(WebSocket connection, Session session, String type, String requestId, String matchId, Object body) {
         try {
             long nextSeq = session.outSeq + 1;
-            // Replies always use the family this peer negotiated, so a classic client never
-            // receives a mode envelope (or vice versa) from the shared listener.
-            String frame = replyFamily(session) == ProtocolFamily.MODE
-                    ? modeCodec.encodeServer(type, nextSeq, requestId, matchId, body)
-                    : codec.encode(type, nextSeq, requestId, matchId, body);
+            String frame = codec.encodeServer(type, nextSeq, requestId, matchId, body);
             session.outSeq = nextSeq;
             connection.send(frame);
         } catch (WebsocketNotConnectedException ex) {
@@ -1792,20 +1679,9 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
-    private RoomState state(String id, Room room) {
-        List<RoomPlayer> players = new ArrayList<>();
-        for (WebSocket peer : room.members) {
-            Session session = sessions.get(peer);
-            players.add(new RoomPlayer(session.playerId, session.role, session.ready,
-                    session.suspect ? "SUSPECT" : "CONNECTED", session.returned));
-        }
-        return new RoomState(id, room.revision, room.phase, data.map.mapId, data.mapHash,
-                data.configHash, room.matchId, room.countdownRemainingMs, players);
-    }
-
-    private ModeRoomState modeState(String id, Room room, long now) {
+    private RoomSnapshot roomSnapshot(String id, Room room, long now) {
         boolean inMatch = room.phase == RoomPhase.RUNNING || room.phase == RoomPhase.FINISHED;
-        List<ModeRoomPlayer> players = new ArrayList<>();
+        List<RoomMember> players = new ArrayList<>();
         for (WebSocket peer : room.members) {
             Session session = sessions.get(peer);
             FieldReady fr = null;
@@ -1816,7 +1692,7 @@ public final class LobbyServer extends WebSocketServer {
             } else {
                 session.lastFieldReady = null;
             }
-            players.add(new ModeRoomPlayer(
+            players.add(new RoomMember(
                     session.playerId,
                     session.role,
                     session.ready,
@@ -1824,7 +1700,7 @@ public final class LobbyServer extends WebSocketServer {
                     session.returned,
                     fr));
         }
-        return new ModeRoomState(
+        return new RoomSnapshot(
                 id,
                 room.revision,
                 room.phase,
@@ -1848,11 +1724,7 @@ public final class LobbyServer extends WebSocketServer {
         if (session.healthBroadcastPending) flushHealth(session);
         Room room = rooms.get(session.roomId);
         if (room != null && sessions.containsKey(connection)) {
-            // Project the shared room into the schema this session negotiated. Rooms are
-            // family-homogeneous, so a classic session only ever sees classic rooms.
-            Object body = replyFamily(session) == ProtocolFamily.MODE
-                    ? modeState(session.roomId, room, clock.getAsLong())
-                    : state(session.roomId, room);
+            RoomSnapshot body = roomSnapshot(session.roomId, room, clock.getAsLong());
             send(connection, session, "ROOM_STATE", null, null, body);
         }
     }
@@ -1864,9 +1736,10 @@ public final class LobbyServer extends WebSocketServer {
             Session session = sessions.get(peer);
             if (session != null) session.healthBroadcastPending = false;
         }
+        RoomSnapshot body = roomSnapshot(id, room, clock.getAsLong());
         for (WebSocket peer : new ArrayList<>(room.members)) {
             Session session = sessions.get(peer);
-            if (session != null) sendRoom(peer, session);
+            if (session != null) send(peer, session, "ROOM_STATE", null, null, body);
         }
     }
 
@@ -2071,6 +1944,15 @@ public final class LobbyServer extends WebSocketServer {
     // Tests advance a fake monotonic clock and await this sweep, without sleeping.
     Future<?> checkTimeouts() { return logic.submit(this::expireSessions); }
 
+    private void runScheduledSweep() {
+        try {
+            expireSessions();
+        } catch (RuntimeException ex) {
+            // A scheduled task that throws is silently cancelled by the executor.
+            log.error("[LOBBY_SWEEP_ERROR] Lobby update failed", ex);
+        }
+    }
+
     private void dispatchMessage(WebSocket connection, Runnable message) {
         InboundAdmission admission = inbound.get(connection);
         if (admission == null || stopping.get() || admission.overflowed.get()) return;
@@ -2118,7 +2000,7 @@ public final class LobbyServer extends WebSocketServer {
             // Scan faster than the broadcast cadence so millisecond rounding/early timer wakes
             // cannot defer a due update by another full 100ms scan. MatchRuntime independently
             // converts elapsed monotonic time into 30Hz steps; a scan is not a simulation tick.
-            logic.scheduleAtFixedRate(this::expireSessions, SESSION_SCAN_MS, SESSION_SCAN_MS, TimeUnit.MILLISECONDS);
+            logic.scheduleAtFixedRate(this::runScheduledSweep, SESSION_SCAN_MS, SESSION_SCAN_MS, TimeUnit.MILLISECONDS);
         }
         started.countDown();
         log.info("[STARTUP] LobbyServer started and listening on ws://0.0.0.0:{}/game, map={}, mapHash={}, configHash={}",

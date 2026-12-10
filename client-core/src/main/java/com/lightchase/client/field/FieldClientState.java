@@ -8,7 +8,7 @@ import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.FieldTarget;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PoliceBlip;
 import com.lightchase.contracts.field.PoseStatus;
 
@@ -22,12 +22,12 @@ import com.lightchase.contracts.field.PoseStatus;
  */
 public final class FieldClientState {
 
-    private ModeRoomState room;
+    private RoomSnapshot room;
     private FieldPlayerView view;
     private long acceptedTick = -1;
 
     /** Installs a new room. Any change that invalidates the running match clears the frame. */
-    public void applyRoom(ModeRoomState next) {
+    public void applyRoom(RoomSnapshot next) {
         if (next == null) {
             clear();
             return;
@@ -79,7 +79,7 @@ public final class FieldClientState {
         return room != null && room.mode() == GameMode.FIELD;
     }
 
-    public ModeRoomState room() {
+    public RoomSnapshot room() {
         return room;
     }
 

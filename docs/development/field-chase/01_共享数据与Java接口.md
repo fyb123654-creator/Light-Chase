@@ -50,7 +50,7 @@ B 为验证通过的 `FieldMapDraft` 生成 SHA-256 的 64 字符小写十六进
 
 ### 3.2 可共享配置
 
-`FieldRules` 由 A 以单一资源 `game-data/src/main/resources/rules/field-v1.json` 保存，并提供 `com.lightchase.data.FieldDataFiles.bundledRules(): FieldRules` 供 B 启动时读取。规则加载失败时 v3 服务不启动，不默默回退。C 使用服务器在实地房间下发的值，不另存默认玩法值。S0 从[样例配置](../fixtures/field-v1/rules.json)起步；调参改资源重启，不做房主配数页。
+`FieldRules` 由 A 以单一资源 `game-data/src/main/resources/rules/field-v1.json` 保存，并提供 `com.lightchase.data.FieldDataFiles.bundledRules(): FieldRules` 供 B 启动时读取。统一服务端启动时校验规则资源。客户端使用服务端在 FIELD 房间下发的值。调参修改资源并重启服务端。[样例配置](../fixtures/field-v1/rules.json)
 
 | 字段 | 类型 | 初值 / 约束 |
 |---|---|---|
@@ -82,14 +82,15 @@ B 为验证通过的 `FieldMapDraft` 生成 SHA-256 的 64 字符小写十六进
 GameMode        = CLASSIC | FIELD
 PoseStatus      = NO_POSE | TRACKING_LOST | STALE | OUT_OF_BOUNDS | IN_WALL | VALID
 AimStatus       = NOT_APPLICABLE | NOT_READY | VALID
-ModeRoomPlayer  = {playerId:string, role:Role?, ready:boolean,
+RoomMember  = {playerId:string, role:Role?, ready:boolean,
                    connection:"CONNECTED"|"SUSPECT", returned:boolean, fieldReady:FieldReady?}
 FieldReady      = {poseStatus:PoseStatus, inStartZone:boolean, aimReady:boolean}
-ModeRoomState   = {roomId:string, revision:long, phase:RoomPhase, mode:GameMode,
-                   hostPlayerId:string?, modeRevision:long, fieldRevision:long,
+RoomSnapshot   = {roomId:string, revision:long, phase:RoomPhase, mode:GameMode,
+                   hostPlayerId:string, modeRevision:long, fieldRevision:long,
                    classicMapId:string, classicMapHash:string, classicConfigHash:string,
                    fieldMap:FieldMap?, fieldRules:FieldRules?, matchId:string?,
-                   countdownRemainingMs:int, players:[ModeRoomPlayer]}
+                   countdownRemainingMs:int, players:[RoomMember],
+                   setupStage:FieldSetupStage, setupDrawerId:string?}
 
 FieldSelf       = {playerId:string, position:PointM?, poseStatus:PoseStatus,
                    aimRad:double?, aimStatus:AimStatus}
@@ -168,28 +169,32 @@ public interface FieldMatchEngine {
 ## 7. C ↔ B Java 网关
 
 ```java
-public interface ModeGateway {
-    void connect(ConnectionOptions options, ModeGatewayListener listener);
+public interface GameGateway {
+    void connect(ConnectionOptions options, GameGatewayListener listener);
     void setMode(GameMode mode);
     void submitMap(long baseFieldRevision, FieldMapDraft draft);
+    void submitFieldDrawPreview(FieldDrawPreview preview);
+    void confirmFieldSetup(ConfirmFieldSetup confirmation);
+    void restartFieldDraw();
     void selectRole(Role role);
     void setReady(boolean ready);
     void submitFieldPose(FieldPoseFrame frame);
     void submitFieldIntent(FieldIntentFrame frame);
-    void submitClassicInput(InputFrame frame);
+    void submitInput(InputFrame frame);
     void returnToLobby();
     void leaveRoom();
     void background();
     void close();
 }
 
-public interface ModeGatewayListener {
+public interface GameGatewayListener {
     void onSession(SessionInfo session);
     void onControl(ControlStatus status);
     void onConnection(ConnectionStatus status);
-    void onRoom(ModeRoomState room);
+    void onRoom(RoomSnapshot room);
     void onClassicView(PlayerView view);
     void onFieldView(FieldSnapshot snapshot);
+    void onFieldDrawPreview(FieldDrawPreview preview);
     void onResult(MatchResult result);
     void onError(GatewayError error);
 }
@@ -201,7 +206,7 @@ FieldPoseFrame    = {tracking:boolean, position:PointM?, positionSampleAtMs:Long
 FieldIntentFrame  = {interactHeld:boolean, dropPressed:boolean}
 ```
 
-- B 实现 `com.lightchase.network.ModeWebSocketClientGateway`；C 只依赖接口，假网关也实现同一接口。位姿时间由 Android 以与其注入 B 的客户端时钟相同的单调时钟提供；推荐双方都用 `System.nanoTime()/1_000_000`。B 自己取房间上下文、协议序号、本局 ID；C 不自行组 JSON。
+- `com.lightchase.network.WebSocketClientGateway` 实现统一网关。Android 位姿采样时间和网关租约共用 `System.nanoTime()/1_000_000` 单调时钟。网关根据房间状态填入协议序号和对局 ID。
 - 所有网关动作非阻塞；控制先 PENDING 后终态，业务状态仍以 `onRoom` 为准。身份先于首次房间回调；清会话用 `onSession(null)`。回调不能假定在渲染线程，C 排队且按连接代次过滤。
 - C 只在 FIELD 且有场地时在同一房间上下文发送位姿；在编辑阶段可在本地用定位辅助摆点，但不需要网络播点。MATCH 页面只走当前模式对应输入；经典和实地视图不互转。
 - C 的发布与 B 的发送队列之间允许保留最新位置，但不能丢掉跟踪失效状态变更、按下/释放和丢弃边沿。有界队列及节奏见 02。

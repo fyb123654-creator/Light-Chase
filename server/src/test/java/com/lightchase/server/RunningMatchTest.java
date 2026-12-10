@@ -84,7 +84,7 @@ public class RunningMatchTest {
         clock.set(3000); pulse();
         List<WireCodec.Message> initial = drain(police); drain(thief);
         assertEquals("ROOM_STATE", initial.get(0).type);
-        RoomState state = codec.body(initial.get(0), RoomState.class);
+        RoomState state = RoomState.from(codec.body(initial.get(0), RoomSnapshot.class));
         assertEquals(RoomPhase.RUNNING, state.phase); matchId = state.matchId;
         assertEquals("SNAPSHOT", initial.get(1).type);
         assertEquals(0, codec.body(initial.get(1), PlayerView.class).tick);
@@ -194,7 +194,7 @@ public class RunningMatchTest {
         assertEquals(police.playerId, result.departedPlayerId);
         List<WireCodec.Message> peer = drain(thief);
         assertEquals(result.resultId, result(peer).resultId);
-        assertEquals(RoomPhase.FINISHED, codec.body(peer.get(0), RoomState.class).phase);
+        assertEquals(RoomPhase.FINISHED, RoomState.from(codec.body(peer.get(0), RoomSnapshot.class)).phase);
         assertEquals(1, steps.get(0).departures.size());
         assertEquals(police.playerId, steps.get(0).departures.get(0).playerId);
         atTick(5); assertEquals(1, steps.size()); assertTrue(drain(thief).isEmpty());

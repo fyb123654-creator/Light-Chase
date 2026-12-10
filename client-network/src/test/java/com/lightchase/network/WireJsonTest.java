@@ -36,7 +36,7 @@ public class WireJsonTest {
         assertBad(VALID.replace("\"requestId\":null", "\"requestId\":\"\""));
         assertBad(VALID.replace("\"requestId\":null", "\"requestId\":\"" + "a".repeat(65) + "\""));
         assertBad(VALID.replace("\"matchId\":null", "\"matchId\":1"));
-        codec.decode(VALID.replace("\"seq\":1", "\"seq\":9007199254740991"));
+        codec.decodeFrame(VALID.replace("\"seq\":1", "\"seq\":9007199254740991"));
     }
 
     @Test public void missingEnvelopeFieldsAndUnknownFieldsFail() {
@@ -46,18 +46,18 @@ public class WireJsonTest {
     }
 
     @Test public void sizeLimitCountsUtf8BytesAndIncludesExactBoundary() {
-        String prefix = "{\"v\":4,\"type\":\"ERROR\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"code\":\"BAD_MESSAGE\",\"message\":\"";
+        String prefix = "{\"v\":5,\"type\":\"ERROR\",\"seq\":1,\"requestId\":null,\"matchId\":null,\"body\":{\"code\":\"BAD_MESSAGE\",\"message\":\"";
         String suffix = "\",\"fatal\":false}}";
         int room = WireCodec.MAX_BYTES - prefix.length() - suffix.length();
         String exact = prefix + "a".repeat(room) + suffix;
         assertEquals(WireCodec.MAX_BYTES, exact.getBytes(StandardCharsets.UTF_8).length);
         codec.decodeServer(exact);
         assertEquals("MESSAGE_TOO_LARGE", assertThrows(IllegalArgumentException.class,
-                () -> codec.decode(exact + " ")).getMessage());
+                () -> codec.decodeFrame(exact + " ")).getMessage());
         String unicode = prefix + "中".repeat(room / 2) + suffix;
         assertTrue(unicode.length() < WireCodec.MAX_BYTES);
         assertEquals("MESSAGE_TOO_LARGE", assertThrows(IllegalArgumentException.class,
-                () -> codec.decode(unicode)).getMessage());
+                () -> codec.decodeFrame(unicode)).getMessage());
     }
 
     @Test public void excessiveNestingIsAControlledErrorRatherThanStackOverflow() {
@@ -71,6 +71,6 @@ public class WireJsonTest {
     }
 
     private void assertBad(String text) {
-        assertEquals("BAD_MESSAGE", assertThrows(text, IllegalArgumentException.class, () -> codec.decode(text)).getMessage());
+        assertEquals("BAD_MESSAGE", assertThrows(text, IllegalArgumentException.class, () -> codec.decodeFrame(text)).getMessage());
     }
 }

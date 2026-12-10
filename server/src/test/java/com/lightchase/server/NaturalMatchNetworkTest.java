@@ -38,7 +38,7 @@ public class NaturalMatchNetworkTest {
         public void onError(Exception e) { errors.add(e.toString()); }
         public void onMessage(String raw) {
             WireCodec.Message m = codec.decodeServer(raw);
-            if (m.type.equals("ROOM_STATE")) room = codec.body(m, RoomState.class);
+            if (m.type.equals("ROOM_STATE")) room = RoomState.from(codec.body(m, RoomSnapshot.class));
             else if (m.type.equals("SNAPSHOT")) view = codec.body(m, PlayerView.class);
             else if (m.type.equals("GAME_OVER")) {
                 result = codec.body(m, MatchResult.class);
@@ -116,12 +116,17 @@ public class NaturalMatchNetworkTest {
         police.beat(); thief.beat();
         now.addAndGet(100); elapsed += 100; server.checkTimeouts().get(3, TimeUnit.SECONDS);
         long expectedViewTick = elapsed * 30 / 1000 / 2 * 2;
-        await(() -> (police.result != null || police.view.tick >= expectedViewTick)
-                && (thief.result != null || thief.view.tick >= expectedViewTick));
+        await(() -> reachedStepOrResult(police, expectedViewTick)
+                && reachedStepOrResult(thief, expectedViewTick));
         assertTrue(police.errors.toString(), police.errors.isEmpty());
         assertTrue(thief.errors.toString(), thief.errors.isEmpty());
         assertNull(police.view.thief);
     }
+    private boolean reachedStepOrResult(Peer peer, long expectedTick) {
+        return peer.result != null
+                || (peer.view.tick >= expectedTick && peer.room.phase != RoomPhase.FINISHED);
+    }
+
     private void advance() throws Exception { advance(false); }
     private void travel(Peer p, double tx, double ty) throws Exception {
         for (int i = 0; i < 160; i++) {
@@ -164,7 +169,7 @@ public class NaturalMatchNetworkTest {
         }
     }
 
-    @Test public void bundledV1CompletesBothNaturalWinsAndResetsAcrossThreeRounds() throws Exception {
+    @Test public void bundledV1CompletesCaptureEscapeAndTimeoutAcrossRematches() throws Exception {
         server = new LobbyServer(new InetSocketAddress("127.0.0.1", 0), data, now::get, false);
         server.start(); server.awaitStart(); police = new Peer(); thief = new Peer();
         try {
@@ -235,6 +240,11 @@ public class NaturalMatchNetworkTest {
             assertTrue(thief.result.finalTick < 5400);
             returnBoth();
             String third = startRound(); assertNotEquals(first, third); assertNotEquals(second, third);
+            for (int i = 0; i < 1800; i++) advance();
+            sameResult(ResultReason.TIMEOUT, Role.POLICE);
+            assertEquals(5400, thief.result.finalTick);
+            returnBoth();
+            startRound();
             thief.sendMessage("LEAVE_ROOM", "background", null, Map.of("reason", "BACKGROUND"));
             thief.beat(); police.beat(); now.addAndGet(100); server.checkTimeouts().get(3, TimeUnit.SECONDS);
             sameResult(ResultReason.BACKGROUND, Role.POLICE);

@@ -1,19 +1,48 @@
 package com.lightchase.network;
 
-import com.lightchase.contracts.*;
+import com.lightchase.contracts.ConnectionOptions;
+import com.lightchase.contracts.ConnectionStatus;
+import com.lightchase.contracts.ControlStatus;
+import com.lightchase.contracts.GatewayError;
+import com.lightchase.contracts.InputFrame;
+import com.lightchase.contracts.MatchResult;
+import com.lightchase.contracts.PlayerView;
+import com.lightchase.contracts.Role;
+import com.lightchase.contracts.RoomPhase;
+import com.lightchase.contracts.SessionInfo;
+import com.lightchase.contracts.field.ConfirmFieldSetup;
+import com.lightchase.contracts.field.FieldDrawPreview;
+import com.lightchase.contracts.field.FieldIntentBody;
+import com.lightchase.contracts.field.FieldIntentFrame;
+import com.lightchase.contracts.field.FieldMapDraft;
+import com.lightchase.contracts.field.FieldPoseBody;
+import com.lightchase.contracts.field.FieldPoseFrame;
+import com.lightchase.contracts.field.FieldSnapshot;
+import com.lightchase.contracts.field.GameMode;
+import com.lightchase.contracts.GameGateway;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.Protocol;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
+import com.lightchase.contracts.field.PointM;
+import java.net.URI;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.exceptions.WebsocketNotConnectedException;
 import org.java_websocket.handshake.ServerHandshake;
 
-import java.net.URI;
-import java.util.*;
-import java.util.concurrent.*;
-
 /**
- * Client-side network gateway implementing contracts.ClientGateway.
- * Shields Android/client-core from WebSocket, JSON, and network threading details.
+ * WebSocket transport and session lifecycle shared by CLASSIC and FIELD.
  */
-public final class WebSocketClientGateway implements ClientGateway {
+public final class WebSocketClientGateway implements GameGateway {
 
     @FunctionalInterface
     public interface TimeSource {
@@ -30,7 +59,7 @@ public final class WebSocketClientGateway implements ClientGateway {
 
     private WebSocketClient socket;
     private ScheduledExecutorService clock;
-    private GatewayListener listener;
+    private GameGatewayListener listener;
     private final ControlRequests requests = new ControlRequests(this::notifyControl);
     private final RoomStateTracker roomStates = new RoomStateTracker();
     private ConnectionOptions options;
@@ -41,31 +70,42 @@ public final class WebSocketClientGateway implements ClientGateway {
     private long seq;
     private long requestSeq;
     private long lastServerSeq;
+
+    // CLASSIC input state (per-match).
     private long inputSeq;
     private long dropSeq;
+    private InputFrame currentFrame = InputFrame.ZERO;
+    private boolean sampledMoving, sampledInteracting, sampledDropping;
+    private boolean movementNeedsNeutral, interactionNeedsRelease, dropNeedsRelease;
+    private boolean inputLeaseExpired;
+    private long lastInput;
+    private long lastSend;
+
+    // FIELD pose & intent state. poseSeq is monotonic across the entire connection.
+    private long poseSeq;
+    private Boolean lastSentPoseTracking;
+    private long fieldIntentSeq;
+    private long fieldDropSeq;
+    private boolean fieldIntentHeld;
+    private boolean lastFieldDropPressed;
+    private long lastFieldIntentSendAt;
 
     private long lastPacket;
-    private long lastInput;
     private long lastHeartbeat;
-    private long lastSend;
 
     private boolean welcomed;
     private boolean suspect;
     private boolean running;
-    private boolean inputLeaseExpired;
 
     private String matchId;
     private String resultId;
     private MatchResult acceptedResult;
     private boolean resultConflictReported;
     private String playerId;
-    private RoomState snapshotRoom;
+    private Role selfRole;
+    private RoomSnapshot snapshotRoom;
     private long lastViewTick = -1;
     private boolean terminalViewReceived;
-    private InputFrame currentFrame = InputFrame.ZERO;
-    // Raw activity is remembered only as release metadata, never as a queued movement/drop.
-    private boolean sampledMoving, sampledInteracting, sampledDropping;
-    private boolean movementNeedsNeutral, interactionNeedsRelease, dropNeedsRelease;
 
     private long fallbackNonce;
     private final Deque<Long> sentNonces = new ArrayDeque<>();
@@ -74,12 +114,13 @@ public final class WebSocketClientGateway implements ClientGateway {
         this(() -> System.nanoTime() / 1_000_000, 1000, 3000, 5000, 250, 50);
     }
 
-    WebSocketClientGateway(TimeSource timeSource,
-                           long heartbeatIntervalMs,
-                           long suspectTimeoutMs,
-                           long disconnectTimeoutMs,
-                           long inputLeaseMs,
-                           long pulseIntervalMs) {
+    WebSocketClientGateway(
+            TimeSource timeSource,
+            long heartbeatIntervalMs,
+            long suspectTimeoutMs,
+            long disconnectTimeoutMs,
+            long inputLeaseMs,
+            long pulseIntervalMs) {
         this.timeSource = Objects.requireNonNull(timeSource, "timeSource");
         this.heartbeatIntervalMs = heartbeatIntervalMs;
         this.suspectTimeoutMs = suspectTimeoutMs;
@@ -92,8 +133,16 @@ public final class WebSocketClientGateway implements ClientGateway {
         return timeSource.now();
     }
 
+    synchronized String getConnectionState() {
+        return connectionState;
+    }
+
+    synchronized boolean isClosedState() {
+        return closed;
+    }
+
     @Override
-    public synchronized void connect(ConnectionOptions o, GatewayListener l) {
+    public synchronized void connect(ConnectionOptions o, GameGatewayListener l) {
         if (l == null) return;
         if (socket != null && !"CLOSED".equals(connectionState)) {
             try {
@@ -118,11 +167,20 @@ public final class WebSocketClientGateway implements ClientGateway {
         lastServerSeq = 0;
         inputSeq = 0;
         dropSeq = 0;
+        poseSeq = 0;
+        lastSentPoseTracking = null;
+        fieldIntentSeq = 0;
+        fieldDropSeq = 0;
+        fieldIntentHeld = false;
+        lastFieldDropPressed = false;
+        lastFieldIntentSendAt = 0;
+
         matchId = null;
         resultId = null;
         acceptedResult = null;
         resultConflictReported = false;
         playerId = null;
+        selfRole = null;
         snapshotRoom = null;
         lastViewTick = -1;
         terminalViewReceived = false;
@@ -170,6 +228,7 @@ public final class WebSocketClientGateway implements ClientGateway {
                         running = false;
                         currentFrame = InputFrame.ZERO;
                         inputLeaseExpired = false;
+                        fieldIntentHeld = false;
                         stopClock();
                         requests.cancel();
                         notifySession(null);
@@ -233,6 +292,7 @@ public final class WebSocketClientGateway implements ClientGateway {
             movementNeedsNeutral = sampledMoving;
             interactionNeedsRelease = sampledInteracting;
             dropNeedsRelease = sampledDropping;
+            fieldIntentHeld = false;
             transitionState("SUSPECT", "No recent server packets");
         }
 
@@ -244,18 +304,24 @@ public final class WebSocketClientGateway implements ClientGateway {
             lastHeartbeat = n;
         }
 
-        if (running && !suspect) {
-            if (n - lastInput >= inputLeaseMs) {
-                if (!inputLeaseExpired) {
-                    inputLeaseExpired = true;
-                    currentFrame = InputFrame.ZERO;
-                    sendInput(null);
+        if (running && !suspect && snapshotRoom != null) {
+            if (snapshotRoom.mode() == GameMode.CLASSIC) {
+                if (n - lastInput >= inputLeaseMs) {
+                    if (!inputLeaseExpired) {
+                        inputLeaseExpired = true;
+                        currentFrame = InputFrame.ZERO;
+                        sendClassicInputInternal(null);
+                        lastSend = n;
+                    }
+                } else if (n - lastSend >= pulseIntervalMs) {
+                    sendClassicInputInternal(null);
                     lastSend = n;
                 }
-            } else {
-                if (n - lastSend >= pulseIntervalMs) {
-                    sendInput(null);
-                    lastSend = n;
+            } else if (snapshotRoom.mode() == GameMode.FIELD && selfRole == Role.THIEF) {
+                // Per 02 §4: renew held FIELD_INTENT at 20Hz; send no empty frames when idle.
+                if (fieldIntentHeld && n - lastFieldIntentSendAt >= pulseIntervalMs) {
+                    sendFieldIntentInternal(true, null);
+                    lastFieldIntentSendAt = n;
                 }
             }
         }
@@ -263,12 +329,13 @@ public final class WebSocketClientGateway implements ClientGateway {
 
     private void receive(String text) {
         try {
-            WireCodec.Message m = codec.decodeServer(text);
+            WireCodec.Message m = codec.decodeFrame(text);
             if (m.v != Protocol.VERSION) {
                 notifyError(new GatewayError("VERSION_MISMATCH", "Server protocol version differs", false, m.requestId));
                 close("Protocol version mismatch");
                 return;
             }
+            codec.validateServer(m);
             if (lastServerSeq == 0 && m.seq != 1) throw new IllegalArgumentException("INVALID_FIRST_SEQUENCE");
             if (m.seq <= lastServerSeq) return;
             lastServerSeq = m.seq;
@@ -278,132 +345,38 @@ public final class WebSocketClientGateway implements ClientGateway {
                 suspect = false;
                 currentFrame = InputFrame.ZERO;
                 inputLeaseExpired = false;
+                lastSentPoseTracking = null;
                 transitionState("CONNECTED", null);
             }
 
             switch (m.type) {
-                case "WELCOME":
-                    // Validate correlation before exposing identity or starting another control request.
-                    if (welcomed || !"HANDSHAKING".equals(connectionState)
-                            || !requests.isPending(m.requestId, "HELLO")) {
-                        throw new IllegalArgumentException("UNEXPECTED_WELCOME");
-                    }
-                    if (requests.pulse(now())) {
-                        close("Control request timeout");
-                        return;
-                    }
-                    if (!options.mapHash.equals(WireCodec.string(m.body, "mapHash"))) {
-                        notifyError(new GatewayError("MAP_MISMATCH", "Server map hash differs", false, m.requestId));
-                        close("Map hash mismatch");
-                        return;
-                    }
-                    if (!options.configHash.equals(WireCodec.string(m.body, "configHash"))) {
-                        notifyError(new GatewayError("CONFIG_MISMATCH", "Server resource hashes differ", false, m.requestId));
-                        close("Config hash mismatch");
-                        return;
-                    }
-                    WireCodec.exactFields(m.body, "sessionId", "playerId", "protocolVersion", "mapHash", "configHash", "heartbeatMs", "disconnectMs");
-                    if (WireCodec.integer(m.body, "protocolVersion") != Protocol.VERSION
-                            || WireCodec.integer(m.body, "heartbeatMs") != 1000
-                            || WireCodec.integer(m.body, "disconnectMs") != 5000) {
-                        throw new IllegalArgumentException("INVALID_WELCOME");
-                    }
-                    playerId = WireCodec.string(m.body, "playerId");
-                    notifySession(new SessionInfo(WireCodec.string(m.body, "sessionId"), playerId));
-                    requests.complete(m.requestId, "HELLO", null);
-                    welcomed = true;
-                    transitionState("JOINING", null);
-                    sendControl("JOIN_ROOM", map("roomId", options.roomId.trim().toUpperCase(Locale.ROOT)), null);
-                    break;
-                case "ROOM_STATE":
-                    RoomState room = codec.body(m, RoomState.class);
-                    if (!roomStates.accept(room, m.body, options, playerId)) break;
-                    running = (room.phase == RoomPhase.RUNNING);
-                    if (!Objects.equals(matchId, room.matchId)) {
-                        lastViewTick = -1;
-                        terminalViewReceived = false;
-                        inputSeq = 0;
-                        dropSeq = 0;
-                        currentFrame = InputFrame.ZERO;
-                        resetInputRecovery();
-                        inputLeaseExpired = false;
-                    }
-                    if (!Objects.equals(matchId, room.matchId) || room.phase != RoomPhase.FINISHED) {
-                        resultId = null;
-                        acceptedResult = null;
-                        resultConflictReported = false;
-                    }
-                    matchId = room.matchId;
-                    snapshotRoom = room;
-                    transitionState("CONNECTED", null);
-                    notifyRoom(room);
-                    break;
-                case "SNAPSHOT":
-                    if (resultId == null && snapshotRoom != null && Objects.equals(matchId, m.matchId)
-                            && (snapshotRoom.phase == RoomPhase.RUNNING || snapshotRoom.phase == RoomPhase.FINISHED)) {
-                        PlayerView view = codec.body(m, PlayerView.class);
-                        SnapshotValidator.validate(view, playerId, snapshotRoom);
-                        boolean terminal = snapshotRoom.phase == RoomPhase.FINISHED;
-                        if (view.tick < lastViewTick || (view.tick == lastViewTick && !terminal)
-                                || (terminal && terminalViewReceived)) break;
-                        lastViewTick = view.tick;
-                        if (terminal) terminalViewReceived = true;
-                        notifyView(view);
-                    }
-                    break;
-                case "GAME_OVER":
-                    if (Objects.equals(matchId, m.matchId)) {
-                        MatchResult result = codec.body(m, MatchResult.class);
-                        if (acceptedResult != null) {
-                            if (!sameResult(acceptedResult, result)) {
-                                if (!resultConflictReported) {
-                                    resultConflictReported = true;
-                                    notifyError(new GatewayError("RESULT_MISMATCH",
-                                            "Conflicting game result ignored; first result retained", true, null));
-                                }
-                                break;
-                            }
-                            send("RESULT_ACK", null, matchId, map("resultId", acceptedResult.resultId));
-                            break;
-                        }
-                        if (!Objects.equals(matchId, result.matchId) || result.resultId.trim().isEmpty()
-                                || result.elapsedTicks < 0 || result.elapsedTicks > 5400
-                                || result.marks < 0 || result.marks > 3
-                                || result.deliveredCount < 0 || result.deliveredCount > 3) {
-                            throw new IllegalArgumentException("INVALID_RESULT");
-                        }
-                        roomStates.finish(matchId);
-                        running = false;
-                        currentFrame = InputFrame.ZERO;
-                        inputLeaseExpired = false;
-                        acceptedResult = result;
-                        resultId = result.resultId;
-                        send("RESULT_ACK", null, matchId, map("resultId", resultId));
-                        notifyResult(result);
-                    }
-                    break;
-                case "ERROR":
-                    WireCodec.exactFields(m.body, "code", "message", "fatal");
+                case "WELCOME" -> handleWelcome(m);
+                case "ROOM_STATE" -> handleRoomState(m);
+                case "FIELD_DRAW_PREVIEW" -> handleDrawPreview(m);
+                case "SNAPSHOT" -> handleClassicSnapshot(m);
+                case "FIELD_SNAPSHOT" -> handleFieldSnapshot(m);
+                case "GAME_OVER" -> handleGameOver(m);
+                case "ERROR" -> {
                     boolean fatal = WireCodec.bool(m.body, "fatal");
                     requests.complete(m.requestId, null, WireCodec.string(m.body, "code"));
-                    notifyError(new GatewayError(WireCodec.string(m.body, "code"), WireCodec.string(m.body, "message"), !fatal, m.requestId));
+                    notifyError(new GatewayError(
+                            WireCodec.string(m.body, "code"),
+                            WireCodec.string(m.body, "message"),
+                            !fatal,
+                            m.requestId));
                     if (fatal) close("Server reported fatal error: " + WireCodec.string(m.body, "code"));
-                    break;
-                case "ACK":
-                    WireCodec.exactFields(m.body, "action");
-                    requests.complete(m.requestId, WireCodec.string(m.body, "action"), null);
-                    break;
-                case "PONG":
-                    WireCodec.exactFields(m.body, "nonce", "serverTimeMs");
+                }
+                case "ACK" -> requests.complete(m.requestId, WireCodec.string(m.body, "action"), null);
+                case "PONG" -> {
                     long pongNonce = WireCodec.integer(m.body, "nonce");
-                    WireCodec.integer(m.body, "serverTimeMs");
                     if (!sentNonces.remove(pongNonce)) {
                         throw new IllegalArgumentException("INVALID_PONG_NONCE");
                     }
-                    break;
-                default:
+                }
+                default -> {
                     notifyError(new GatewayError("BAD_MESSAGE", "Unknown server message", false, null));
                     close("Unknown message type");
+                }
             }
         } catch (RuntimeException ex) {
             notifyError(new GatewayError("BAD_MESSAGE", "Invalid server message", false, null));
@@ -411,24 +384,301 @@ public final class WebSocketClientGateway implements ClientGateway {
         }
     }
 
-    @Override
-    public synchronized void selectRole(Role r) {
-        sendControl("SELECT_ROLE", map("role", r == null ? null : r.name()), null);
+    private void handleWelcome(WireCodec.Message m) {
+        if (welcomed || !"HANDSHAKING".equals(connectionState)
+                || !requests.isPending(m.requestId, "HELLO")) {
+            throw new IllegalArgumentException("UNEXPECTED_WELCOME");
+        }
+        if (requests.pulse(now())) {
+            close("Control request timeout");
+            return;
+        }
+        if (!options.mapHash.equals(WireCodec.string(m.body, "mapHash"))) {
+            notifyError(new GatewayError("MAP_MISMATCH", "Server map hash differs", false, m.requestId));
+            close("Map hash mismatch");
+            return;
+        }
+        if (!options.configHash.equals(WireCodec.string(m.body, "configHash"))) {
+            notifyError(new GatewayError("CONFIG_MISMATCH", "Server resource hashes differ", false, m.requestId));
+            close("Config hash mismatch");
+            return;
+        }
+        if (WireCodec.integer(m.body, "protocolVersion") != Protocol.VERSION
+                || WireCodec.integer(m.body, "heartbeatMs") != 1000
+                || WireCodec.integer(m.body, "disconnectMs") != 5000) {
+            throw new IllegalArgumentException("INVALID_WELCOME");
+        }
+        playerId = WireCodec.string(m.body, "playerId");
+        notifySession(new SessionInfo(WireCodec.string(m.body, "sessionId"), playerId));
+        requests.complete(m.requestId, "HELLO", null);
+        welcomed = true;
+        transitionState("JOINING", null);
+        sendControl("JOIN_ROOM", map("roomId", options.roomId.trim().toUpperCase(Locale.ROOT), "gameMode", options.gameMode.name()), null);
+    }
+
+    private void handleRoomState(WireCodec.Message m) {
+        RoomSnapshot room = codec.body(m, RoomSnapshot.class);
+        if (!roomStates.accept(room, m.body, options, playerId)) return;
+
+        Role nextRole = findRole(room, playerId);
+        if (snapshotRoom == null
+                || snapshotRoom.modeRevision() != room.modeRevision()
+                || snapshotRoom.fieldRevision() != room.fieldRevision()
+                || selfRole != nextRole) {
+            lastSentPoseTracking = null;
+        }
+        selfRole = nextRole;
+        running = (room.phase() == RoomPhase.RUNNING);
+
+        if (!Objects.equals(matchId, room.matchId())) {
+            lastViewTick = -1;
+            terminalViewReceived = false;
+            inputSeq = 0;
+            dropSeq = 0;
+            fieldIntentSeq = 0;
+            fieldDropSeq = 0;
+            fieldIntentHeld = false;
+            lastFieldDropPressed = false;
+            currentFrame = InputFrame.ZERO;
+            resetInputRecovery();
+            inputLeaseExpired = false;
+        }
+        if (!Objects.equals(matchId, room.matchId()) || room.phase() != RoomPhase.FINISHED) {
+            resultId = null;
+            acceptedResult = null;
+            resultConflictReported = false;
+        }
+        matchId = room.matchId();
+        snapshotRoom = room;
+        transitionState("CONNECTED", null);
+        notifyRoom(room);
+    }
+
+    private void handleDrawPreview(WireCodec.Message m) {
+        if (snapshotRoom == null
+                || snapshotRoom.mode() != GameMode.FIELD
+                || snapshotRoom.phase() != RoomPhase.LOBBY) {
+            return;
+        }
+        FieldDrawPreview preview = codec.body(m, FieldDrawPreview.class);
+        if (preview.fieldRevision() != snapshotRoom.fieldRevision()) {
+            return;
+        }
+        notifyDrawPreview(preview);
+    }
+
+    private void handleClassicSnapshot(WireCodec.Message m) {
+        if (resultId == null && snapshotRoom != null
+                && snapshotRoom.mode() == GameMode.CLASSIC
+                && Objects.equals(matchId, m.matchId)
+                && (snapshotRoom.phase() == RoomPhase.RUNNING || snapshotRoom.phase() == RoomPhase.FINISHED)) {
+            PlayerView view = codec.body(m, PlayerView.class);
+            SnapshotValidator.validate(view, playerId, snapshotRoom);
+            boolean terminal = snapshotRoom.phase() == RoomPhase.FINISHED;
+            if (view.tick < lastViewTick || (view.tick == lastViewTick && !terminal)
+                    || (terminal && terminalViewReceived)) return;
+            lastViewTick = view.tick;
+            if (terminal) terminalViewReceived = true;
+            notifyClassicView(view);
+        }
+    }
+
+    private void handleFieldSnapshot(WireCodec.Message m) {
+        if (resultId == null && snapshotRoom != null
+                && snapshotRoom.mode() == GameMode.FIELD
+                && Objects.equals(matchId, m.matchId)
+                && (snapshotRoom.phase() == RoomPhase.RUNNING || snapshotRoom.phase() == RoomPhase.FINISHED)) {
+            FieldSnapshot snap = codec.body(m, FieldSnapshot.class);
+            FieldSnapshotValidator.validate(snap, playerId, snapshotRoom);
+            long tick = snap.view().tick();
+            boolean terminal = snapshotRoom.phase() == RoomPhase.FINISHED;
+            if (tick < lastViewTick || (tick == lastViewTick && !terminal)
+                    || (terminal && terminalViewReceived)) return;
+            lastViewTick = tick;
+            if (terminal) terminalViewReceived = true;
+            notifyFieldView(snap);
+        }
+    }
+
+    private void handleGameOver(WireCodec.Message m) {
+        if (!Objects.equals(matchId, m.matchId)) return;
+        MatchResult result = codec.body(m, MatchResult.class);
+        if (acceptedResult != null) {
+            if (!sameResult(acceptedResult, result)) {
+                if (!resultConflictReported) {
+                    resultConflictReported = true;
+                    notifyError(new GatewayError(
+                            "RESULT_MISMATCH",
+                            "Conflicting game result ignored; first result retained",
+                            true,
+                            null));
+                }
+                return;
+            }
+            send("RESULT_ACK", null, matchId, map("resultId", acceptedResult.resultId));
+            return;
+        }
+        int maxTicks = (snapshotRoom != null && snapshotRoom.mode() == GameMode.FIELD && snapshotRoom.fieldRules() != null)
+                ? snapshotRoom.fieldRules().durationTicks()
+                : 5400;
+        int maxMarks = (snapshotRoom != null && snapshotRoom.mode() == GameMode.FIELD && snapshotRoom.fieldRules() != null)
+                ? snapshotRoom.fieldRules().maxMarks()
+                : 3;
+        if (!Objects.equals(matchId, result.matchId) || result.resultId.trim().isEmpty()
+                || result.elapsedTicks < 0 || result.elapsedTicks > maxTicks
+                || result.finalTick < 0 || result.finalTick > maxTicks
+                || result.marks < 0 || result.marks > maxMarks
+                || result.deliveredCount < 0 || result.deliveredCount > 3) {
+            throw new IllegalArgumentException("INVALID_RESULT");
+        }
+        roomStates.finish(matchId);
+        running = false;
+        currentFrame = InputFrame.ZERO;
+        inputLeaseExpired = false;
+        fieldIntentHeld = false;
+        acceptedResult = result;
+        resultId = result.resultId;
+        send("RESULT_ACK", null, matchId, map("resultId", resultId));
+        notifyResult(result);
     }
 
     @Override
-    public synchronized void setReady(boolean r) {
-        sendControl("SET_READY", map("ready", r), null);
+    public synchronized void setMode(GameMode mode) {
+        if (mode == null) return;
+        sendControl("SET_MODE", map("mode", mode.name()), null);
+    }
+
+    @Override
+    public synchronized void submitMap(long baseFieldRevision, FieldMapDraft draft) {
+        if (draft == null) return;
+        sendControl("SUBMIT_FIELD_MAP", new WireCodec.SubmitFieldMapBody(baseFieldRevision, draft), null);
+    }
+
+    @Override
+    public synchronized void submitFieldDrawPreview(FieldDrawPreview preview) {
+        if (preview == null || preview.stage() == null || preview.trail().size() > 40
+                || suspect || closed || socket == null || !socket.isOpen()) return;
+        for (PointM pt : preview.trail()) {
+            if (pt == null || !Double.isFinite(pt.x()) || !Double.isFinite(pt.y())) return;
+        }
+        if (snapshotRoom == null
+                || snapshotRoom.mode() != GameMode.FIELD
+                || snapshotRoom.phase() != RoomPhase.LOBBY) {
+            return;
+        }
+        if (preview.fieldRevision() != snapshotRoom.fieldRevision()) {
+            return;
+        }
+        send("FIELD_DRAW_PREVIEW", null, null, preview);
+    }
+
+    @Override
+    public synchronized void confirmFieldSetup(ConfirmFieldSetup confirmation) {
+        if (confirmation == null || confirmation.stage() == null) return;
+        sendControl("CONFIRM_FIELD_SETUP", map("stage", confirmation.stage().name()), null);
+    }
+
+    @Override
+    public synchronized void restartFieldDraw() {
+        sendControl("RESTART_FIELD_DRAW", map(), null);
+    }
+
+    @Override
+    public synchronized void selectRole(Role role) {
+        sendControl("SELECT_ROLE", map("role", role == null ? null : role.name()), null);
+    }
+
+    @Override
+    public synchronized void setReady(boolean ready) {
+        sendControl("SET_READY", map("ready", ready), null);
+    }
+
+    @Override
+    public synchronized void submitFieldPose(FieldPoseFrame frame) {
+        if (frame == null || suspect || closed || socket == null || !socket.isOpen()) return;
+        if (snapshotRoom == null || snapshotRoom.mode() != GameMode.FIELD
+                || snapshotRoom.fieldMap() == null || selfRole == null
+                || snapshotRoom.phase() == RoomPhase.FINISHED) {
+            return;
+        }
+        if (!frame.tracking()) {
+            if (Boolean.FALSE.equals(lastSentPoseTracking)) {
+                return;
+            }
+            lastSentPoseTracking = Boolean.FALSE;
+            FieldPoseBody body = new FieldPoseBody(
+                    snapshotRoom.modeRevision(),
+                    snapshotRoom.fieldRevision(),
+                    ++poseSeq,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null);
+            send("FIELD_POSE", null, running ? matchId : null, body);
+            return;
+        }
+
+        PointM pos = frame.position();
+        Long posAt = frame.positionSampleAtMs();
+        if (pos == null || posAt == null || !Double.isFinite(pos.x()) || !Double.isFinite(pos.y())) {
+            return;
+        }
+        long n = now();
+        int posAgeMs = clampAgeMs(n - posAt);
+
+        Double aimRad = null;
+        Integer aimAgeMs = null;
+        if (selfRole == Role.POLICE && frame.aimRad() != null && frame.aimSampleAtMs() != null
+                && Double.isFinite(frame.aimRad())) {
+            aimRad = frame.aimRad();
+            aimAgeMs = clampAgeMs(n - frame.aimSampleAtMs());
+        }
+
+        lastSentPoseTracking = Boolean.TRUE;
+        FieldPoseBody body = new FieldPoseBody(
+                snapshotRoom.modeRevision(),
+                snapshotRoom.fieldRevision(),
+                ++poseSeq,
+                true,
+                pos,
+                posAgeMs,
+                aimRad,
+                aimAgeMs);
+        send("FIELD_POSE", null, running ? matchId : null, body);
+    }
+
+    @Override
+    public synchronized void submitFieldIntent(FieldIntentFrame frame) {
+        if (frame == null) return;
+        if (!running || suspect || snapshotRoom == null
+                || snapshotRoom.mode() != GameMode.FIELD || selfRole != Role.THIEF) {
+            lastFieldDropPressed = frame.dropPressed();
+            if (!frame.interactHeld()) fieldIntentHeld = false;
+            return;
+        }
+        boolean heldChanged = (fieldIntentHeld != frame.interactHeld());
+        boolean dropRising = frame.dropPressed() && !lastFieldDropPressed;
+        lastFieldDropPressed = frame.dropPressed();
+        fieldIntentHeld = frame.interactHeld();
+
+        if (dropRising) {
+            sendFieldIntentInternal(fieldIntentHeld, ++fieldDropSeq);
+            lastFieldIntentSendAt = now();
+        } else if (heldChanged) {
+            sendFieldIntentInternal(fieldIntentHeld, null);
+            lastFieldIntentSendAt = now();
+        }
     }
 
     @Override
     public synchronized void submitInput(InputFrame f) {
         if (f == null) return;
+        if (snapshotRoom != null && snapshotRoom.mode() != GameMode.CLASSIC) return;
         sampledMoving = f.moveX != 0 || f.moveY != 0;
         sampledInteracting = f.interactHeld;
         sampledDropping = f.dropPressed;
         if (suspect) {
-            // Observe releases/presses during the outage without storing an effective frame or renewing its lease.
             movementNeedsNeutral = sampledMoving;
             interactionNeedsRelease = sampledInteracting;
             dropNeedsRelease = sampledDropping;
@@ -445,49 +695,27 @@ public final class WebSocketClientGateway implements ClientGateway {
         boolean edge = (currentFrame.interactHeld != held);
         boolean drop = f.dropPressed && !dropNeedsRelease;
 
-        currentFrame = new InputFrame(movementNeedsNeutral ? 0 : f.moveX,
-                movementNeedsNeutral ? 0 : f.moveY, held, false);
+        currentFrame = new InputFrame(
+                movementNeedsNeutral ? 0 : f.moveX,
+                movementNeedsNeutral ? 0 : f.moveY,
+                held,
+                false);
         inputLeaseExpired = false;
 
-        if (running && !suspect) {
+        if (running && !suspect && (snapshotRoom == null || snapshotRoom.mode() == GameMode.CLASSIC)) {
             if (drop) {
-                long allocatedDropId = ++dropSeq;
-                sendInput(allocatedDropId);
+                sendClassicInputInternal(++dropSeq);
                 lastSend = n;
             } else if (edge) {
-                sendInput(null);
+                sendClassicInputInternal(null);
                 lastSend = n;
             }
         }
     }
 
-    private void resetInputRecovery() {
-        sampledMoving = sampledInteracting = sampledDropping = false;
-        movementNeedsNeutral = interactionNeedsRelease = dropNeedsRelease = false;
-    }
-
-    private static boolean sameResult(MatchResult first, MatchResult next) {
-        return Objects.equals(first.resultId, next.resultId) && Objects.equals(first.matchId, next.matchId)
-                && first.winner == next.winner && first.reason == next.reason
-                && Objects.equals(first.departedPlayerId, next.departedPlayerId)
-                && first.elapsedTicks == next.elapsedTicks && first.marks == next.marks
-                && first.deliveredCount == next.deliveredCount && first.finalTick == next.finalTick;
-    }
-
-    private void sendInput(Long dropId) {
-        send("INPUT", null, matchId, map(
-                "inputSeq", ++inputSeq,
-                "moveX", currentFrame.moveX,
-                "moveY", currentFrame.moveY,
-                "interactHeld", currentFrame.interactHeld,
-                "dropId", dropId
-        ));
-    }
-
     @Override
     public synchronized void returnToLobby() {
         if (socket == null || !socket.isOpen()) {
-            // sendControl produces the same PENDING -> FAILED/NOT_CONNECTED as other controls.
             sendControl("RETURN_LOBBY", map("resultId", resultId), matchId);
             return;
         }
@@ -512,6 +740,7 @@ public final class WebSocketClientGateway implements ClientGateway {
     public void background() {
         synchronized (this) {
             currentFrame = InputFrame.ZERO;
+            fieldIntentHeld = false;
             sendControl("LEAVE_ROOM", map("reason", "BACKGROUND"), null);
         }
         close("Application entered background");
@@ -531,6 +760,7 @@ public final class WebSocketClientGateway implements ClientGateway {
             running = false;
             currentFrame = InputFrame.ZERO;
             inputLeaseExpired = false;
+            fieldIntentHeld = false;
             stopClock();
             old = socket;
             socket = null;
@@ -545,6 +775,50 @@ public final class WebSocketClientGateway implements ClientGateway {
         }
     }
 
+    private void sendClassicInputInternal(Long dropId) {
+        send("INPUT", null, matchId, map(
+                "inputSeq", ++inputSeq,
+                "moveX", currentFrame.moveX,
+                "moveY", currentFrame.moveY,
+                "interactHeld", currentFrame.interactHeld,
+                "dropId", dropId));
+    }
+
+    private void sendFieldIntentInternal(boolean held, Long dropId) {
+        send("FIELD_INTENT", null, matchId, new FieldIntentBody(++fieldIntentSeq, held, dropId));
+    }
+
+    private void resetInputRecovery() {
+        sampledMoving = sampledInteracting = sampledDropping = false;
+        movementNeedsNeutral = interactionNeedsRelease = dropNeedsRelease = false;
+    }
+
+    private static int clampAgeMs(long raw) {
+        if (raw <= 0L) return 0;
+        if (raw >= 5000L) return 5000;
+        return (int) raw;
+    }
+
+    private static Role findRole(RoomSnapshot room, String playerId) {
+        if (playerId == null) return null;
+        for (RoomMember p : room.players()) {
+            if (playerId.equals(p.playerId())) return p.role();
+        }
+        return null;
+    }
+
+    private static boolean sameResult(MatchResult first, MatchResult next) {
+        return Objects.equals(first.resultId, next.resultId)
+                && Objects.equals(first.matchId, next.matchId)
+                && first.winner == next.winner
+                && first.reason == next.reason
+                && Objects.equals(first.departedPlayerId, next.departedPlayerId)
+                && first.elapsedTicks == next.elapsedTicks
+                && first.marks == next.marks
+                && first.deliveredCount == next.deliveredCount
+                && first.finalTick == next.finalTick;
+    }
+
     private void stopClock() {
         if (clock != null) {
             clock.shutdownNow();
@@ -553,9 +827,7 @@ public final class WebSocketClientGateway implements ClientGateway {
     }
 
     private void transitionState(String newState, String reason) {
-        if (Objects.equals(this.connectionState, newState)) {
-            return;
-        }
+        if (Objects.equals(this.connectionState, newState)) return;
         this.connectionState = newState;
         notifyConnection(new ConnectionStatus(newState, reason));
     }
@@ -580,7 +852,7 @@ public final class WebSocketClientGateway implements ClientGateway {
             return;
         }
         long nextSeq = seq + 1;
-        String text = codec.encode(type, nextSeq, request, match, body);
+        String text = codec.encodeClient(type, nextSeq, request, match, body);
         seq = nextSeq;
         try {
             socket.send(text);
@@ -595,74 +867,68 @@ public final class WebSocketClientGateway implements ClientGateway {
 
     private void notifySession(SessionInfo s) {
         if (listener != null) {
-            try {
-                listener.onSession(s);
-            } catch (Throwable ignored) {}
+            try { listener.onSession(s); } catch (Throwable ignored) {}
         }
     }
 
     private void notifyControl(ControlStatus s) {
         if (listener != null) {
-            try {
-                listener.onControl(s);
-            } catch (Throwable ignored) {}
+            try { listener.onControl(s); } catch (Throwable ignored) {}
         }
     }
 
     private void notifyConnection(ConnectionStatus s) {
         if (listener != null) {
-            try {
-                listener.onConnection(s);
-            } catch (Throwable ignored) {}
+            try { listener.onConnection(s); } catch (Throwable ignored) {}
         }
     }
 
-    private void notifyRoom(RoomState s) {
+    private void notifyRoom(RoomSnapshot s) {
         if (listener != null) {
-            try {
-                listener.onRoom(s);
-            } catch (Throwable ignored) {}
+            try { listener.onRoom(s); } catch (Throwable ignored) {}
         }
     }
 
-    private void notifyView(PlayerView s) {
+    private void notifyDrawPreview(FieldDrawPreview p) {
         if (listener != null) {
-            try {
-                listener.onView(s);
-            } catch (Throwable ignored) {}
+            try { listener.onFieldDrawPreview(p); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyClassicView(PlayerView s) {
+        if (listener != null) {
+            try { listener.onClassicView(s); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void notifyFieldView(FieldSnapshot s) {
+        if (listener != null) {
+            try { listener.onFieldView(s); } catch (Throwable ignored) {}
         }
     }
 
     private void notifyResult(MatchResult s) {
         if (listener != null) {
-            try {
-                listener.onResult(s);
-            } catch (Throwable ignored) {}
+            try { listener.onResult(s); } catch (Throwable ignored) {}
         }
     }
 
     private void notifyError(GatewayError e) {
         if (listener != null) {
-            try {
-                listener.onError(e);
-            } catch (Throwable ignored) {}
+            try { listener.onError(e); } catch (Throwable ignored) {}
         }
     }
 
-    String getConnectionState() {
-        return connectionState;
+    long getPoseSeq() {
+        return poseSeq;
     }
 
-    boolean isClosedState() {
-        return closed;
+    long getFieldIntentSeq() {
+        return fieldIntentSeq;
     }
 
-    long getInputSeq() {
-        return inputSeq;
-    }
-
-    long getDropSeq() {
-        return dropSeq;
+    long getFieldDropSeq() {
+        return fieldDropSeq;
     }
 
     private static Map<String, Object> map(Object... fields) {

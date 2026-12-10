@@ -1,6 +1,6 @@
 package com.lightchase.network;
 
-import com.lightchase.contracts.ClientGateway;
+import com.lightchase.contracts.GameGateway;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -28,7 +28,7 @@ public class DocumentedProtocolTest {
         while (blocks.find()) {
             count++; String json = blocks.group(1);
             try {
-                WireCodec.Message envelope = codec.decode(json); seen.add(envelope.type);
+                WireCodec.Message envelope = codec.decodeFrame(json); seen.add(envelope.type);
                 if (clientTypes.contains(envelope.type)) codec.decodeClient(json); else codec.decodeServer(json);
             } catch (RuntimeException ex) { failures.add("JSON block " + count + ": " + ex.getClass().getSimpleName() + " " + ex.getMessage()); }
         }
@@ -43,9 +43,9 @@ public class DocumentedProtocolTest {
         StringBuilder statements = new StringBuilder(); int count = 0;
         while (calls.find()) { statements.append(calls.group()).append(";\n"); count++; }
         assertTrue("Keep an actual submitInput example in B7", count > 0);
-        String source = "import com.lightchase.contracts.*; class DocumentedInputCall { void sample(ClientGateway gateway, double moveX, double moveY, boolean interactHeld, boolean dropPressed) {\n" + statements + "} }";
+        String source = "import com.lightchase.contracts.*; class DocumentedInputCall { void sample(GameGateway gateway, double moveX, double moveY, boolean interactHeld, boolean dropPressed) {\n" + statements + "} }";
         Path file = temporary.newFile("DocumentedInputCall.java").toPath(); Files.writeString(file, source, StandardCharsets.UTF_8);
-        String contractClasses = Paths.get(ClientGateway.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        String contractClasses = Paths.get(GameGateway.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
         ByteArrayOutputStream diagnostics = new ByteArrayOutputStream();
         assertNotNull("This test runs on the configured JDK", ToolProvider.getSystemJavaCompiler());
         int exit = ToolProvider.getSystemJavaCompiler().run(null, diagnostics, diagnostics, "-encoding", "UTF-8", "-classpath", contractClasses, "-d", temporary.getRoot().toString(), file.toString());

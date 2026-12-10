@@ -1,9 +1,13 @@
-package com.lightchase.contracts.field;
+package com.lightchase.contracts;
 
-import com.lightchase.contracts.RoomPhase;
+import com.lightchase.contracts.field.FieldMap;
+import com.lightchase.contracts.field.FieldRules;
+import com.lightchase.contracts.field.FieldSetupStage;
+import com.lightchase.contracts.field.GameMode;
+
 import java.util.List;
 
-public record ModeRoomState(
+public record RoomSnapshot(
         String roomId,
         long revision,
         RoomPhase phase,
@@ -18,16 +22,16 @@ public record ModeRoomState(
         FieldRules fieldRules,
         String matchId,
         int countdownRemainingMs,
-        List<ModeRoomPlayer> players,
+        List<RoomMember> players,
         FieldSetupStage setupStage,
         String setupDrawerId) {
-    public ModeRoomState {
+    public RoomSnapshot {
         players = List.copyOf(players);
         setupStage = setupStage == null ? FieldSetupStage.NONE : setupStage;
     }
 
-    /** Keeps older callers and tests source-compatible while setup data is rolled out. */
-    public ModeRoomState(
+    /** Creates a snapshot with no active field setup. */
+    public RoomSnapshot(
             String roomId,
             long revision,
             RoomPhase phase,
@@ -42,9 +46,10 @@ public record ModeRoomState(
             FieldRules fieldRules,
             String matchId,
             int countdownRemainingMs,
-            List<ModeRoomPlayer> players) {
+            List<RoomMember> players) {
         this(roomId, revision, phase, mode, hostPlayerId, modeRevision, fieldRevision,
                 classicMapId, classicMapHash, classicConfigHash, fieldMap, fieldRules, matchId,
                 countdownRemainingMs, players, FieldSetupStage.NONE, null);
     }
+
 }

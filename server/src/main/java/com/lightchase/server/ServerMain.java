@@ -4,7 +4,6 @@ import com.lightchase.contracts.Protocol;
 import com.lightchase.contracts.field.FieldGeometryService;
 import com.lightchase.contracts.field.FieldMatchEngineFactory;
 import com.lightchase.contracts.field.FieldRules;
-import com.lightchase.contracts.field.ModeProtocol;
 import com.lightchase.data.DataFiles;
 import com.lightchase.data.FieldDataFiles;
 import com.lightchase.game.field.DefaultFieldGeometryService;
@@ -17,10 +16,7 @@ import org.slf4j.LoggerFactory;
 /**
  * The single production entrypoint for the Light Chase server.
  *
- * <p>One {@link LobbyServer} instance listens on one port and serves both existing protocol
- * families: legacy classic clients ({@link Protocol#VERSION}) and dual-mode FIELD clients
- * ({@link ModeProtocol#VERSION}). The protocol family is negotiated per connection from the
- * first frame, so no build-time or port-level choice between classic and field servers remains.
+ * <p>One lobby serves CLASSIC and FIELD rooms on the same versioned connection.
  *
  * <p>Field rules, geometry and the match-engine factory are wired directly (no reflection): the
  * server refuses to boot when the bundled field rules resource is missing or inconsistent.
@@ -58,9 +54,7 @@ public final class ServerMain {
             throw ex;
         }
         System.out.println("Light Chase v3 unified server listening on ws://0.0.0.0:" + server.getPort() + "/game");
-        System.out.println("One port accepts classic protocol v" + Protocol.VERSION
-                + " and dual-mode protocol v" + ModeProtocol.VERSION
-                + " (CLASSIC + FIELD rooms); classic state and mode state replies follow each session's family.");
+        System.out.println("Protocol v" + Protocol.VERSION + " serves CLASSIC and FIELD rooms.");
         System.out.println("V1 simulation/input, GAME_OVER retry, RESULT_ACK, RETURN_LOBBY rematch, backpressure, rate limiting, and diagnostic logging available.");
         System.out.println("Classic map: " + data.map.mapId
                 + "; field rules tickRate=" + FieldDataFiles.bundledRules().tickRate()

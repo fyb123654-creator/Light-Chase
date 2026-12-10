@@ -4,15 +4,15 @@ import com.lightchase.contracts.Role;
 import com.lightchase.contracts.field.FieldPlayerView;
 import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.GameMode;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import java.util.Objects;
 
-/** Semantic checks for incoming FIELD_SNAPSHOT frames against the active ModeRoomState. */
+/** Semantic checks for incoming FIELD_SNAPSHOT frames against the active RoomSnapshot. */
 final class FieldSnapshotValidator {
     private FieldSnapshotValidator() {}
 
-    static void validate(FieldSnapshot snapshot, String playerId, ModeRoomState room) {
+    static void validate(FieldSnapshot snapshot, String playerId, RoomSnapshot room) {
         if (playerId == null || room == null || room.mode() != GameMode.FIELD
                 || room.fieldMap() == null || room.fieldRules() == null) {
             bad();
@@ -24,8 +24,8 @@ final class FieldSnapshotValidator {
                 || !Objects.equals(playerId, view.self().playerId())) {
             bad();
         }
-        ModeRoomPlayer self = null;
-        for (ModeRoomPlayer member : room.players()) {
+        RoomMember self = null;
+        for (RoomMember member : room.players()) {
             if (Objects.equals(playerId, member.playerId())) {
                 self = member;
                 break;

@@ -189,7 +189,7 @@ public class GatewaySuspectInputTest {
                 phase == RoomPhase.COUNTDOWN ? 3000 : 0, Arrays.asList(
                 new RoomPlayer("p-1", Role.THIEF, ready, "CONNECTED", false),
                 new RoomPlayer("p-2", Role.POLICE, ready, "CONNECTED", false)));
-        peer.conn.send(codec.encode("ROOM_STATE", ++seq, null, null, state));
+        peer.conn.send(codec.encode("ROOM_STATE", ++seq, null, null, ProtocolContractTest.classicRoom(state)));
         assertNotNull("Room receive barrier", rooms.poll(3, TimeUnit.SECONDS));
     }
 }

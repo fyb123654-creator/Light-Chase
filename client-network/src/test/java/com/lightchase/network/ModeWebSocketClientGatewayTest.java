@@ -35,9 +35,9 @@ import com.lightchase.contracts.field.FieldSnapshot;
 import com.lightchase.contracts.field.FieldThief;
 import com.lightchase.contracts.field.GameMode;
 import com.lightchase.contracts.field.MaterialOrigin;
-import com.lightchase.contracts.field.ModeGatewayListener;
-import com.lightchase.contracts.field.ModeRoomPlayer;
-import com.lightchase.contracts.field.ModeRoomState;
+import com.lightchase.contracts.GameGatewayListener;
+import com.lightchase.contracts.RoomMember;
+import com.lightchase.contracts.RoomSnapshot;
 import com.lightchase.contracts.field.PointM;
 import com.lightchase.contracts.field.PoseStatus;
 import java.io.IOException;
@@ -49,11 +49,11 @@ import org.junit.Test;
 
 public class ModeWebSocketClientGatewayTest {
 
-    private static final class RecordingListener implements ModeGatewayListener {
+    private static final class RecordingListener implements GameGatewayListener {
         SessionInfo session;
         final List<ControlStatus> controls = new ArrayList<>();
         final List<ConnectionStatus> connections = new ArrayList<>();
-        final List<ModeRoomState> rooms = new ArrayList<>();
+        final List<RoomSnapshot> rooms = new ArrayList<>();
         final List<PlayerView> classicViews = new ArrayList<>();
         final List<FieldSnapshot> fieldViews = new ArrayList<>();
         final List<MatchResult> results = new ArrayList<>();
@@ -62,7 +62,7 @@ public class ModeWebSocketClientGatewayTest {
         @Override public void onSession(SessionInfo session) { this.session = session; }
         @Override public void onControl(ControlStatus status) { controls.add(status); }
         @Override public void onConnection(ConnectionStatus status) { connections.add(status); }
-        @Override public void onRoom(ModeRoomState room) { rooms.add(room); }
+        @Override public void onRoom(RoomSnapshot room) { rooms.add(room); }
         @Override public void onClassicView(PlayerView view) { classicViews.add(view); }
         @Override public void onFieldView(FieldSnapshot snapshot) { fieldViews.add(snapshot); }
         @Override public void onResult(MatchResult result) { results.add(result); }
@@ -72,7 +72,7 @@ public class ModeWebSocketClientGatewayTest {
     @Test
     public void rejectsInvalidAddressAndGuardsDisconnectedOperations() {
         RecordingListener listener = new RecordingListener();
-        ModeWebSocketClientGateway gateway = new ModeWebSocketClientGateway(() -> 1000L, 1000, 3000, 5000, 250, 0);
+        WebSocketClientGateway gateway = new WebSocketClientGateway(() -> 1000L, 1000, 3000, 5000, 250, 0);
 
         gateway.connect(new ConnectionOptions("bad host!", 8080, "R1", "1.0", "mh", "ch"), listener);
         assertEquals(1, listener.errors.size());
@@ -111,20 +111,20 @@ public class ModeWebSocketClientGatewayTest {
         FieldMap goodMap = new FieldMap(canonical, realHash, new FieldGeometry(List.of()));
 
         ConnectionOptions opts = new ConnectionOptions("127.0.0.1", 8080, "R1", "1.0", "mh", "ch");
-        ModeRoomStateTracker tracker = new ModeRoomStateTracker();
+        RoomStateTracker tracker = new RoomStateTracker();
 
-        ModeRoomState goodRoom = new ModeRoomState(
+        RoomSnapshot goodRoom = new RoomSnapshot(
                 "R1", 1, RoomPhase.RUNNING, GameMode.FIELD, "p1", 1, 2,
                 "test-room", "mh", "ch", goodMap, rules, "m-1", 0,
                 List.of(
-                        new ModeRoomPlayer("p1", Role.POLICE, true, "CONNECTED", false, null),
-                        new ModeRoomPlayer("p2", Role.THIEF, true, "CONNECTED", false, null)));
+                        new RoomMember("p1", Role.POLICE, true, "CONNECTED", false, null),
+                        new RoomMember("p2", Role.THIEF, true, "CONNECTED", false, null)));
         JsonObject goodJson = new com.google.gson.Gson().toJsonTree(goodRoom).getAsJsonObject();
         assertTrue(tracker.accept(goodRoom, goodJson, opts, "p1"));
 
         // Tampered mapHash rejected by RoomStateTracker.
         FieldMap tamperedMap = new FieldMap(canonical, "0".repeat(64), new FieldGeometry(List.of()));
-        ModeRoomState tamperedRoom = new ModeRoomState(
+        RoomSnapshot tamperedRoom = new RoomSnapshot(
                 "R1", 2, RoomPhase.RUNNING, GameMode.FIELD, "p1", 1, 2,
                 "test-room", "mh", "ch", tamperedMap, rules, "m-1", 0, goodRoom.players());
         JsonObject tamperedJson = new com.google.gson.Gson().toJsonTree(tamperedRoom).getAsJsonObject();

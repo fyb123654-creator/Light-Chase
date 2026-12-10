@@ -1,2 +1,2 @@
 package com.lightchase.contracts;
-public final class Protocol { public static final int VERSION = 4; private Protocol() {} }
+public final class Protocol { public static final int VERSION = 5; private Protocol() {} }

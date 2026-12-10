@@ -164,7 +164,7 @@ public class GatewaySnapshotTest {
                 match, phase == RoomPhase.COUNTDOWN ? 3000 : 0, Arrays.asList(
                 new RoomPlayer("p-1", role, phase != RoomPhase.LOBBY, "CONNECTED", false),
                 new RoomPlayer("p-2", other, phase != RoomPhase.LOBBY, "CONNECTED", false)));
-        peer.conn.send(codec.encode("ROOM_STATE", ++seq, null, null, room));
+        peer.conn.send(codec.encode("ROOM_STATE", ++seq, null, null, ProtocolContractTest.classicRoom(room)));
         assertNotNull("ROOM_STATE receive barrier", rooms.poll(2, TimeUnit.SECONDS));
     }
     private JsonObject view(long tick) throws Exception {
