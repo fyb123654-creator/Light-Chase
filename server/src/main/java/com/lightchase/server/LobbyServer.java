@@ -92,6 +92,7 @@ public final class LobbyServer extends WebSocketServer {
     private final Map<WebSocket, Session> sessions = new LinkedHashMap<>();
     private final ConcurrentMap<WebSocket, InboundAdmission> inbound = new ConcurrentHashMap<>();
     private final Map<String, Room> rooms = new LinkedHashMap<>();
+    private final Random fieldSetupRandom = new Random();
     private final CountDownLatch started = new CountDownLatch(1);
     private final AtomicBoolean stopping = new AtomicBoolean();
     private volatile Exception startFailure;
@@ -157,6 +158,7 @@ public final class LobbyServer extends WebSocketServer {
         FieldDrawPreview latestDrawPreview;
         FieldSetupStage setupStage = FieldSetupStage.NONE;
         String setupDrawerId;
+        FieldSetupCoordinator sharedSetup;
         long countdownStartedAt, countdownBroadcastAt;
         int countdownRemainingMs;
         String matchId;
@@ -502,7 +504,8 @@ public final class LobbyServer extends WebSocketServer {
     private void fieldDrawPreview(WebSocket connection, Session session, WireCodec.Message message) {
         if (session.roomId == null) return;
         Room room = rooms.get(session.roomId);
-        if (room == null || room.mode != GameMode.FIELD || room.phase != RoomPhase.LOBBY) return;
+        if (room == null || room.mode != GameMode.FIELD || room.phase != RoomPhase.LOBBY
+                || room.sharedSetup != null) return;
         long now = clock.getAsLong();
         if (now - session.previewWindowStart >= 1000) {
             session.previewWindowStart = now;
@@ -541,6 +544,14 @@ public final class LobbyServer extends WebSocketServer {
         }
         if (room.phase != RoomPhase.LOBBY) {
             reject(connection, session, message, "INVALID_PHASE", "Field setup can only be confirmed in LOBBY", false);
+            return;
+        }
+        if (room.sharedSetup != null) {
+            confirmSharedFieldSetup(connection, session, message, room);
+            return;
+        }
+        if (!message.body.has("stage")) {
+            reject(connection, session, message, "INVALID_STAGE", "Shared field setup is inactive", false);
             return;
         }
         if (room.members.size() != 2 || room.setupDrawerId == null) {
@@ -624,6 +635,32 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    private void confirmSharedFieldSetup(
+            WebSocket connection, Session session, WireCodec.Message message, Room room) {
+        if (!message.body.has("fieldRevision") || room.members.size() != 2
+                || room.sharedSetup.boundaryDrawerId() == null) {
+            reject(connection, session, message, "INVALID_STAGE", "Two players must enter shared setup", false);
+            return;
+        }
+        if (!checkFieldRevision(connection, session, message, room, "fieldRevision")) return;
+        boolean confirmed = WireCodec.bool(message.body, "confirmed");
+        if (confirmed && room.fieldMap == null) {
+            reject(connection, session, message, "NO_BOUNDARY", "Publish a valid map before confirming", false);
+            return;
+        }
+        if (confirmed && !session.ready) {
+            reject(connection, session, message, "INVALID_STAGE", "Ready up before confirming the map", false);
+            return;
+        }
+        boolean changed = room.sharedSetup.setConfirmed(session.playerId, confirmed);
+        if (changed) {
+            startCountdownIfReady(session.roomId, room, clock.getAsLong());
+            room.revision++;
+        }
+        ack(connection, session, message);
+        if (changed) broadcastRoom(session.roomId);
+    }
+
     private void restartFieldDraw(WebSocket connection, Session session, WireCodec.Message message) {
         if (session.roomId == null) {
             reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
@@ -636,6 +673,26 @@ public final class LobbyServer extends WebSocketServer {
         }
         if (room.phase != RoomPhase.LOBBY) {
             reject(connection, session, message, "INVALID_PHASE", "Field setup can only be restarted in LOBBY", false);
+            return;
+        }
+        if (room.sharedSetup != null) {
+            if (!message.body.has("baseFieldRevision")
+                    || !session.playerId.equals(room.sharedSetup.boundaryDrawerId())) {
+                reject(connection, session, message, "INVALID_STAGE", "Only the assigned player may redraw the boundary", false);
+                return;
+            }
+            if (!checkFieldRevision(connection, session, message, room, "baseFieldRevision")) return;
+            boolean changed = room.fieldMap != null;
+            if (changed) {
+                replaceFieldMap(room, null);
+                room.revision++;
+            }
+            ack(connection, session, message);
+            if (changed) broadcastRoom(session.roomId);
+            return;
+        }
+        if (message.body.has("baseFieldRevision")) {
+            reject(connection, session, message, "INVALID_STAGE", "Shared field setup is inactive", false);
             return;
         }
         switch (room.setupStage) {
@@ -690,6 +747,10 @@ public final class LobbyServer extends WebSocketServer {
             if (room.setupStage == FieldSetupStage.NONE) {
                 room.setupDrawerId = null;
             }
+            return;
+        }
+        if (room.sharedSetup != null) {
+            room.sharedSetup.assignBoundaryDrawer(first.playerId, second.playerId, fieldSetupRandom);
             return;
         }
         if (forceReseed || room.setupStage == FieldSetupStage.NONE
@@ -839,17 +900,16 @@ public final class LobbyServer extends WebSocketServer {
         boolean readyChanged = !Objects.equals(session.lastFieldReady, updated);
         if (room.phase == RoomPhase.COUNTDOWN && !canStart(room, now)) {
             clearPreparation(room);
+            readyChanged = true;
+        } else if (room.sharedSetup != null) {
+            readyChanged = startCountdownIfReady(session.roomId, room, now) || readyChanged;
+        } else if (room.phase == RoomPhase.LOBBY && session.ready && !isFieldPlayerStartable(room, session, now)) {
+            session.ready = false;
+            readyChanged = true;
+        }
+        if (readyChanged) {
             room.revision++;
             broadcastRoom(session.roomId);
-        } else {
-            if (room.phase == RoomPhase.LOBBY && session.ready && !isFieldPlayerStartable(room, session, now)) {
-                session.ready = false;
-                readyChanged = true;
-            }
-            if (readyChanged) {
-                room.revision++;
-                broadcastRoom(session.roomId);
-            }
         }
     }
 
@@ -1046,6 +1106,7 @@ public final class LobbyServer extends WebSocketServer {
             if (fieldEnabled && room.mode == GameMode.FIELD) {
                 room.fieldMap = null;
                 room.fieldRevision++;
+                if (room.sharedSetup != null) room.sharedSetup.reset();
                 // A finished round takes its floor with it: the next one is walked again, so the
                 // room goes back to a plain FIELD lobby instead of asking for a map it lost.
                 room.setupStage = FieldSetupStage.NONE;
@@ -1124,7 +1185,8 @@ public final class LobbyServer extends WebSocketServer {
             return;
         }
         GameMode target = GameMode.valueOf(WireCodec.string(message.body, "mode"));
-        if (room.mode == target) {
+        boolean enableSharedSetup = message.body.has("sharedFieldSetup") && room.sharedSetup == null;
+        if (room.mode == target && !enableSharedSetup) {
             ack(connection, session, message);
             sendRoom(connection, session);
             return;
@@ -1133,6 +1195,14 @@ public final class LobbyServer extends WebSocketServer {
         room.modeRevision++;
         room.fieldRevision++;
         room.fieldMap = null;
+        if (enableSharedSetup) {
+            room.sharedSetup = new FieldSetupCoordinator();
+            room.setupStage = FieldSetupStage.NONE;
+            room.setupDrawerId = null;
+            room.latestDrawPreview = null;
+        } else if (target == GameMode.CLASSIC) {
+            room.sharedSetup = null;
+        }
         clearPreparation(room);
         seedFieldSetupIfReady(room, true);
         for (WebSocket peer : room.members) {
@@ -1161,14 +1231,25 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "INVALID_PHASE", "Map can only be submitted in LOBBY", false);
             return;
         }
-        if (!Objects.equals(room.hostPlayerId, session.playerId)) {
+        if (room.sharedSetup == null && !Objects.equals(room.hostPlayerId, session.playerId)) {
             reject(connection, session, message, "NOT_ROOM_HOST", "Only the room host can submit the field map", false);
             return;
         }
+        if (!checkFieldRevision(connection, session, message, room, "baseFieldRevision")) return;
         WireCodec.SubmitFieldMapBody body = codec.body(message, WireCodec.SubmitFieldMapBody.class);
-        if (body.baseFieldRevision() != room.fieldRevision) {
-            reject(connection, session, message, "STALE_FIELD_MAP", "Base field revision is stale", false);
-            return;
+        if (room.sharedSetup != null) {
+            String drawer = room.sharedSetup.boundaryDrawerId();
+            if (drawer == null || room.members.size() != 2) {
+                reject(connection, session, message, "INVALID_STAGE", "Two players must enter shared setup", false);
+                return;
+            }
+            if (!drawer.equals(session.playerId)
+                    && (room.fieldMap == null || !room.fieldMap.map().boundary().equals(body.draft().boundary())
+                            || !room.fieldMap.map().referenceId().equals(body.draft().referenceId()))) {
+                reject(connection, session, message, "NOT_BOUNDARY_DRAWER",
+                        "Only the assigned player may change the boundary", false);
+                return;
+            }
         }
         FieldGeometry geometry;
         FieldMapDraft canonical;
@@ -1186,10 +1267,28 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "INVALID_FIELD_MAP", ex.getMessage(), false);
             return;
         }
-        room.fieldMap = new FieldMap(canonical, mapHash, geometry);
+        replaceFieldMap(room, new FieldMap(canonical, mapHash, geometry));
+        room.revision++;
+        ack(connection, session, message);
+        broadcastRoom(session.roomId);
+    }
+
+    private boolean checkFieldRevision(
+            WebSocket connection, Session session, WireCodec.Message message, Room room, String key) {
+        if (WireCodec.integer(message.body, key) == room.fieldRevision) return true;
+        reject(connection, session, message, "STALE_FIELD_MAP", "Field map revision is stale", false);
+        return false;
+    }
+
+    private void replaceFieldMap(Room room, FieldMap fieldMap) {
+        room.fieldMap = fieldMap;
         room.fieldRevision++;
-        room.setupStage = FieldSetupStage.READY;
-        clearPreparation(room);
+        if (room.sharedSetup == null) {
+            room.setupStage = FieldSetupStage.READY;
+            clearPreparation(room);
+        } else {
+            room.sharedSetup.clearConfirmations();
+        }
         for (WebSocket peer : room.members) {
             Session s = sessions.get(peer);
             if (s != null) {
@@ -1197,9 +1296,6 @@ public final class LobbyServer extends WebSocketServer {
                 s.lastFieldReady = null;
             }
         }
-        room.revision++;
-        ack(connection, session, message);
-        broadcastRoom(session.roomId);
     }
 
     private void selectRole(WebSocket connection, Session session, WireCodec.Message message) {
@@ -1237,7 +1333,8 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     private boolean lobbyPhase(WebSocket connection, Session session, WireCodec.Message message, Room room) {
-        if (room.phase == RoomPhase.LOBBY || room.phase == RoomPhase.COUNTDOWN) return true;
+        if (room.phase == RoomPhase.LOBBY
+                || (room.phase == RoomPhase.COUNTDOWN && room.sharedSetup == null)) return true;
         reject(connection, session, message, "INVALID_PHASE", "Preparation is only available before a match", false);
         return false;
     }
@@ -1257,7 +1354,7 @@ public final class LobbyServer extends WebSocketServer {
         long now = clock.getAsLong();
         // Before a field map exists READY means "ready to draw the room". The pose/start-zone
         // checks only apply to the second READY, when the map is present and a match can start.
-        if (ready && fieldEnabled && room.mode == GameMode.FIELD && room.fieldMap != null) {
+        if (ready && fieldEnabled && room.mode == GameMode.FIELD && room.fieldMap != null && room.sharedSetup == null) {
             FieldReady fr = session.poseTracker.evaluateReady(
                     room.fieldMap, fieldRules, fieldGeometry, session.role, now);
             if (fr.poseStatus() != PoseStatus.VALID) {
@@ -1282,13 +1379,7 @@ public final class LobbyServer extends WebSocketServer {
             else {
                 session.ready = true;
                 seedFieldSetupIfReady(room, false);
-                if (canStart(room, now)) {
-                    room.phase = RoomPhase.COUNTDOWN;
-                    room.countdownStartedAt = room.countdownBroadcastAt = now;
-                    room.countdownRemainingMs = countdownDurationMs(room);
-                    log.info("[STATE_TRANSITION] roomId={} phase transition: LOBBY -> COUNTDOWN, durationMs={}, revision={}",
-                            session.roomId, room.countdownRemainingMs, room.revision + 1);
-                }
+                startCountdownIfReady(session.roomId, room, now);
             }
             room.revision++;
         }
@@ -1296,6 +1387,16 @@ public final class LobbyServer extends WebSocketServer {
                 session.playerId, ready, session.roomId, room.revision);
         ack(connection, session, message);
         if (changed) broadcastRoom(session.roomId); else sendRoom(connection, session);
+    }
+
+    private boolean startCountdownIfReady(String id, Room room, long now) {
+        if (room.phase != RoomPhase.LOBBY || !canStart(room, now)) return false;
+        room.phase = RoomPhase.COUNTDOWN;
+        room.countdownStartedAt = room.countdownBroadcastAt = now;
+        room.countdownRemainingMs = countdownDurationMs(room);
+        log.info("[STATE_TRANSITION] roomId={} phase transition: LOBBY -> COUNTDOWN, durationMs={}, revision={}",
+                id, room.countdownRemainingMs, room.revision + 1);
+        return true;
     }
 
     private boolean canStart(Room room, long now) {
@@ -1309,6 +1410,7 @@ public final class LobbyServer extends WebSocketServer {
         if (!baseReady) return false;
         if (fieldEnabled && room.mode == GameMode.FIELD) {
             if (room.fieldMap == null || first.suspect || second.suspect) return false;
+            if (room.sharedSetup != null && room.sharedSetup.confirmedCount() != 2) return false;
             return isFieldPlayerStartable(room, first, now) && isFieldPlayerStartable(room, second, now);
         }
         return true;
@@ -1333,6 +1435,7 @@ public final class LobbyServer extends WebSocketServer {
         room.phase = RoomPhase.LOBBY;
         room.countdownStartedAt = room.countdownBroadcastAt = 0;
         room.countdownRemainingMs = 0;
+        if (room.sharedSetup != null) room.sharedSetup.clearConfirmations();
         for (WebSocket peer : room.members) {
             Session session = sessions.get(peer);
             if (session != null) session.ready = false;
@@ -1717,7 +1820,9 @@ public final class LobbyServer extends WebSocketServer {
                 room.countdownRemainingMs,
                 players,
                 room.mode == GameMode.FIELD ? room.setupStage : FieldSetupStage.NONE,
-                room.mode == GameMode.FIELD ? room.setupDrawerId : null);
+                room.mode == GameMode.FIELD ? room.setupDrawerId : null,
+                room.sharedSetup == null ? null : room.sharedSetup.boundaryDrawerId(),
+                room.sharedSetup == null ? null : room.sharedSetup.confirmedCount());
     }
 
     private void sendRoom(WebSocket connection, Session session) {
@@ -1790,7 +1895,10 @@ public final class LobbyServer extends WebSocketServer {
         if (room.phase == RoomPhase.LOBBY || room.phase == RoomPhase.COUNTDOWN) {
             clearPreparation(room);
             FieldSetupStage previousSetup = room.setupStage;
-            if (fieldEnabled && room.mode == GameMode.FIELD) {
+            if (room.sharedSetup != null) {
+                room.sharedSetup.reset();
+                replaceFieldMap(room, null);
+            } else if (fieldEnabled && room.mode == GameMode.FIELD) {
                 clearDrawPreview(room, previewStageName(previousSetup));
                 if (hostTransferred) {
                     room.fieldMap = null;
@@ -1815,6 +1923,7 @@ public final class LobbyServer extends WebSocketServer {
             room.revision++;
             broadcastRoom(session.roomId);
         } else if (room.phase == RoomPhase.FINISHED) {
+            if (room.sharedSetup != null) room.sharedSetup.reset();
             checkLobbyTransition(session.roomId, room);
         } else {
             room.revision++;
@@ -1912,16 +2021,15 @@ public final class LobbyServer extends WebSocketServer {
                 if (!Objects.equals(s.lastFieldReady, fr)) {
                     changed = true;
                 }
-                // Only a published floor can invalidate a READY. Before the drawing pass the floor
-                // does not exist yet, so there is no start zone to stand in and no pose to check:
-                // clearing READY here would cancel the very agreement that opens the drawing pass,
-                // which is exactly what "ready, then instantly not ready" looked like in the field.
-                if (room.fieldMap != null && s.ready && !isFieldPlayerStartable(room, s, now)) {
+                // Staged setup uses a second READY tied to the start-zone pose.
+                // Shared setup retains the initial READY and checks pose at countdown entry.
+                if (room.sharedSetup == null && room.fieldMap != null && s.ready
+                        && !isFieldPlayerStartable(room, s, now)) {
                     s.ready = false;
                     changed = true;
                 }
             }
-            if (changed) {
+            if ((room.sharedSetup != null && startCountdownIfReady(id, room, now)) || changed) {
                 room.revision++;
                 broadcastRoom(id);
             }

@@ -183,6 +183,167 @@ public class ModeNetworkIntegrationTest {
     }
 
     @Test
+    public void sharedSetupSynchronizesEditsAndConfirmsTheCurrentMapBeforeStarting() throws Exception {
+        WebSocketClientGateway host = new WebSocketClientGateway();
+        WebSocketClientGateway guest = new WebSocketClientGateway();
+        TestListener hostL = new TestListener();
+        TestListener guestL = new TestListener();
+        try {
+            RoomSnapshot setup = enterSharedSetup(host, guest, hostL, guestL);
+            boolean hostDraws = setup.boundaryDrawerId().equals(hostL.session.playerId);
+            WebSocketClientGateway drawer = hostDraws ? host : guest;
+            WebSocketClientGateway wallEditor = hostDraws ? guest : host;
+            TestListener drawerL = hostDraws ? hostL : guestL;
+            TestListener wallEditorL = hostDraws ? guestL : hostL;
+            long firstRevision = setup.fieldRevision();
+            drawer.submitFieldDrawPreview(new FieldDrawPreview(
+                    firstRevision, FieldPreviewStage.BOUNDARY, List.of(new PointM(1, 1))));
+            drawer.confirmFieldSetup(firstRevision, true);
+            assertControlError(drawerL, "CONFIRM_FIELD_SETUP", "NO_BOUNDARY");
+            wallEditor.submitMap(firstRevision, sampleDraft);
+            assertControlError(wallEditorL, "SUBMIT_FIELD_MAP", "NOT_BOUNDARY_DRAWER");
+            FieldMapDraft invalid = new FieldMapDraft(
+                    sampleDraft.schemaVersion(), "REJECT_ME", sampleDraft.boundary(), sampleDraft.walls(),
+                    sampleDraft.starts(), sampleDraft.materials(), sampleDraft.exits());
+            drawer.submitMap(firstRevision, invalid);
+            assertControlError(drawerL, "SUBMIT_FIELD_MAP", "INVALID_FIELD_MAP");
+
+            drawer.submitMap(firstRevision, sampleDraft);
+            awaitControl(drawerL, "SUBMIT_FIELD_MAP");
+            RoomSnapshot published = awaitMapRevision(hostL, guestL, firstRevision + 1);
+            assertEquals(DEMO_HASH, published.fieldMap().mapHash());
+
+            // Simulate the review pause so the sequence stays within the 10/s control budget.
+            Thread.sleep(1050);
+            host.confirmFieldSetup(published.fieldRevision(), true);
+            awaitControl(hostL, "CONFIRM_FIELD_SETUP");
+            awaitRoom(hostL, r -> Integer.valueOf(1).equals(r.confirmedCount()));
+            awaitRoom(guestL, r -> Integer.valueOf(1).equals(r.confirmedCount()));
+            host.confirmFieldSetup(published.fieldRevision(), false);
+            awaitControl(hostL, "CONFIRM_FIELD_SETUP");
+            awaitRoom(guestL, r -> Integer.valueOf(0).equals(r.confirmedCount()));
+            host.confirmFieldSetup(published.fieldRevision(), true);
+            awaitControl(hostL, "CONFIRM_FIELD_SETUP");
+
+            FieldMapDraft withoutWalls = new FieldMapDraft(
+                    sampleDraft.schemaVersion(), sampleDraft.referenceId(), sampleDraft.boundary(),
+                    List.of(), sampleDraft.starts(), sampleDraft.materials(), sampleDraft.exits());
+            guest.submitMap(published.fieldRevision(), withoutWalls);
+            awaitControl(guestL, "SUBMIT_FIELD_MAP");
+            RoomSnapshot edited = awaitMapRevision(hostL, guestL, published.fieldRevision() + 1);
+            assertTrue(edited.fieldMap().map().walls().isEmpty());
+            assertEquals(Integer.valueOf(0), edited.confirmedCount());
+            host.confirmFieldSetup(published.fieldRevision(), true);
+            assertControlError(hostL, "CONFIRM_FIELD_SETUP", "STALE_FIELD_MAP");
+            host.submitMap(published.fieldRevision(), sampleDraft);
+            assertControlError(hostL, "SUBMIT_FIELD_MAP", "STALE_FIELD_MAP");
+
+            // The assigned drawer can clear and redraw while the room remains in setup.
+            wallEditor.restartFieldDraw(edited.fieldRevision());
+            assertControlError(wallEditorL, "RESTART_FIELD_DRAW", "INVALID_STAGE");
+            drawer.restartFieldDraw(edited.fieldRevision());
+            awaitControl(drawerL, "RESTART_FIELD_DRAW");
+            RoomSnapshot cleared = awaitMapRevision(hostL, guestL, edited.fieldRevision() + 1);
+            assertNull(cleared.fieldMap());
+            assertEquals(setup.boundaryDrawerId(), cleared.boundaryDrawerId());
+            drawer.submitMap(cleared.fieldRevision(), sampleDraft);
+            awaitControl(drawerL, "SUBMIT_FIELD_MAP");
+            RoomSnapshot latest = awaitMapRevision(hostL, guestL, cleared.fieldRevision() + 1);
+
+            host.confirmFieldSetup(latest.fieldRevision(), true);
+            awaitControl(hostL, "CONFIRM_FIELD_SETUP");
+            guest.confirmFieldSetup(latest.fieldRevision(), true);
+            awaitControl(guestL, "CONFIRM_FIELD_SETUP");
+            RoomSnapshot confirmed = awaitRoom(hostL, r -> Integer.valueOf(2).equals(r.confirmedCount()));
+            assertEquals(RoomPhase.LOBBY, confirmed.phase());
+            awaitRoom(guestL, r -> Integer.valueOf(2).equals(r.confirmedCount()));
+
+            RoomSnapshot countdown = awaitRoomWhilePosing(host, guest, hostL, guestL,
+                    r -> r.phase() == RoomPhase.COUNTDOWN);
+            assertEquals(Integer.valueOf(2), countdown.confirmedCount());
+            RoomSnapshot running = awaitRoomWhilePosing(host, guest, hostL, guestL,
+                    r -> r.phase() == RoomPhase.RUNNING);
+            assertNotNull(running.matchId());
+            assertEquals(latest.fieldRevision(), running.fieldRevision());
+            assertTrue(hostL.previews.isEmpty() && guestL.previews.isEmpty());
+        } finally {
+            host.close();
+            guest.close();
+        }
+    }
+
+    @Test
+    public void sharedSetupDiscardsMapAndAssignmentWhenTheBoundaryDrawerDisconnects() throws Exception {
+        WebSocketClientGateway host = new WebSocketClientGateway();
+        WebSocketClientGateway guest = new WebSocketClientGateway();
+        TestListener hostL = new TestListener();
+        TestListener guestL = new TestListener();
+        try {
+            RoomSnapshot setup = enterSharedSetup(host, guest, hostL, guestL);
+            boolean hostDraws = setup.boundaryDrawerId().equals(hostL.session.playerId);
+            WebSocketClientGateway drawer = hostDraws ? host : guest;
+            WebSocketClientGateway remaining = hostDraws ? guest : host;
+            TestListener drawerL = hostDraws ? hostL : guestL;
+            TestListener remainingL = hostDraws ? guestL : hostL;
+            drawer.submitMap(setup.fieldRevision(), sampleDraft);
+            awaitControl(drawerL, "SUBMIT_FIELD_MAP");
+            RoomSnapshot published = awaitMapRevision(hostL, guestL, setup.fieldRevision() + 1);
+            remaining.confirmFieldSetup(published.fieldRevision(), true);
+            awaitControl(remainingL, "CONFIRM_FIELD_SETUP");
+            awaitRoom(remainingL, r -> Integer.valueOf(1).equals(r.confirmedCount()));
+            drawer.close();
+            RoomSnapshot reset = awaitRoom(remainingL, r -> r.players().size() == 1);
+            assertEquals(published.fieldRevision() + 1, reset.fieldRevision());
+            assertNull(reset.boundaryDrawerId());
+            assertNull(reset.fieldMap());
+            assertEquals(Integer.valueOf(0), reset.confirmedCount());
+            assertFalse(reset.players().get(0).ready());
+        } finally {
+            host.close();
+            guest.close();
+        }
+    }
+
+    private RoomSnapshot enterSharedSetup(WebSocketClientGateway host, WebSocketClientGateway guest,
+            TestListener hostL, TestListener guestL) throws Exception {
+        ConnectionOptions options = new ConnectionOptions("127.0.0.1", server.getPort(), "SHARED",
+                "test-shared", classicData.mapHash, classicData.configHash);
+        host.connect(options, hostL);
+        awaitRoom(hostL, r -> r.players().size() == 1);
+        guest.connect(options, guestL);
+        awaitRoom(hostL, r -> r.players().size() == 2);
+        awaitRoom(guestL, r -> r.players().size() == 2);
+        host.enableSharedFieldSetup();
+        awaitControl(hostL, "SET_MODE");
+        awaitRoom(hostL, RoomSnapshot::sharedFieldSetup);
+        awaitRoom(guestL, RoomSnapshot::sharedFieldSetup);
+        host.selectRole(Role.POLICE);
+        awaitControl(hostL, "SELECT_ROLE");
+        guest.selectRole(Role.THIEF);
+        awaitControl(guestL, "SELECT_ROLE");
+        host.setReady(true);
+        guest.setReady(true);
+        RoomSnapshot setup = awaitRoom(hostL, r -> r.boundaryDrawerId() != null);
+        RoomSnapshot peerSetup = awaitRoom(guestL, r -> r.boundaryDrawerId() != null);
+        assertEquals(setup.boundaryDrawerId(), peerSetup.boundaryDrawerId());
+        assertEquals(Integer.valueOf(0), setup.confirmedCount());
+        return setup;
+    }
+
+    private static RoomSnapshot awaitMapRevision(TestListener hostL, TestListener guestL, long revision)
+            throws Exception {
+        RoomSnapshot host = awaitRoom(hostL, r -> r.fieldRevision() == revision);
+        RoomSnapshot guest = awaitRoom(guestL, r -> r.fieldRevision() == revision);
+        assertEquals(host.fieldMap(), guest.fieldMap());
+        assertEquals(host.confirmedCount(), guest.confirmedCount());
+        return host;
+    }
+
+    private static void assertControlError(TestListener listener, String action, String error) throws Exception {
+        assertEquals(error, awaitControlStatus(listener, action, ControlStatus.State.FAILED).errorCode);
+    }
+
+    @Test
     public void runsClassicAndFieldEndToEndAcrossTwoRealGateways() throws Exception {
         WebSocketClientGateway host = new WebSocketClientGateway();
         WebSocketClientGateway guest = new WebSocketClientGateway();
@@ -681,22 +842,21 @@ public class ModeNetworkIntegrationTest {
             WebSocketClientGateway police, WebSocketClientGateway thief,
             TestListener policeL, TestListener thiefL, Predicate<RoomSnapshot> predicate) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
-        RoomSnapshot found = null;
+        RoomSnapshot fromPolice = null;
+        RoomSnapshot fromThief = null;
         while (System.nanoTime() < until) {
             long now = System.nanoTime() / 1_000_000;
             police.submitFieldPose(new FieldPoseFrame(true, new PointM(-6, 4), now, 0.0, now));
             thief.submitFieldPose(new FieldPoseFrame(true, new PointM(6, 4), now, null, null));
-            RoomSnapshot fromPolice = takeRoom(policeL, predicate);
-            RoomSnapshot fromThief = takeRoom(thiefL, predicate);
+            if (fromPolice == null) fromPolice = takeRoom(policeL, predicate);
+            if (fromThief == null) fromThief = takeRoom(thiefL, predicate);
             if (fromPolice != null && fromThief != null) {
-                found = fromPolice;
-                break;
+                assertEquals(fromPolice.matchId(), fromThief.matchId());
+                return fromPolice;
             }
             Thread.sleep(80);
         }
-        if (found == null) {
-            fail("Room condition not reached while posing; errors=" + policeL.errors + " / " + thiefL.errors);
-        }
-        return found;
+        fail("Room condition not reached while posing; errors=" + policeL.errors + " / " + thiefL.errors);
+        return null;
     }
 }

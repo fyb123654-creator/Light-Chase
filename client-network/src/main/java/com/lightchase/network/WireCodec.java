@@ -141,6 +141,7 @@ public final class WireCodec {
             "RoomSnapshot.fieldRules",
             "RoomSnapshot.matchId",
             "RoomSnapshot.setupDrawerId",
+            "RoomSnapshot.boundaryDrawerId",
             "RoomMember.role",
             "RoomMember.fieldReady",
             "FieldSelf.position",
@@ -215,8 +216,14 @@ public final class WireCodec {
                 bool(b, "ready");
             }
             case "SET_MODE" -> {
-                exactFields(b, "mode");
-                oneOf(b, "mode", GameMode.CLASSIC.name(), GameMode.FIELD.name());
+                if (b.has("sharedFieldSetup")) {
+                    exactFields(b, "mode", "sharedFieldSetup");
+                    oneOf(b, "mode", GameMode.FIELD.name());
+                    if (!bool(b, "sharedFieldSetup")) bad();
+                } else {
+                    exactFields(b, "mode");
+                    oneOf(b, "mode", GameMode.CLASSIC.name(), GameMode.FIELD.name());
+                }
             }
             case "SUBMIT_FIELD_MAP" -> {
                 SubmitFieldMapBody body = body(m, SubmitFieldMapBody.class);
@@ -227,10 +234,23 @@ public final class WireCodec {
                 validateDrawPreview(preview);
             }
             case "CONFIRM_FIELD_SETUP" -> {
-                exactFields(b, "stage");
-                oneOf(b, "stage", "BOUNDARY", "WALL");
+                if (b.has("stage")) {
+                    exactFields(b, "stage");
+                    oneOf(b, "stage", "BOUNDARY", "WALL");
+                } else {
+                    exactFields(b, "fieldRevision", "confirmed");
+                    unsignedLong(b, "fieldRevision");
+                    bool(b, "confirmed");
+                }
             }
-            case "RESTART_FIELD_DRAW" -> exactFields(b);
+            case "RESTART_FIELD_DRAW" -> {
+                if (b.has("baseFieldRevision")) {
+                    exactFields(b, "baseFieldRevision");
+                    unsignedLong(b, "baseFieldRevision");
+                } else {
+                    exactFields(b);
+                }
+            }
             case "FIELD_POSE" -> {
                 FieldPoseBody pose = body(m, FieldPoseBody.class);
                 validatePoseBody(pose);
@@ -369,7 +389,13 @@ public final class WireCodec {
         o.addProperty("seq", seq);
         o.add("requestId", requestId == null ? JsonNull.INSTANCE : new JsonPrimitive(requestId));
         o.add("matchId", matchId == null ? JsonNull.INSTANCE : new JsonPrimitive(matchId));
-        o.add("body", gson.toJsonTree(body));
+        JsonElement encodedBody = gson.toJsonTree(body);
+        if (body instanceof RoomSnapshot room && !room.sharedFieldSetup()) {
+            // Keep the v5 shape for Classic and staged FIELD clients.
+            encodedBody.getAsJsonObject().remove("boundaryDrawerId");
+            encodedBody.getAsJsonObject().remove("confirmedCount");
+        }
+        o.add("body", encodedBody);
         return gson.toJson(o);
     }
 
@@ -439,6 +465,17 @@ public final class WireCodec {
             if (p.playerId().equals(room.hostPlayerId())) hostFound = true;
         }
         if (!hostFound) bad();
+        if (room.sharedFieldSetup()) {
+            int count = room.confirmedCount();
+            String drawer = room.boundaryDrawerId();
+            if (room.mode() != GameMode.FIELD
+                    || room.setupStage() != FieldSetupStage.NONE || room.setupDrawerId() != null
+                    || count < 0 || count > ids.size()
+                    || (drawer != null && (ids.size() != 2 || !ids.contains(drawer)))
+                    || (room.fieldMap() != null && drawer == null && !inMatch)
+                    || (count > 0 && room.fieldMap() == null)
+                    || (room.phase() == RoomPhase.COUNTDOWN && count != 2)) bad();
+        }
     }
 
     private static void validateFieldSnapshot(FieldSnapshot snapshot, String envelopeMatchId) {
@@ -561,8 +598,13 @@ public final class WireCodec {
         // Android desugars Java records, so Class.isRecord() is false in the APK even though the
         // JVM tests see records. Read the declared fields so both runtimes validate the same shape.
         Set<String> expected = new HashSet<>();
+        boolean stagedRoom = c == RoomSnapshot.class
+                && !o.has("confirmedCount") && !o.has("boundaryDrawerId");
         for (Field f : c.getDeclaredFields()) {
             if (Modifier.isStatic(f.getModifiers()) || Modifier.isTransient(f.getModifiers()) || f.isSynthetic()) {
+                continue;
+            }
+            if (stagedRoom && ("confirmedCount".equals(f.getName()) || "boundaryDrawerId".equals(f.getName()))) {
                 continue;
             }
             expected.add(f.getName());

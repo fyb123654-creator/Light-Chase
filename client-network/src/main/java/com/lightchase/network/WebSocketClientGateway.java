@@ -549,6 +549,11 @@ public final class WebSocketClientGateway implements GameGateway {
     }
 
     @Override
+    public synchronized void enableSharedFieldSetup() {
+        sendControl("SET_MODE", map("mode", GameMode.FIELD.name(), "sharedFieldSetup", true), null);
+    }
+
+    @Override
     public synchronized void submitMap(long baseFieldRevision, FieldMapDraft draft) {
         if (draft == null) return;
         sendControl("SUBMIT_FIELD_MAP", new WireCodec.SubmitFieldMapBody(baseFieldRevision, draft), null);
@@ -563,6 +568,7 @@ public final class WebSocketClientGateway implements GameGateway {
         }
         if (snapshotRoom == null
                 || snapshotRoom.mode() != GameMode.FIELD
+                || snapshotRoom.sharedFieldSetup()
                 || snapshotRoom.phase() != RoomPhase.LOBBY) {
             return;
         }
@@ -579,8 +585,18 @@ public final class WebSocketClientGateway implements GameGateway {
     }
 
     @Override
+    public synchronized void confirmFieldSetup(long fieldRevision, boolean confirmed) {
+        sendControl("CONFIRM_FIELD_SETUP", map("fieldRevision", fieldRevision, "confirmed", confirmed), null);
+    }
+
+    @Override
     public synchronized void restartFieldDraw() {
         sendControl("RESTART_FIELD_DRAW", map(), null);
+    }
+
+    @Override
+    public synchronized void restartFieldDraw(long baseFieldRevision) {
+        sendControl("RESTART_FIELD_DRAW", map("baseFieldRevision", baseFieldRevision), null);
     }
 
     @Override

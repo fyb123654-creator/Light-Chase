@@ -12,6 +12,11 @@ public interface GameGateway {
 
     void setMode(GameMode mode);
 
+    /** The host selects FIELD with whole-map synchronization for both players. */
+    default void enableSharedFieldSetup() {
+        throw new UnsupportedOperationException("Shared field setup is unavailable");
+    }
+
     void submitMap(long baseFieldRevision, FieldMapDraft draft);
 
     /** Optional channel for the live drawing preview. */
@@ -21,7 +26,17 @@ public interface GameGateway {
     default void confirmFieldSetup(ConfirmFieldSetup confirmation) {
     }
 
+    /** Set this player's confirmation for the displayed revision of the shared map. */
+    default void confirmFieldSetup(long fieldRevision, boolean confirmed) {
+        throw new UnsupportedOperationException("Shared field setup is unavailable");
+    }
+
     default void restartFieldDraw() {
+    }
+
+    /** Clear the shared map so the assigned player can draw a new boundary. */
+    default void restartFieldDraw(long baseFieldRevision) {
+        throw new UnsupportedOperationException("Shared field setup is unavailable");
     }
 
     void selectRole(Role role);
