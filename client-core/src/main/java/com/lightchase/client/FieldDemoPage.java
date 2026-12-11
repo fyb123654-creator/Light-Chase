@@ -76,6 +76,25 @@ final class FieldDemoPage {
     private boolean previewDirty;
     /** True once the walker has closed the trail and is deciding what to do with it. */
     private boolean passFinished;
+    /** The ring this player walked, kept so a stage change cannot lose it before it is published. */
+    private List<PointMm> committedBoundary;
+    /** The two slots this player owns: their own job, and the shared confirmation. */
+    private final com.lightchase.client.field.FieldSlot actionSlot =
+            new com.lightchase.client.field.FieldSlot("START");
+    private final com.lightchase.client.field.FieldSlot confirmSlot =
+            new com.lightchase.client.field.FieldSlot("CONFIRM");
+    private final com.lightchase.client.field.HoldBar actionHold =
+            new com.lightchase.client.field.HoldBar(900);
+    private final com.lightchase.client.field.HoldBar confirmHold =
+            new com.lightchase.client.field.HoldBar(900);
+    /** What the action slot will do, frozen at the moment the finger landed. */
+    private String actionAtPress;
+    /** A press fires once; it is re-armed only when the finger lifts. */
+    private boolean actionSpent;
+    private boolean confirmSpent;
+    private float actionLit;
+    private float confirmLit;
+
     private boolean boundaryWalking;
     private boolean manualTrail;
     /** True while a wall is being walked, so idle walking does not become a wall. */
@@ -343,6 +362,93 @@ final class FieldDemoPage {
         recordStep(setupPen, false);
     }
 
+    /** Two slots share the row: this player's own job on the left, CONFIRM on the right. */
+    private float slotWidth(float w) {
+        return (w - 2f * UiTheme.MARGIN - SLOT_GAP) / 2f;
+    }
+
+    private float slotLeft(float w, int index) {
+        return UiTheme.MARGIN + index * (slotWidth(w) + SLOT_GAP);
+    }
+
+    private int slotAt(float w, float x, float y) {
+        if (y < SLOT_BOTTOM || y > SLOT_BOTTOM + UiTheme.CTA_H) {
+            return -1;
+        }
+        for (int i = 0; i < 2; i++) {
+            float left = slotLeft(w, i);
+            if (x >= left && x <= left + slotWidth(w)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** True when this player is the one the room asked to draw the boundary. */
+    private boolean drawsBoundary() {
+        return roomSetupDrawerId == null || roomSetupDrawerId.equals(selfPlayerId);
+    }
+
+    /** A stadium shape: rectangle plus a half circle at each end. */
+    private static void capsule(ShapeRenderer shapes, float x, float bottom, float w, float h,
+                                Color color) {
+        if (w <= 0.5f) {
+            return;
+        }
+        float r = Math.min(h / 2f, w / 2f);
+        float flat = Math.max(0f, w - 2f * r);
+        shapes.setColor(color);
+        shapes.rect(x + r, bottom, flat, h);
+        shapes.circle(x + r, bottom + h / 2f, r, 48);
+        shapes.circle(x + r + flat, bottom + h / 2f, r, 48);
+    }
+
+    /** Half circle drawn as short segments, so the stroke keeps one thickness. */
+    private static void strokeArc(ShapeRenderer shapes, float cx, float cy, float radius,
+                                  float fromDeg, float toDeg, float thickness) {
+        int steps = 20;
+        float px = cx + radius * (float) Math.cos(Math.toRadians(fromDeg));
+        float py = cy + radius * (float) Math.sin(Math.toRadians(fromDeg));
+        for (int i = 1; i <= steps; i++) {
+            double a = Math.toRadians(fromDeg + (toDeg - fromDeg) * i / steps);
+            float nx = cx + radius * (float) Math.cos(a);
+            float ny = cy + radius * (float) Math.sin(a);
+            shapes.rectLine(px, py, nx, ny, thickness);
+            px = nx;
+            py = ny;
+        }
+    }
+
+    /**
+     * A hold button: one thickness white ring, and a fill that pours in from the left as the hold
+     * progresses. Disabled buttons are drawn dimmer and never fill.
+     */
+    private void drawHoldButton(ShapeRenderer shapes, float x, float bottom, float w, float h,
+                                float progress, boolean enabled) {
+        float r = Math.min(h / 2f, w / 2f);
+        float flat = Math.max(0f, w - 2f * r);
+        float inset = 4f;
+        if (progress > 0.001f) {
+            float filled = (w - 2f * inset) * Math.min(1f, progress);
+            capsule(shapes, x + inset, bottom + inset, filled, h - 2f * inset, UiTheme.ACCENT);
+        }
+        float stroke = 3f;
+        Color ink = enabled ? UiTheme.TEXT : new Color(0.35f, 0.35f, 0.38f, 1f);
+        shapes.setColor(ink);
+        shapes.rect(x + r, bottom + h - stroke, flat, stroke);
+        shapes.rect(x + r, bottom, flat, stroke);
+        strokeArc(shapes, x + r, bottom + r, r - stroke / 2f, 90f, 270f, stroke);
+        strokeArc(shapes, x + r + flat, bottom + r, r - stroke / 2f, -90f, 90f, stroke);
+    }
+
+    /** The two slots, drawn every frame on the drawing screen. */
+    private void drawSlots(ShapeRenderer shapes, float w) {
+        drawHoldButton(shapes, slotLeft(w, 0), SLOT_BOTTOM, slotWidth(w), UiTheme.CTA_H,
+                actionHold.progress01(), true);
+        drawHoldButton(shapes, slotLeft(w, 1), SLOT_BOTTOM, slotWidth(w), UiTheme.CTA_H,
+                confirmHold.progress01(), confirmSlot.enabled);
+    }
+
     private boolean manualSetup() {
         return roomState == null || externalPose == null || externalPose.isManualFallback();
     }
@@ -484,12 +590,183 @@ final class FieldDemoPage {
 
     void setupInput(float x, float y, boolean down, boolean multiple, float dt) {
         refreshSetupControls();
-        int slot = multiple ? -1 : slotAt(x, y);
-        FieldSetupControls.Action action = setupControls.update(down || multiple, slot, dt);
-        if (action != null) runSetupAction(action);
+        runSlots(x, y, down, multiple, dt);
         for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
         canvasTaps.clear();
         sampleSetupPen();
+        for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
+        canvasTaps.clear();
+        sampleSetupPen();
+    }
+
+    /** A finger on one of the two slots fills that slot; both words fade when they change. */
+    private void runSlots(float x, float y, boolean down, boolean multiple, float dt) {
+        long step = (long) (Math.min(0.05f, Math.max(0f, dt)) * 1000f);
+        int slot = multiple ? -1 : slotAt(worldW, x, y);
+        // the room says whether a confirmation is wanted right now; the floor says whether there
+        // is anything to confirm at all
+        boolean confirmWanted = FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())
+                || (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING && passFinished)
+                || drawStage == FieldDrawFlow.Stage.WALL_DRAWING;
+        confirmSlot.enabled = confirmWanted;
+
+
+
+        boolean onAction = down && slot == 0;
+        boolean onConfirm = down && slot == 1 && confirmSlot.enabled;
+        if (onAction) {
+            if (!actionHold.pressing()) {
+                actionAtPress = nextActionName();     // freeze the decision on touch down
+            }
+            if (!actionSpent) {
+                actionHold.press(step);
+                if (actionHold.consumeFired()) {
+                    actionSpent = true;               // one fire per finger down
+                    onActionSlot();
+                }
+            }
+        } else {
+            actionHold.release();
+            actionHold.reset();
+            actionSpent = false;
+            actionAtPress = null;
+        }
+        if (onConfirm) {
+            if (!confirmSpent) {
+                confirmHold.press(step);
+                if (confirmHold.consumeFired()) {
+                    confirmSpent = true;
+                    onConfirmSlot();
+                }
+            }
+        } else {
+            confirmHold.release();
+            confirmHold.reset();
+            confirmSpent = false;
+        }
+        actionHold.settle(step);
+        confirmHold.settle(step);
+
+        float dtSec = Math.min(0.05f, Math.max(0f, dt));
+        actionLit = com.lightchase.client.UiAnim.approach(actionLit, actionHold.progress01(),
+                dtSec, 22f);
+        confirmLit = com.lightchase.client.UiAnim.approach(confirmLit, confirmHold.progress01(),
+                dtSec, 22f);
+
+        actionSlot.want(drawsBoundary()
+                ? (boundaryWalking
+                        ? (boundaryNearStart() ? "FINISH DRAWING" : "STOP DRAWING")
+                        : editor.boundary().size() >= 3 ? "REBUILD THE BOUNDARY" : "DRAW BOUNDARY")
+                : (wallWalking ? "STOP DRAWING"
+                        : pendingWallStart != null && pendingWallEnd != null ? "KEEP THE WALL"
+                                : "ADD A WALL"));
+        confirmSlot.want("CONFIRM");
+        actionSlot.tick(dt);
+        confirmSlot.tick(dt);
+    }
+
+    /** What this player's own slot means right now. */
+    private void onActionSlot() {
+        String action = actionAtPress != null ? actionAtPress : nextActionName();
+        switch (action) {
+            case "NONE" -> hint = "WAIT FOR THE FLOOR FIRST";
+            case "STOP" -> abandonBoundary();
+            case "FINISH" -> commitBoundaryNow();
+            case "REBUILD" -> runSetupAction(REDRAW_BOUNDARY);
+            case "WALL_STOP" -> runSetupAction(FINISH_WALL);
+            case "WALL_KEEP" -> runSetupAction(KEEP_WALL);
+            case "WALL_START" -> runSetupAction(START_WALL);
+            default -> runSetupAction(START_BOUNDARY);
+        }
+    }
+
+    /** True when the walk has come back near where it started, so it can be closed. */
+    private boolean boundaryNearStart() {
+        if (trail.size() < 3) {
+            return false;
+        }
+        // Taps are deliberate corners, so a tapped ring is already closed. A walked ring only
+        // counts once it has come back near where it started; before that STOP is the way out.
+        return manualTrail || trail.backAtStart(1500);
+    }
+
+    /** Throws the pass away: nothing is committed, and the slot goes back to DRAW BOUNDARY. */
+    private void abandonBoundary() {
+        trail.clear();
+        boundaryWalking = false;
+        passFinished = false;
+        hint = "DRAWING ABANDONED";
+    }
+
+    /**
+     * Commits the walked ring. The old path insisted the walk came back to its start, but a tap on
+     * the start point is dropped by the recorder's dedupe, so the ring is closed here instead.
+     */
+    private void commitBoundaryNow() {
+        if (trail.size() < 3) {
+            hint = "WALK THE BOUNDARY FIRST";
+            return;
+        }
+        List<PointMm> ring = trail.boundary(300, manualTrail ? 0 : 2);
+        if (!editor.setBoundary(ring)) {
+            hint = "THE FLOOR NEEDS AT LEAST THREE CORNERS";
+            return;
+        }
+        hint = "BOUNDARY " + ring.size() + " CORNERS";
+        committedBoundary = List.copyOf(ring);
+        trail.clear();
+        boundaryWalking = false;
+        passFinished = true;
+        previewDirty = true;
+        fitCanvas = true;
+    }
+
+    /** The word this player's slot carries right now, and therefore what it will do. */
+    private String nextActionName() {
+        // once the room is on its walls, the action slot is about walls whoever walked the floor
+        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
+            if (pendingWallStart != null && pendingWallEnd != null) {
+                return "WALL_KEEP";
+            }
+            return wallWalking ? "WALL_STOP" : "WALL_START";
+        }
+        if (!drawsBoundary()) {
+            return "NONE";                     // nothing to do until the floor exists
+        }
+        if (drawsBoundary()) {
+            if (boundaryWalking) {
+                return boundaryNearStart() ? "FINISH" : "STOP";
+            }
+            return editor.boundary().size() >= 3 ? "REBUILD" : "START";
+        }
+        return "NONE";
+    }
+
+    /** The shared confirmation, once there is a floor to confirm. */
+    private void onConfirmSlot() {
+        // the room expects a different confirmation for the floor and for the walls on it, and the
+        // room's stage is the only thing that knows which one is being asked for
+        if (wallsAreTheSubject()) {
+            runSetupAction(CONFIRM_WALLS);
+        } else {
+            runSetupAction(CONFIRM_BOUNDARY);
+        }
+    }
+
+    /** True once the floor exists and the room has moved on to its walls. */
+    private boolean wallsAreTheSubject() {
+        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING
+                || drawStage == FieldDrawFlow.Stage.READY) {
+            return true;
+        }
+        if (roomState == null) {
+            return false;
+        }
+        com.lightchase.contracts.field.FieldSetupStage stage = roomState.setupStage();
+        return stage == com.lightchase.contracts.field.FieldSetupStage.WALL_DRAWING
+                || stage == com.lightchase.contracts.field.FieldSetupStage.WALL_CONFIRMING
+                || stage == com.lightchase.contracts.field.FieldSetupStage.WALL_REVIEW
+                || stage == com.lightchase.contracts.field.FieldSetupStage.READY;
     }
 
     private void runSetupAction(FieldSetupControls.Action action) {
@@ -617,9 +894,18 @@ final class FieldDemoPage {
 
     private void tapFloor(float x, float y) {
         if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) return;
-        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING && !wallWalking && pendingWallStart == null) {
-            selectedWallId = wallAt(x, y);
-            hint = selectedWallId == null ? "ADD A WALL, OR END THE WALL PASS" : "WALL SELECTED";
+        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING
+                && FieldDrawFlow.isDrawer(drawerId(), meId())) {
+            // walls are tapped, not walked: the first tap is one end, the second is the other
+            PointMm at = new PointMm((int) Math.round(canvas.xOf(x)),
+                    (int) Math.round(canvas.yOf(canvasY(y))));
+            if (pendingWallStart == null) {
+                pendingWallStart = at;
+                hint = "TAP THE OTHER END OF THE WALL";
+            } else {
+                pendingWallEnd = at;
+                hint = "KEEP THE WALL, OR THROW IT AWAY";
+            }
         } else if (drawingPassOpen() && manualSetup()) {
             manualPen.moveTo(new PointMm((int) Math.round(canvas.xOf(x)),
                     (int) Math.round(canvas.yOf(canvasY(y)))));
@@ -853,10 +1139,22 @@ final class FieldDemoPage {
         applyPublishedMap(room);
         if (room.setupStage() != lastServerSetupStage || drawerChanged || revisionChanged) {
             FieldDrawFlow.Stage previousStage = drawStage;
+            // reaching READY means both players confirmed: hand the finished floor to the app once
+            if (room.setupStage() == com.lightchase.contracts.field.FieldSetupStage.READY
+                    && lastServerSetupStage != com.lightchase.contracts.field.FieldSetupStage.READY) {
+                if (drawsBoundary()) {
+                    publishBaseRevision = room.fieldRevision();
+                }
+            }
             lastServerSetupStage = room.setupStage();
             publishAttemptedRevision = -1;
             drawStage = mapServerSetupStage(room.setupStage());
             resetDrawingPass();
+            if (room.fieldMap() == null && committedBoundary != null
+                    && editor.boundary().isEmpty()) {
+                // the room has no floor yet: keep the one this player walked
+                editor.setBoundary(committedBoundary);
+            }
             if (previousStage != drawStage || drawerChanged) fitCanvas = true;
             if (drawStage == FieldDrawFlow.Stage.NONE || drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
                     || drawStage == FieldDrawFlow.Stage.READY) {
@@ -1088,7 +1386,8 @@ final class FieldDemoPage {
         batch.begin();
         PageChrome.drawText(batch, fonts, ui, spec);
         if (match) {
-            drawHoldLabel(batch, fonts);
+            drawSlotWords(batch, fonts);
+        drawHoldLabel(batch, fonts);
         } else {
             drawSetupLabels(batch, fonts);
         }
@@ -1138,7 +1437,32 @@ final class FieldDemoPage {
         }
     }
 
+    /** The two slot words, faded by their own slot. */
+    private void drawSlotWords(Batch batch, UiFonts fonts) {
+        com.lightchase.client.field.FieldSlot[] slots = {actionSlot, confirmSlot};
+        float cap = UiDraw.capHeight(fonts.cta);
+        float top = worldH - (SLOT_BOTTOM + (UiTheme.CTA_H - cap) / 2f);
+        for (int i = 0; i < 2; i++) {
+            float alpha = slots[i].alpha();
+            if (alpha <= 0.01f) {
+                continue;
+            }
+            boolean live = i == 0 || confirmSlot.enabled;
+            String text = UiDraw.fit(fonts.cta, slots[i].label(), slotWidth(worldW) - 24f, 1.5f);
+            float tw = UiDraw.width(fonts.cta, text, 1.5f);
+            batch.setColor(1f, 1f, 1f, live ? alpha : alpha * 0.35f);
+            UiDraw.text(batch, fonts.cta, text, slotLeft(worldW, i) + (slotWidth(worldW) - tw) / 2f,
+                    top, Color.WHITE, 1.5f);
+            batch.setColor(Color.WHITE);
+        }
+    }
+
     private void drawSetupSlots(ShapeRenderer shapes) {
+        drawSlots(shapes, worldW);
+    }
+
+    /** The old three slot renderer, kept until the labels are fully ported. */
+    private void drawSetupSlotsLegacy(ShapeRenderer shapes) {
         for (int i = 0; i < FieldSetupControls.COUNT; i++) {
             var slot = setupControls.slot(i);
             if (slot.label().isEmpty() && !slot.enabled) continue;
@@ -1157,7 +1481,7 @@ final class FieldDemoPage {
         for (int i = 0; i < FieldSetupControls.COUNT; i++) {
             var slot = setupControls.slot(i);
             if (slot.label().isEmpty()) continue;
-            String label = UiDraw.fit(fonts.cta, slot.label(), slotWidth() - 20f, 1f);
+            String label = UiDraw.fit(fonts.cta, " ", slotWidth() - 20f, 1f);
             float width = UiDraw.width(fonts.cta, label, 1f);
             Color color = slot.enabled ? UiTheme.TEXT : UiTheme.MUTED;
             slotInk.set(color.r, color.g, color.b, slot.alpha());

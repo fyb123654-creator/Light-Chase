@@ -17,9 +17,10 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class FieldDemoPageSetupTest {
-    private static final float BOUNDARY_SLOT = 220f;
-    private static final float WALL_SLOT = 640f;
-    private static final float CONFIRM_SLOT = 1030f;
+    // Two slots now: this player's own job on the left, CONFIRM on the right.
+    private static final float BOUNDARY_SLOT = 300f;
+    private static final float WALL_SLOT = 300f;
+    private static final float CONFIRM_SLOT = 950f;
     private static final float SLOT_Y = 128f;
 
     @Test
