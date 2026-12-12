@@ -108,6 +108,9 @@ public final class LightChaseApp extends ApplicationAdapter {
     private Mode mode = Mode.OFFLINE;
     /** Which game the room is for: the classic phone game, or the field one. */
     private boolean fieldMode;
+    /** 0..1 cross-fade of the GAME chip label when the mode is switched. */
+    private float gameFade = 1f;
+    private String gamePrev = "V1 CLASSIC";
     private final com.lightchase.client.field.FieldPoseSource poseSource;
     private long lastFieldPoseSentAtMs;
     /** The map revision the pose has already been calibrated onto; -1 means "not calibrated". */
@@ -317,6 +320,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.chipTop = CONNECT_CHIP_TOP;
         f.chipW = connectColumn(w);
         f.game = fieldMode ? "V3 FIELD" : "V1 CLASSIC";
+        f.gamePrev = gamePrev;
+        f.gameFade = gameFade;
         f.chipH = BOX_H;
         f.gap = GRID_GAP;
         f.actionTop = CONNECT_ACTION_TOP;
@@ -1131,7 +1136,9 @@ public final class LightChaseApp extends ApplicationAdapter {
                 break;
             case UiHitTest.CONNECT_GAME:
                 closeGatewayAndReset();
-                fieldMode = !fieldMode;
+                gamePrev = fieldMode ? "V3 FIELD" : "V1 CLASSIC";
+        fieldMode = !fieldMode;
+        gameFade = 0f;                                  // cross-fade the chip label
                 if (fieldMode) {
                     // The field game has no offline transport: selecting it always means LAN.
                     mode = Mode.LAN;
@@ -1330,7 +1337,15 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
     }
 
+    /** The connect page's chip cross-fade: out over 0.22s, in the same time. */
+    private void tickConnectFades(float delta) {
+        if (gameFade < 1f) {
+            gameFade = Math.min(1f, gameFade + delta / 0.22f);
+        }
+    }
+
     @Override public void render() {
+        tickConnectFades(Gdx.graphics.getDeltaTime());
         float dt = Gdx.graphics.getDeltaTime();
         advanceUiFrame(dt);
         boolean inMatch = shownPage == Page.MATCH;
