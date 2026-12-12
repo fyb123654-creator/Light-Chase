@@ -153,6 +153,8 @@ final class FieldDemoPage {
     /** Which stroke each wall segment belongs to: a wall is selected and removed as one stroke. */
     private final java.util.Map<String, String> wallStroke = new java.util.HashMap<>();
     private String selectedStroke;
+    /** Strokes that are fading out; the value is their remaining opacity. */
+    private final java.util.Map<String, Float> fadingStrokes = new java.util.HashMap<>();
     private int strokeCounter;
     /** Wall focus glides instead of jumping: from where the view is, to where the wall is. */
     private boolean focusMoving;
@@ -455,6 +457,9 @@ final class FieldDemoPage {
         }
         recordStep(setupPen, false);
         keepPenOnScreen();
+        if (boundaryWalking && !manualTrail && boundaryNearStart()) {
+            commitBoundaryNow();               // walking home closes the loop by itself
+        }
     }
 
     /** The two drawing buttons are the thief's action buttons: circles, top right, stacked. */
@@ -809,6 +814,7 @@ final class FieldDemoPage {
         float vanish = 10.5f;     // leaving is quicker than arriving
         boolean wallEditing = wallMode || selectedStroke != null;
         float actionTarget = wallEditing ? 0f : 1f;
+        tickStrokes(dt);
         actionVis = com.lightchase.client.UiAnim.approach(actionVis, actionTarget, dtVis,
                 actionTarget > actionVis ? appear : vanish);
         float wallTarget = boundaryWalking ? 0f : 1f;
@@ -1009,16 +1015,32 @@ final class FieldDemoPage {
         if (selectedStroke == null) {
             return;
         }
-        for (Wall wall : java.util.List.copyOf(editor.walls())) {
-            String stroke = wallStroke.getOrDefault(wall.id(), wall.id());
-            if (stroke.equals(selectedStroke)) {
-                editor.removeWall(wall.id());
-                wallStroke.remove(wall.id());
-            }
-        }
+        fadingStrokes.put(selectedStroke, 1f);     // fades out, then the segments go
         selectedStroke = null;
         selectedWallId = null;
         hint = "WALL REMOVED";
+    }
+
+    /** Fades the removed strokes and drops their segments once they are invisible. */
+    private void tickStrokes(float dt) {
+        if (fadingStrokes.isEmpty()) {
+            return;
+        }
+        float step = Math.min(0.05f, Math.max(0f, dt)) / 0.25f;
+        for (String stroke : java.util.List.copyOf(fadingStrokes.keySet())) {
+            float left = fadingStrokes.get(stroke) - step;
+            if (left > 0f) {
+                fadingStrokes.put(stroke, left);
+                continue;
+            }
+            fadingStrokes.remove(stroke);
+            for (Wall wall : java.util.List.copyOf(editor.walls())) {
+                if (stroke.equals(wallStroke.getOrDefault(wall.id(), wall.id()))) {
+                    editor.removeWall(wall.id());
+                    wallStroke.remove(wall.id());
+                }
+            }
+        }
     }
 
     private void stepWallBack() {
@@ -1284,6 +1306,9 @@ final class FieldDemoPage {
             manualPen.moveTo(new PointMm((int) Math.round(canvas.xOf(x)),
                     (int) Math.round(canvas.yOf(canvasY(y)))));
             recordStep(manualPen.position(), true);
+        if (boundaryWalking && !manualTrail && boundaryNearStart()) {
+            commitBoundaryNow();               // walking home closes the loop by itself
+        }
         }
     }
 
@@ -2102,6 +2127,49 @@ final class FieldDemoPage {
     }
 
 
+    /** A wash of the boundary colour inside the floor, so a finished room reads as one area. */
+    private void fillFloor(ShapeRenderer shapes, List<PointMm> ring, Color ink) {
+        if (ring.size() < 3) {
+            return;
+        }
+        float[] points = new float[ring.size() * 2];
+        for (int i = 0; i < ring.size(); i++) {
+            points[i * 2] = canvas.screenX(ring.get(i).xMm());
+            points[i * 2 + 1] = worldH - canvas.screenY(ring.get(i).yMm());
+        }
+        short[] triangles = new com.badlogic.gdx.math.EarClippingTriangulator().computeTriangles(points)
+                .toArray();
+        Color wash = new Color(ink.r, ink.g, ink.b, 0.16f * mapVis);
+        shapes.setColor(wash);
+        for (int i = 0; i + 2 < triangles.length; i += 3) {
+            int a = triangles[i] * 2;
+            int b = triangles[i + 1] * 2;
+            int c = triangles[i + 2] * 2;
+            shapes.triangle(points[a], points[a + 1], points[b], points[b + 1],
+                    points[c], points[c + 1]);
+        }
+    }
+
+    /**
+     * The first corner, marked so the walk knows where home is: yellow while the loop is open,
+     * green once the pen is inside it (which closes the loop by itself).
+     */
+    private void drawStartBeacon(ShapeRenderer shapes, List<PointMm> ring) {
+        if (ring.isEmpty()) {
+            return;
+        }
+        PointMm start = ring.get(0);
+        float cx = canvas.screenX(start.xMm());
+        float cy = worldH - canvas.screenY(start.yMm());
+        boolean home = boundaryWalking && boundaryNearStart();
+        Color ink = home ? new Color(0.36f, 0.86f, 0.55f, mapVis)
+                : new Color(BOUNDARY_INK.r, BOUNDARY_INK.g, BOUNDARY_INK.b, mapVis);
+        shapes.setColor(new Color(ink.r, ink.g, ink.b, 0.28f * ink.a));
+        shapes.circle(cx, cy, 26f, 28);
+        shapes.setColor(ink);
+        shapes.circle(cx, cy, 10f, 20);
+    }
+
     private void drawFloor(ShapeRenderer shapes) {
         if (mapVis <= 0.02f) {
             return;                         // nothing to show: the map has faded out
@@ -2109,6 +2177,7 @@ final class FieldDemoPage {
         Color floorInk = new Color(BOUNDARY_INK.r, BOUNDARY_INK.g, BOUNDARY_INK.b,
                 BOUNDARY_INK.a * mapVis);
         List<PointMm> ring = editor.boundary();
+        fillFloor(shapes, ring, floorInk);
         for (int i = 0; i < ring.size(); i++) {
             PointMm a = ring.get(i);
             PointMm b = ring.get((i + 1) % ring.size());
@@ -2116,11 +2185,13 @@ final class FieldDemoPage {
                     canvas.screenX(b.xMm()), worldH - canvas.screenY(b.yMm()),
                     7f, floorInk);
         }
+        drawStartBeacon(shapes, ring);
         for (Wall wall : editor.walls()) {
             String stroke = wallStroke.getOrDefault(wall.id(), wall.id());
             boolean picked = selectedStroke != null && stroke.equals(selectedStroke);
             Color wallInk = picked ? UiTheme.TEXT : WALL_INK;
-            shapes.setColor(wallInk.r, wallInk.g, wallInk.b, wallInk.a * mapVis);
+            float fall = fadingStrokes.containsKey(stroke) ? fadingStrokes.get(stroke) : 1f;
+            shapes.setColor(wallInk.r, wallInk.g, wallInk.b, wallInk.a * mapVis * fall);
             for (WallSegments.Piece piece : WallSegments.solid(wall)) {
                 thickLine(shapes, piece.a, piece.b, 6f);
             }
