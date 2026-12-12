@@ -29,7 +29,8 @@ public final class ServerMain {
     public static void main(String[] args) throws Exception {
         int port = parsePort(args);
         DataFiles data = DataFiles.bundled();
-        LobbyServer server = createServer(new InetSocketAddress("0.0.0.0", port));
+        String bind = System.getenv().getOrDefault("LIGHTCHASE_BIND", "0.0.0.0");
+        LobbyServer server = createServer(new InetSocketAddress(bind, port));
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
                 log.info("Shutdown signal received (SIGINT/SIGTERM), gracefully shutting down LobbyServer...");
@@ -53,7 +54,7 @@ public final class ServerMain {
             }
             throw ex;
         }
-        System.out.println("Light Chase v3 unified server listening on ws://0.0.0.0:" + server.getPort() + "/game");
+        System.out.println("Light Chase v3 unified server listening on ws://" + bind + ":" + server.getPort() + "/game");
         System.out.println("Protocol v" + Protocol.VERSION + " serves CLASSIC and FIELD rooms.");
         System.out.println("V1 simulation/input, GAME_OVER retry, RESULT_ACK, RETURN_LOBBY rematch, backpressure, rate limiting, and diagnostic logging available.");
         System.out.println("Classic map: " + data.map.mapId

@@ -7,7 +7,7 @@
          LAN connection and answered with an explicit message when it is refused. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
     <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
-    <application android:label="Light Chase" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:allowBackup="false">
+    <application android:label="${gameLabel}" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:allowBackup="false">
         <meta-data android:name="com.google.ar.core" android:value="optional"/>
         <activity android:name=".AndroidLauncher" android:exported="true" android:screenOrientation="landscape" android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout"
             android:windowSoftInputMode="adjustNothing">

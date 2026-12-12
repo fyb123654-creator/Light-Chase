@@ -1,0 +1,25 @@
+[Unit]
+Description=Light Chase V3 game server
+After=network.target
+
+[Service]
+User=lightchase
+Group=lightchase
+WorkingDirectory=/opt/lightchase/current
+Environment=LIGHTCHASE_BIND=127.0.0.1
+ExecStart=/usr/bin/java -Xms128m -Xmx512m -XX:+ExitOnOutOfMemoryError -Dlightchase.cloud=true -cp /opt/lightchase/current/lib/* com.lightchase.server.ServerMain 8080
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

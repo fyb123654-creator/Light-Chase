@@ -1,0 +1,32 @@
+limit_req_zone $binary_remote_addr zone=lc_handshake:1m rate=3r/s;
+limit_conn_zone $binary_remote_addr zone=lc_connections:1m;
+limit_conn_zone $server_name zone=lc_total:1m;
+
+server {
+    listen 443 ssl default_server;
+    server_name 182.92.122.65;
+    server_tokens off;
+    ssl_certificate /etc/lightchase/game.pem;
+    ssl_certificate_key /etc/lightchase/game.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:lc_tls:2m;
+    ssl_session_tickets off;
+    client_header_timeout 10s;
+    location = /game {
+        if ($request_method != GET) { return 405; }
+        if ($http_upgrade !~* "^websocket$") { return 426; }
+        if ($http_origin != "") { return 403; }
+        limit_req zone=lc_handshake burst=8 nodelay;
+        limit_conn lc_connections 16;
+        limit_conn lc_total 48;
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+        proxy_buffering off;
+    }
+    location / { return 404; }
+}

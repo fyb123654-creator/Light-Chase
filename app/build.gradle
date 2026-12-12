@@ -4,7 +4,9 @@ android {
     compileSdk 37
     buildToolsVersion '36.0.0'
     defaultConfig {
-        applicationId 'com.lightchase.game'
+        def cloudApk = providers.gradleProperty('cloudApk').isPresent()
+        applicationId cloudApk ? 'com.lightchase.game.cloud' : 'com.lightchase.game'
+        manifestPlaceholders = [gameLabel: cloudApk ? 'Light Chase Cloud' : 'Light Chase']
         minSdk 26
         targetSdk 37
         versionCode 1

@@ -202,8 +202,8 @@ public final class LightChaseApp extends ApplicationAdapter {
     private Role rolePickPending;
     private String errorText = "";
 
-    private String host = "10.0.2.2";
-    private String port = "8080";
+    private String host = CloudGame.HOST;
+    private String port = Integer.toString(CloudGame.PORT);
     private String roomId = "";
     private FakeGateway.Scenario scenario = FakeGateway.Scenario.NORMAL;
     /** Field whose editor opens once its press animation has finished. */
@@ -261,7 +261,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 || (isHost() && !hostCanStart());
         f.leaveHot = lobby.leaveHot;
         f.lobbyStatus = lobbyStatusFade;
-        f.modeLabel = "MODE  " + mode.name();
+        f.modeLabel = modeLabel();
         f.bottomShift = bottomShift();
         f.margin = UiTheme.MARGIN;
         f.worldWidth = w;
@@ -308,7 +308,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.scenarioLabel = scenarioLabel();
         f.modeLabel = modeLabel();
         f.offline = mode == Mode.OFFLINE;
-        f.permission = permission;
+        f.permission = cloudHost() ? null : permission;
         f.status = statusFade;
         f.detail = detailFade;
         f.permissionLine = permFade;
@@ -377,6 +377,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         this.lanGatewayFactory = lanGatewayFactory;
         if (lanGatewayFactory != null) {
             mode = Mode.LAN;
+            fieldMode = true;
             scenarioFade = 0f;
         }
         this.permission = permission;
@@ -711,7 +712,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             notice = "";
             return;
         }
-        if (mode == Mode.LAN && permission != null && !permission.granted()) {
+        if (mode == Mode.LAN && !cloudHost() && permission != null && !permission.granted()) {
             permission.request();
             errorText = "ACCESS_LOCAL_NETWORK " + permission.describe() + " - grant it, then connect again";
             return;
@@ -1135,7 +1136,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 if (fieldMode) {
                     // The field game has no offline transport: selecting it always means LAN.
                     mode = Mode.LAN;
-                    if (permission != null && !permission.granted()) permission.request();
+                    if (!cloudHost() && permission != null && !permission.granted()) permission.request();
                 }
                 break;
             case UiHitTest.CONNECT_MODE:
@@ -1143,7 +1144,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                 // Switching transport drops the current one: leaving a live LAN socket behind while
                 // the UI shows OFFLINE would let two transports deliver callbacks.
                 closeGatewayAndReset();
-                if (mode == Mode.OFFLINE && permission != null && !permission.granted()) {
+                if (mode == Mode.OFFLINE && !cloudHost() && permission != null && !permission.granted()) {
                     permission.request();
                 }
                 break;
@@ -1694,7 +1695,11 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     private String scenarioLabel() { return "SCENARIO  " + scenario; }
 
-    private String modeLabel() { return "MODE  " + mode.name(); }
+    private boolean cloudHost() { return CloudGame.HOST.equals(host.trim()); }
+
+    private String modeLabel() {
+        return mode == Mode.LAN && cloudHost() ? "MODE  CLOUD" : "MODE  " + mode.name();
+    }
 
     private boolean scenarioActive() {
         return scenario != FakeGateway.Scenario.NORMAL;
@@ -1881,7 +1886,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             exitsFade.step(dt, view.exitsOpen ? "OPEN" : "CLOSED");
         }
         detailFade.step(dt, connectionDetail);
-        permFade.step(dt, mode == Mode.LAN
+        permFade.step(dt, mode == Mode.LAN && !cloudHost()
                 ? "ACCESS_LOCAL_NETWORK  " + (permission == null ? "N/A" : permission.describe())
                 : "");
         lobby.readyReveal = UiAnim.approach(lobby.readyReveal, lobby.selectedRole == null ? 0f : 1f, dt, 4.5f);

@@ -1,5 +1,6 @@
 package com.lightchase.network;
 
+import com.lightchase.contracts.CloudGame;
 import com.lightchase.contracts.ConnectionOptions;
 import com.lightchase.contracts.ConnectionStatus;
 import com.lightchase.contracts.ControlStatus;
@@ -90,6 +91,8 @@ public final class WebSocketClientGateway implements GameGateway {
     private boolean lastFieldDropPressed;
     private long lastFieldIntentSendAt;
 
+    // A trail replaces the entire preview. Never replay motion, poses or control actions.
+    private FieldDrawPreview pendingPreview;
     private long lastPacket;
     private long lastHeartbeat;
 
@@ -184,6 +187,7 @@ public final class WebSocketClientGateway implements GameGateway {
         playerId = null;
         selfRole = null;
         snapshotRoom = null;
+        pendingPreview = null;
         lastViewTick = -1;
         terminalViewReceived = false;
         roomStates.reset();
@@ -203,7 +207,12 @@ public final class WebSocketClientGateway implements GameGateway {
         lastHeartbeat = n;
         lastSend = n;
 
-        URI uri = URI.create("ws://" + o.host + ":" + o.port + "/game");
+        boolean cloud = CloudGame.HOST.equals(o.host);
+        if (cloud && o.port != CloudGame.PORT) {
+            notifyError(new GatewayError("INVALID_ADDRESS", "Cloud connections require port 443", true, null));
+            return;
+        }
+        URI uri = URI.create((o.port == 443 ? "wss://" : "ws://") + o.host + ":" + o.port + "/game");
         socket = new WebSocketClient(uri) {
             @Override
             public void onOpen(ServerHandshake h) {
@@ -250,6 +259,15 @@ public final class WebSocketClientGateway implements GameGateway {
             }
         };
 
+        if (cloud) {
+            try {
+                socket.setSocketFactory(CloudTls.socketFactory());
+            } catch (java.io.IOException | java.security.GeneralSecurityException e) {
+                socket = null;
+                notifyError(new GatewayError("CONNECTION_LOST", "Check the device clock and cloud certificate", false, null));
+                return;
+            }
+        }
         if (pulseIntervalMs > 0) {
             clock = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "lightchase-client");
@@ -276,14 +294,18 @@ public final class WebSocketClientGateway implements GameGateway {
         if (closed || socket == null) return;
         long n = now();
 
-        if (requests.pulse(n)) {
+        long timeout = !CloudGame.HOST.equals(options.host) ? disconnectTimeoutMs
+                : snapshotRoom == null ? CloudGame.LOBBY_MS
+                : CloudGame.inactivityMs(snapshotRoom.phase(), snapshotRoom.setupStage());
+        if (requests.pulse(n, welcomed ? timeout : disconnectTimeoutMs)) {
             close("Control request timeout");
             return;
         }
 
-        if (n - lastPacket >= disconnectTimeoutMs) {
-            notifyError(new GatewayError("CONNECTION_LOST", "No server response for 5 seconds", true, null));
-            close("No server response for 5 seconds");
+        if (n - lastPacket >= timeout) {
+            String reason = "No server response for " + timeout / 1000 + " seconds";
+            notifyError(new GatewayError("CONNECTION_LOST", reason, true, null));
+            close(reason);
             return;
         }
 
@@ -302,7 +324,8 @@ public final class WebSocketClientGateway implements GameGateway {
         if (n - lastHeartbeat >= heartbeatIntervalMs) {
             long nonce = (n >= 0 && n <= WireCodec.MAX_SAFE_INTEGER) ? n : ++fallbackNonce;
             sentNonces.addLast(nonce);
-            if (sentNonces.size() > 10) sentNonces.removeFirst();
+            // A delayed PONG may still be valid after a 30-second drawing interruption.
+            if (sentNonces.size() > (CloudGame.HOST.equals(options.host) ? 32 : 10)) sentNonces.removeFirst();
             send("HEARTBEAT", null, null, map("nonce", nonce));
             lastHeartbeat = n;
         }
@@ -381,6 +404,14 @@ public final class WebSocketClientGateway implements GameGateway {
                     close("Unknown message type");
                 }
             }
+            if (pendingPreview != null && !suspect) {
+                FieldDrawPreview latest = pendingPreview;
+                pendingPreview = null;
+                if (snapshotRoom != null && Objects.equals(playerId, snapshotRoom.setupDrawerId())) {
+                    // Re-check the revision and phase after applying the incoming room update.
+                    submitFieldDrawPreview(latest);
+                }
+            }
         } catch (RuntimeException ex) {
             notifyError(new GatewayError("BAD_MESSAGE", "Invalid server message", false, null));
             close("Malformed server message");
@@ -408,7 +439,7 @@ public final class WebSocketClientGateway implements GameGateway {
         }
         if (WireCodec.integer(m.body, "protocolVersion") != Protocol.VERSION
                 || WireCodec.integer(m.body, "heartbeatMs") != 1000
-                || WireCodec.integer(m.body, "disconnectMs") != 5000) {
+                || WireCodec.integer(m.body, "disconnectMs") != (CloudGame.HOST.equals(options.host) ? CloudGame.LOBBY_MS : 5000)) {
             throw new IllegalArgumentException("INVALID_WELCOME");
         }
         playerId = WireCodec.string(m.body, "playerId");
@@ -578,7 +609,7 @@ public final class WebSocketClientGateway implements GameGateway {
     @Override
     public synchronized void submitFieldDrawPreview(FieldDrawPreview preview) {
         if (preview == null || preview.stage() == null || preview.trail().size() > 40
-                || suspect || closed || socket == null || !socket.isOpen()) return;
+                || closed || socket == null || !socket.isOpen()) return;
         for (PointM pt : preview.trail()) {
             if (pt == null || !Double.isFinite(pt.x()) || !Double.isFinite(pt.y())) return;
         }
@@ -591,6 +622,11 @@ public final class WebSocketClientGateway implements GameGateway {
         if (preview.fieldRevision() != snapshotRoom.fieldRevision()) {
             return;
         }
+        if (suspect) {
+            pendingPreview = preview;
+            return;
+        }
+        pendingPreview = null;
         send("FIELD_DRAW_PREVIEW", null, null, preview);
     }
 

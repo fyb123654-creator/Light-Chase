@@ -156,6 +156,21 @@ public class ConnectFlowTest {
         assertEquals("", gateway.lastOptions.roomId);
     }
 
+    @Test
+    public void cloudCreateDoesNotRequestLocalNetworkAccess() {
+        StubGateway gateway = new StubGateway();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, new LanPermission() {
+            public boolean granted() { return false; }
+            public void request() { throw new AssertionError("Cloud requires no LAN permission"); }
+        });
+        app.configureForTest(DataFiles.bundled(), true, true);
+        app.tapCreateForTest();
+        stepFrames(app, 30);
+        assertEquals("182.92.122.65", gateway.lastOptions.host);
+        assertEquals(443, gateway.lastOptions.port);
+        assertEquals(GameMode.FIELD, gateway.lastOptions.gameMode);
+    }
+
     private static void stepFrames(LightChaseApp app, int frames) {
         for (int i = 0; i < frames; i++) {
             app.stepHeadlessForTest(DT);

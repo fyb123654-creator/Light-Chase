@@ -22,11 +22,12 @@ final class ControlRequests {
         if(action!=null&&!p.action.equals(action))throw new IllegalArgumentException("ACK_ACTION_MISMATCH");
         pending.remove(id);emit(id,p.action,error==null?ControlStatus.State.SUCCEEDED:ControlStatus.State.FAILED,error);
     }
-    boolean pulse(long now){
+    boolean pulse(long now){ return pulse(now, 5000); }
+    boolean pulse(long now, long timeoutMs){
         boolean expired=false;
         for(String id:new ArrayList<>(pending.keySet())){
             Pending p=pending.get(id);
-            if(now-p.start>=5000){pending.remove(id);emit(id,p.action,ControlStatus.State.TIMED_OUT,"CONTROL_TIMEOUT");expired=true;}
+            if(now-p.start>=timeoutMs){pending.remove(id);emit(id,p.action,ControlStatus.State.TIMED_OUT,"CONTROL_TIMEOUT");expired=true;}
             else if(now-p.start>=2000&&!p.waiting){p.waiting=true;emit(id,p.action,ControlStatus.State.WAITING,null);}
         }
         return expired;

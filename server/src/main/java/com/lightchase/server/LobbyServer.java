@@ -44,7 +44,8 @@ public final class LobbyServer extends WebSocketServer {
     private static final Logger log = LoggerFactory.getLogger(LobbyServer.class);
     private static final long HANDSHAKE_MS = 3000;
     private static final long SUSPECT_MS = 3000;
-    private static final long DISCONNECT_MS = 5000;
+    private final boolean cloud = Boolean.getBoolean("lightchase.cloud");
+    private final int defaultDisconnectMs = cloud ? CloudGame.LOBBY_MS : 5000;
     private static final long COUNTDOWN_BROADCAST_MS = 100;
     private static final long SESSION_SCAN_MS = 10;
     private static final int MAX_ROOMS = 8;
@@ -431,7 +432,7 @@ public final class LobbyServer extends WebSocketServer {
                     reply(connection, session, message, "WELCOME", fields("sessionId", session.id,
                             "playerId", session.playerId, "protocolVersion", Protocol.VERSION,
                             "mapHash", data.mapHash, "configHash", data.configHash,
-                            "heartbeatMs", 1000, "disconnectMs", DISCONNECT_MS));
+                            "heartbeatMs", 1000, "disconnectMs", defaultDisconnectMs));
                 }
                 break;
             case "CREATE_ROOM": createRoom(connection, session, message); break;
@@ -2077,13 +2078,18 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    private int inactivityMs(Session session) {
+        Room room = cloud && session.roomId != null ? rooms.get(session.roomId) : null;
+        return room == null ? defaultDisconnectMs : CloudGame.inactivityMs(room.phase, room.setupStage);
+    }
+
     private boolean expire(WebSocket connection, Session session, long now) {
         if (!session.welcomed && now - session.openedAt >= HANDSHAKE_MS) {
             log.warn("[HANDSHAKE_TIMEOUT] Session {} handshake timed out after {}ms", session.id, now - session.openedAt);
             fail(connection, session, null, "HANDSHAKE_TIMEOUT", "HELLO was not completed within 3 seconds", true);
             return true;
         }
-        if (session.welcomed && !session.departing && now - session.lastPacket >= DISCONNECT_MS) {
+        if (session.welcomed && !session.departing && now - session.lastPacket >= inactivityMs(session)) {
             log.warn("[DISCONNECT_TIMEOUT] Session {} inactivity timeout after {}ms", session.id, now - session.lastPacket);
             close(connection, 1001, "DISCONNECT");
             return true;
@@ -2257,8 +2263,8 @@ public final class LobbyServer extends WebSocketServer {
             logic.scheduleAtFixedRate(this::runScheduledSweep, SESSION_SCAN_MS, SESSION_SCAN_MS, TimeUnit.MILLISECONDS);
         }
         started.countDown();
-        log.info("[STARTUP] LobbyServer started and listening on ws://0.0.0.0:{}/game, map={}, mapHash={}, configHash={}",
-                getPort(), data.map.mapId, data.mapHash, data.configHash);
+        log.info("[STARTUP] LobbyServer started and listening on ws://{}:{}/game, map={}, mapHash={}, configHash={}",
+                getAddress().getHostString(), getPort(), data.map.mapId, data.mapHash, data.configHash);
     }
 
     private static Map<String, Object> fields(Object... pairs) {
