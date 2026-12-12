@@ -112,7 +112,7 @@ public final class WireCodec {
     }
 
     private static final Set<String> CLIENT_TYPES = names(
-            "HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY", "SET_MODE",
+            "HELLO", "CREATE_ROOM", "JOIN_ROOM", "SELECT_ROLE", "SET_READY", "START_MATCH", "SET_MODE",
             "SUBMIT_FIELD_MAP", "FIELD_DRAW_PREVIEW", "CONFIRM_FIELD_SETUP", "RESTART_FIELD_DRAW",
             "FIELD_POSE", "FIELD_INTENT", "INPUT",
             "HEARTBEAT", "LEAVE_ROOM", "RETURN_LOBBY", "RESULT_ACK");
@@ -123,7 +123,7 @@ public final class WireCodec {
             "SNAPSHOT", "FIELD_SNAPSHOT", "GAME_OVER", "PONG");
 
     private static final Set<String> CONTROL_ACTIONS = names(
-            "HELLO", "JOIN_ROOM", "SELECT_ROLE", "SET_READY",
+            "HELLO", "CREATE_ROOM", "JOIN_ROOM", "SELECT_ROLE", "SET_READY", "START_MATCH",
             "SET_MODE", "SUBMIT_FIELD_MAP", "CONFIRM_FIELD_SETUP", "RESTART_FIELD_DRAW",
             "LEAVE_ROOM", "RETURN_LOBBY");
 
@@ -196,14 +196,26 @@ public final class WireCodec {
                 strings(b, "clientBuild", "mapHash", "configHash");
             }
             case "JOIN_ROOM" -> {
+                boolean hasCreate = b.has("create");
                 if (b.has("gameMode")) {
-                    exactFields(b, "roomId", "gameMode");
+                    if (hasCreate) {
+                        exactFields(b, "roomId", "gameMode", "create");
+                    } else {
+                        exactFields(b, "roomId", "gameMode");
+                    }
                     oneOf(b, "gameMode", GameMode.CLASSIC.name(), GameMode.FIELD.name());
                 } else {
-                    exactFields(b, "roomId");
+                    if (hasCreate) exactFields(b, "roomId", "create");
+                    else exactFields(b, "roomId");
                 }
                 string(b, "roomId");
+                if (hasCreate) bool(b, "create");
             }
+            case "CREATE_ROOM" -> {
+                exactFields(b, "gameMode");
+                oneOf(b, "gameMode", GameMode.CLASSIC.name(), GameMode.FIELD.name());
+            }
+            case "START_MATCH" -> exactFields(b);
             case "SELECT_ROLE" -> {
                 exactFields(b, "role");
                 String role = nullableString(b, "role");

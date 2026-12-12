@@ -76,6 +76,7 @@ public class ModeNetworkIntegrationTest {
         final BlockingQueue<FieldSnapshot> fieldViews = new LinkedBlockingQueue<>();
         final BlockingQueue<MatchResult> results = new LinkedBlockingQueue<>();
         final List<GatewayError> errors = new ArrayList<>();
+        final BlockingQueue<GatewayError> errorQueue = new LinkedBlockingQueue<>();
 
         @Override public void onSession(SessionInfo session) { this.session = session; }
         @Override public void onControl(ControlStatus status) { controls.add(status); }
@@ -85,7 +86,7 @@ public class ModeNetworkIntegrationTest {
         @Override public void onClassicView(PlayerView view) { classicViews.add(view); }
         @Override public void onFieldView(FieldSnapshot snapshot) { fieldViews.add(snapshot); }
         @Override public void onResult(MatchResult result) { results.add(result); }
-        @Override public void onError(GatewayError error) { errors.add(error); }
+        @Override public void onError(GatewayError error) { errors.add(error); errorQueue.add(error); }
     }
 
     /** Fake FieldMatchEngine emitting valid role-isolated views and concluding with TIMEOUT at tick 4 (with 7200 elapsedTicks). */
@@ -782,6 +783,110 @@ public class ModeNetworkIntegrationTest {
         } finally {
             c1.close();
             c2.close();
+        }
+    }
+
+    @Test
+    public void hostCreatesACodeAndStartsOnceTheGuestIsReady() throws Exception {
+        WebSocketClientGateway host = new WebSocketClientGateway();
+        WebSocketClientGateway guest = new WebSocketClientGateway();
+        TestListener hostL = new TestListener();
+        TestListener guestL = new TestListener();
+        try {
+            ConnectionOptions create = new ConnectionOptions("127.0.0.1", server.getPort(), "",
+                    "test-code", classicData.mapHash, classicData.configHash,
+                    GameMode.CLASSIC, true, false);
+            host.connect(create, hostL);
+            RoomSnapshot created = awaitRoom(hostL, r -> r.players().size() == 1);
+            assertTrue("server should allocate a short code, got " + created.roomId(),
+                    created.roomId().matches("[A-Z0-9]{4}"));
+            assertEquals(hostL.session.playerId, created.hostPlayerId());
+            assertEquals(GameMode.CLASSIC, created.mode());
+
+            ConnectionOptions join = new ConnectionOptions("127.0.0.1", server.getPort(),
+                    created.roomId(), "test-code", classicData.mapHash, classicData.configHash,
+                    GameMode.CLASSIC, false, true);
+            guest.connect(join, guestL);
+            awaitRoom(hostL, r -> r.players().size() == 2);
+            awaitRoom(guestL, r -> r.players().size() == 2);
+
+            host.selectRole(Role.POLICE);
+            guest.selectRole(Role.THIEF);
+            awaitRoom(hostL, r -> r.players().stream().allMatch(p -> p.role() != null));
+            guest.setReady(true);
+            awaitControl(guestL, "SET_READY");
+            RoomSnapshot waiting = awaitRoom(hostL, r -> r.players().stream()
+                    .anyMatch(p -> p.playerId().equals(guestL.session.playerId) && p.ready()));
+            assertEquals("the guest's ready alone must not start the room",
+                    RoomPhase.LOBBY, waiting.phase());
+
+            host.startMatch();
+            awaitControl(hostL, "START_MATCH");
+            assertEquals(RoomPhase.COUNTDOWN,
+                    awaitRoom(hostL, r -> r.phase() == RoomPhase.COUNTDOWN).phase());
+            awaitRoom(guestL, r -> r.phase() == RoomPhase.COUNTDOWN);
+        } finally {
+            host.close();
+            guest.close();
+        }
+    }
+
+    @Test
+    public void hostStartOpensTheFieldSetupWithTheHostAsDrawer() throws Exception {
+        WebSocketClientGateway host = new WebSocketClientGateway();
+        WebSocketClientGateway guest = new WebSocketClientGateway();
+        TestListener hostL = new TestListener();
+        TestListener guestL = new TestListener();
+        try {
+            ConnectionOptions create = new ConnectionOptions("127.0.0.1", server.getPort(), "",
+                    "test-field-code", classicData.mapHash, classicData.configHash,
+                    GameMode.FIELD, true, false);
+            host.connect(create, hostL);
+            RoomSnapshot created = awaitRoom(hostL, r -> r.players().size() == 1);
+            assertEquals(GameMode.FIELD, created.mode());
+
+            ConnectionOptions join = new ConnectionOptions("127.0.0.1", server.getPort(),
+                    created.roomId(), "test-field-code", classicData.mapHash, classicData.configHash,
+                    GameMode.FIELD, false, true);
+            guest.connect(join, guestL);
+            awaitRoom(hostL, r -> r.players().size() == 2);
+            awaitRoom(guestL, r -> r.players().size() == 2);
+
+            host.selectRole(Role.POLICE);
+            guest.selectRole(Role.THIEF);
+            awaitRoom(hostL, r -> r.players().stream().allMatch(p -> p.role() != null));
+            guest.setReady(true);
+            awaitControl(guestL, "SET_READY");
+
+            host.startMatch();
+            awaitControl(hostL, "START_MATCH");
+            RoomSnapshot setup = awaitRoom(hostL,
+                    r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
+            assertEquals(hostL.session.playerId, setup.setupDrawerId());
+            assertEquals(hostL.session.playerId, setup.hostPlayerId());
+            RoomSnapshot guestSetup = awaitRoom(guestL,
+                    r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
+            assertEquals(hostL.session.playerId, guestSetup.setupDrawerId());
+        } finally {
+            host.close();
+            guest.close();
+        }
+    }
+
+    @Test
+    public void joiningAMissingCodeIsRejectedInsteadOfCreatingARoom() throws Exception {
+        WebSocketClientGateway guest = new WebSocketClientGateway();
+        TestListener guestL = new TestListener();
+        try {
+            ConnectionOptions join = new ConnectionOptions("127.0.0.1", server.getPort(), "NONE",
+                    "test-code", classicData.mapHash, classicData.configHash,
+                    GameMode.CLASSIC, false, true);
+            guest.connect(join, guestL);
+            GatewayError error = guestL.errorQueue.poll(5, TimeUnit.SECONDS);
+            assertNotNull("a strict join into a missing room must fail", error);
+            assertEquals("ROOM_NOT_FOUND", error.code);
+        } finally {
+            guest.close();
         }
     }
 

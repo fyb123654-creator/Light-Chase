@@ -9,6 +9,16 @@ import org.junit.Test;
 
 public class FloorPoseMathAndManualSourceTest {
     @Test
+    public void anchorYawIgnoresCameraPitchAndRejectsNearVerticalHeading() {
+        // Looking down 60 degrees shrinks the forward vector, but cannot rotate the floor axes.
+        assertEquals(Math.PI / 2.0, FloorPoseMath.yawAboutUp(-1.0, 0.0), 1e-9);
+        assertEquals(Math.PI / 2.0, FloorPoseMath.yawAboutUp(-0.5, 0.0), 1e-9);
+        assertEquals(-Math.PI / 4.0, FloorPoseMath.yawAboutUp(0.25, -0.25), 1e-9);
+        assertTrue(FloorPoseMath.hasHorizontalHeading(-0.5, 0.0));
+        assertFalse(FloorPoseMath.hasHorizontalHeading(0.01, 0.01));
+    }
+
+    @Test
     public void projectsAnchorRelativePoseToFloorCoordinatesAndWrapHeading() {
         // Straight ahead (-Z) at origin -> (0, 0), heading pi/2.
         FloorPoseMath.FloorPose start = FloorPoseMath.project(0.0, 0.0, 0.0, -1.0);

@@ -43,6 +43,9 @@ final class ConnectView {
         float actionTop;
         float ctaW;
         float ctaH;
+        /** The two primary actions: JOIN and CREATE, side by side in the old CONNECT slot. */
+        float joinX;
+        float createX;
         float scenarioW;
         float scenarioX;
         float modeW;
@@ -75,8 +78,10 @@ final class ConnectView {
         ctx.widgets.chip(m + 3f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "GAME",
                 f.game, 0f);
 
-        ctx.widgets.primaryButton(m, f.actionTop, f.ctaW, f.ctaH, "CONNECT", f.lanAvailable,
+        ctx.widgets.primaryButton(f.joinX, f.actionTop, f.ctaW, f.ctaH, "JOIN", f.lanAvailable,
                 f.wash.apply(0));
+        ctx.widgets.primaryButton(f.createX, f.actionTop, f.ctaW, f.ctaH, "CREATE", f.lanAvailable,
+                f.wash.apply(8));
         if (f.scenarioFade > 0.01f) {
             ctx.widgets.framedAction(f.scenarioX, f.actionTop, f.scenarioW, f.ctaH,
                     f.scenarioLabel, true, f.wash.apply(2), f.scenarioFade);

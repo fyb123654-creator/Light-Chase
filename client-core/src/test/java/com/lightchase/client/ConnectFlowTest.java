@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.lightchase.client.field.ManualPoseSource;
 import com.lightchase.contracts.ConnectionOptions;
 import com.lightchase.contracts.ConnectionStatus;
 import com.lightchase.contracts.GatewayError;
@@ -20,6 +21,9 @@ import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldPoseFrame;
 import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.GameMode;
+import com.lightchase.contracts.field.PointM;
+import com.lightchase.contracts.field.PointMm;
+import com.lightchase.contracts.field.RoleStart;
 import com.lightchase.contracts.GameGateway;
 import com.lightchase.contracts.GameGatewayListener;
 import com.lightchase.contracts.RoomMember;
@@ -44,6 +48,7 @@ public class ConnectFlowTest {
         boolean closed;
         GameGatewayListener listener;
         ConnectionOptions lastOptions;
+        final List<Object> fieldReadyMessages = new ArrayList<>();
 
         @Override public void connect(ConnectionOptions options, GameGatewayListener listener) {
             connectCalls++;
@@ -71,8 +76,8 @@ public class ConnectFlowTest {
         @Override public void confirmFieldSetup(ConfirmFieldSetup confirmation) { }
         @Override public void restartFieldDraw() { }
         @Override public void selectRole(Role role) { }
-        @Override public void setReady(boolean ready) { }
-        @Override public void submitFieldPose(FieldPoseFrame frame) { }
+        @Override public void setReady(boolean ready) { fieldReadyMessages.add(ready); }
+        @Override public void submitFieldPose(FieldPoseFrame frame) { fieldReadyMessages.add(frame); }
         @Override public void submitFieldIntent(FieldIntentFrame frame) { }
         @Override public void submitInput(InputFrame frame) { }
         @Override public void returnToLobby() { }
@@ -309,6 +314,35 @@ public class ConnectFlowTest {
         stepFrames(app, 100);
         assertEquals("LOBBY", app.shownPageForTest());
         assertEquals(1, gateway.connectCalls);
+    }
+
+    @Test
+    public void secondFieldReadySendsTheCalibratedStartPoseBeforeReady() {
+        DataFiles data = DataFiles.bundled();
+        StubGateway gateway = new StubGateway();
+        ManualPoseSource pose = new ManualPoseSource();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null, pose);
+        app.configureForTest(data, true, true);
+        app.tapConnectForTest();
+        stepFrames(app, 20);
+        gateway.completeJoin(data);
+
+        FieldMap floor = new FieldMap(new FieldMapDraft(1, "test", List.of(), List.of(), List.of(
+                        new RoleStart(Role.POLICE, new PointMm(-4000, 2000)),
+                        new RoleStart(Role.THIEF, new PointMm(4000, 2000))), List.of(), List.of()),
+                "test-hash", new FieldGeometry(List.of()));
+        gateway.listener.onRoom(fieldRoom(data, 3, RoomPhase.LOBBY, FieldSetupStage.READY, floor));
+        stepFrames(app, 100);
+        pose.nudgeManual(2.0, 3.0);
+        assertTrue(gateway.fieldReadyMessages.isEmpty());
+
+        app.setReady(true);
+        assertEquals(2, gateway.fieldReadyMessages.size());
+        FieldPoseFrame calibrated = (FieldPoseFrame) gateway.fieldReadyMessages.get(0);
+        assertTrue(calibrated.tracking());
+        assertEquals(new PointM(-4.0, 2.0), calibrated.position());
+        assertEquals(0.0, calibrated.aimRad(), 1e-9);
+        assertEquals(Boolean.TRUE, gateway.fieldReadyMessages.get(1));
     }
 
     private static RoomSnapshot fieldRoom(DataFiles data, long revision, RoomPhase phase,
