@@ -17,11 +17,13 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class FieldDemoPageSetupTest {
-    // Two slots now: this player's own job on the left, CONFIRM on the right.
-    private static final float BOUNDARY_SLOT = 300f;
-    private static final float WALL_SLOT = 300f;
-    private static final float CONFIRM_SLOT = 950f;
-    private static final float SLOT_Y = 128f;
+    // The drawing buttons are rings in the top right; CONFIRM is the V1 slab bottom right.
+    private static final float BOUNDARY_SLOT = 1138f;
+    private static final float BOUNDARY_Y = 554f;
+    private static final float WALL_SLOT = 1138f;
+    private static final float WALL_Y = 390f;
+    private static final float CONFIRM_SLOT = 1094f;
+    private static final float CONFIRM_Y = 76f;
 
     @Test
     public void drawerUsesThreeSlotsToPublishOneRevisionedMap() {
@@ -30,28 +32,28 @@ public class FieldDemoPageSetupTest {
         tap(page, 550f, 270f);
         assertNull(page.takePreviewToSend(1000, 1));
 
-        hold(page, BOUNDARY_SLOT, 45); // even a long first hold can only start the walk
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 45); // even a long first hold can only start the walk
         tap(page, 550f, 270f);
         tap(page, 748f, 270f);
         tap(page, 748f, 430f);
         tap(page, 550f, 430f);
         tap(page, 550f, 270f);
-        hold(page, BOUNDARY_SLOT, 21);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 21);
         assertNull(page.takeConfirmStage());
-        hold(page, CONFIRM_SLOT, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.BOUNDARY, page.takeConfirmStage().stage());
         assertEquals(4, page.takePreviewToSend(1000, 1).trail().size());
 
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_CONFIRMING), "host");
-        hold(page, CONFIRM_SLOT, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertNull(page.takeConfirmStage());
         page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
-        hold(page, WALL_SLOT, 22);
+        hold(page, WALL_SLOT, WALL_Y, 22);
         tap(page, 610f, 350f);
         tap(page, 660f, 350f);
-        hold(page, WALL_SLOT, 22);
-        hold(page, WALL_SLOT, 22);
-        hold(page, CONFIRM_SLOT, 22);
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.WALL, page.takeConfirmStage().stage());
 
         page.updateNetworkSetup(room(3, FieldSetupStage.READY), "host");
@@ -68,16 +70,16 @@ public class FieldDemoPageSetupTest {
     public void peerCanConfirmButCannotDrawOrPublish() {
         FieldDemoPage page = new FieldDemoPage();
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "peer");
-        hold(page, BOUNDARY_SLOT, 22);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         tap(page, 550f, 270f);
-        hold(page, CONFIRM_SLOT, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertNull(page.takePreviewToSend(1000, 1));
         assertNull(page.takeConfirmStage());
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_CONFIRMING), "peer");
-        hold(page, CONFIRM_SLOT, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.BOUNDARY, page.takeConfirmStage().stage());
         page.updateNetworkSetup(room(2, FieldSetupStage.WALL_CONFIRMING), "peer");
-        hold(page, CONFIRM_SLOT, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.WALL, page.takeConfirmStage().stage());
         page.updateNetworkSetup(room(3, FieldSetupStage.READY), "peer");
         assertNull(page.takeSubmitRequest());
@@ -92,7 +94,7 @@ public class FieldDemoPageSetupTest {
         source.placeAt(2, 3);
         frame(page, 0, 0, false, false);
         assertNull(page.takePreviewToSend(1000, 7));
-        hold(page, BOUNDARY_SLOT, 22);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         source.placeAt(4, 5);
         frame(page, 0, 0, false, false);
         source.loseTracking();
@@ -106,7 +108,7 @@ public class FieldDemoPageSetupTest {
     public void panningAndPinchingNeverAddManualPoints() {
         FieldDemoPage page = new FieldDemoPage();
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
-        hold(page, BOUNDARY_SLOT, 22);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         page.canvasTouchDown(550, 270, 0);
         page.canvasTouchDragged(650, 330, 0);
         page.canvasTouchUp(650, 330, 0);
@@ -126,7 +128,7 @@ public class FieldDemoPageSetupTest {
     public void eachQuickTapIsRetainedWhenSeveralLandInOneFrame() {
         FieldDemoPage page = new FieldDemoPage();
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
-        hold(page, BOUNDARY_SLOT, 22);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         touch(page, 550, 270);
         touch(page, 748, 270);
         touch(page, 748, 430);
@@ -136,10 +138,10 @@ public class FieldDemoPageSetupTest {
         assertEquals(5, page.takePreviewToSend(1000, 1).trail().size());
     }
 
-    private static void hold(FieldDemoPage page, float x, int frames) {
-        for (int i = 0; i < 9; i++) frame(page, x, SLOT_Y, false, false);
-        for (int i = 0; i < frames; i++) frame(page, x, SLOT_Y, true, false);
-        frame(page, x, SLOT_Y, false, false);
+    private static void hold(FieldDemoPage page, float x, float y, int frames) {
+        for (int i = 0; i < 9; i++) frame(page, x, y, false, false);
+        for (int i = 0; i < frames; i++) frame(page, x, y, true, false);
+        frame(page, x, y, false, false);
     }
 
     private static void tap(FieldDemoPage page, float x, float y) {

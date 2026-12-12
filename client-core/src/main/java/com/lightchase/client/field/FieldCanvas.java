@@ -86,6 +86,13 @@ public final class FieldCanvas {
         return centreYmm - (screenY - viewH / 2.0) / scale;
     }
 
+    /** Puts the view exactly where an animation wants it, without any easing of its own. */
+    public void setView(double newScale, double centreXmm, double centreYmm) {
+        this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
+        this.centreXmm = centreXmm;
+        this.centreYmm = centreYmm;
+    }
+
     /** Fits a ring into the view with a margin, so a drawn floor becomes visible in one call. */
     public void fit(java.util.List<PointMm> ring, float margin) {
         if (ring == null || ring.size() < 2) {
