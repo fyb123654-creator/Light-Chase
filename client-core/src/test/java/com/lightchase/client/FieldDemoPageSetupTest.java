@@ -18,12 +18,12 @@ import static org.junit.Assert.*;
 
 public class FieldDemoPageSetupTest {
     // Bottom Drafting Dock & Contextual Confirm Pod coordinates on the 1280x720 baseline.
-    private static final float BOUNDARY_SLOT = 160f;
+    private static final float BOUNDARY_SLOT = 170f;
     private static final float BOUNDARY_Y = 70f;
-    private static final float CANCEL_WALL_SLOT = 332f;
+    private static final float CANCEL_WALL_SLOT = 350f;
     private static final float CANCEL_WALL_Y = 70f;
-    private static final float WALL_SLOT = 414f;
-    private static final float SAVE_WALL_SLOT = 546f;
+    private static final float WALL_SLOT = 434f;
+    private static final float SAVE_WALL_SLOT = 578f;
     private static final float WALL_Y = 70f;
     private static final float CONFIRM_SLOT = 1108f;
     private static final float CONFIRM_Y = 70f;

@@ -212,7 +212,7 @@ final class FieldSetupHud {
         float pillH = 24f;
         float pillY = by + bh - 12f - pillH;
         float pillX = bx + 16f;
-        float[] pillWidths = {134f, 114f, 108f};
+        float[] pillWidths = {168f, 132f, 120f};
         float connectorW = 18f;
         Color[] stepColors = {
                 FieldSetupTheme.BOUNDARY_INK,
@@ -245,8 +245,8 @@ final class FieldSetupHud {
         }
 
         // Role badge on right of Row 1
-        float roleX = bx + bw - 134f;
-        float roleW = 118f;
+        float roleX = bx + bw - 130f;
+        float roleW = 114f;
         UiAnim.mix(tmpA, FieldSetupTheme.SLATE_ELEVATED, tmpB, f.isDrawer ? 0.16f : 0.08f);
         tmpA.a = alpha;
         ShapeKit.capsule(shapes, roleX, pillY, roleW, pillH, tmpA);
@@ -259,20 +259,20 @@ final class FieldSetupHud {
         float row2Top = FieldSetupTheme.BEACON_TOP + 50f + slideTop;
 
         String[] labels = {"01 BOUNDARY", "02 WALLS", "03 READY"};
-        float[] pillWidths = {134f, 114f, 108f};
+        float[] pillWidths = {168f, 132f, 120f};
         float connectorW = 18f;
         float pillX = bx + 16f;
         for (int i = 0; i < 3; i++) {
             float glow = UiAnim.clamp01(f.stepGlow[i]);
             UiAnim.mix(tmpA, FieldSetupTheme.TEXT_MUTED, FieldSetupTheme.TEXT_PRIMARY, glow);
             tmpA.a = alpha;
-            UiDraw.text(batch, fonts.mono, labels[i], pillX + 23f, row1Top, tmpA, 0.4f);
+            UiDraw.text(batch, fonts.mono, labels[i], pillX + 23f, row1Top, tmpA, 0.25f);
             pillX += pillWidths[i] + connectorW;
         }
 
         if (f.roleFade != null && f.roleFade.visible()) {
-            float roleX = bx + FieldSetupTheme.BEACON_W - 134f;
-            float roleW = 118f;
+            float roleX = bx + FieldSetupTheme.BEACON_W - 130f;
+            float roleW = 114f;
             String roleText = f.roleFade.shown();
             float rw = UiDraw.width(fonts.mono, roleText, 0.5f);
             UiAnim.mix(tmpA, FieldSetupTheme.TEXT_MUTED, FieldSetupTheme.TEXT_PRIMARY,
@@ -336,7 +336,7 @@ final class FieldSetupHud {
         // Two confirmation pips
         float pipY = y + h / 2f;
         for (int i = 0; i < 2; i++) {
-            float px = x + 94f + i * 26f;
+            float px = x + 98f + i * 26f;
             float fill = UiAnim.clamp01(f.pipFill[i]);
             float pulse = UiAnim.clamp01(f.pipPulse[i]);
 
@@ -542,7 +542,7 @@ final class FieldSetupHud {
             float w = FieldSetupTheme.CANCEL_WALL_W;
             float slide = (1f - f.cancelWallVis) * 14f;
             float top = f.worldH - FieldSetupTheme.DOCK_BOTTOM - FieldSetupTheme.DOCK_H + textTopOffset + slide;
-            drawPodLabel(batch, fonts, f.cancelWallLabel, x + 44f, w - 54f, top, vis, f.cancelWallFlash);
+            drawPodLabel(batch, fonts, f.cancelWallLabel, x + 42f, w - 50f, top, vis, f.cancelWallFlash);
         }
 
         if (f.wallVis > 0.02f && f.wallLabel != null && !f.wallLabel.isEmpty()) {
@@ -569,11 +569,11 @@ final class FieldSetupHud {
         if (alpha <= 0.01f) {
             return;
         }
-        String fitted = UiDraw.fit(fonts.mono, label, areaW, 0.8f);
-        float tw = UiDraw.width(fonts.mono, fitted, 0.8f);
+        String fitted = UiDraw.fit(fonts.mono, label, areaW, 0.45f);
+        float tw = UiDraw.width(fonts.mono, fitted, 0.45f);
         UiAnim.mix(tmpA, FieldSetupTheme.TEXT_PRIMARY, FieldSetupTheme.SLATE_BG, UiAnim.clamp01(wash) * 0.7f);
         tmpA.a = alpha;
-        UiDraw.text(batch, fonts.mono, fitted, areaX + Math.max(0f, (areaW - tw) / 2f), top, tmpA, 0.8f);
+        UiDraw.text(batch, fonts.mono, fitted, areaX + Math.max(0f, (areaW - tw) / 2f), top, tmpA, 0.45f);
     }
 
     // ---- Geometric Vector Icons (ShapeRenderer) ------------------------------------------

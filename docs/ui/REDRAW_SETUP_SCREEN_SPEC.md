@@ -22,13 +22,13 @@
 ## 二、布局方案（1280×720 基准，ExtendViewport 自适应横屏）
 
 - **全屏画布层**：`0..worldW × 0..720`，四角 `20px` 内缩 `22px` 测绘直角标。
-- **左上 Phase Beacon（阶段灯塔）**：`x = 40, top = 28, w = 584, h = 84`（y-up `y = 608..692`），内含 3 步进度胶囊（`01 BOUNDARY` — `02 WALLS` — `03 READY`）、角色标识与实时单行引导文案。
+- **左上 Phase Beacon（阶段灯塔）**：`x = 40, top = 28, w = 656, h = 84`（y-up `y = 608..692`），内含 3 步进度胶囊（`01 BOUNDARY` — `02 WALLS` — `03 READY`）、角色标识与实时单行引导文案。
 - **左上动态比例尺**：`x = 44, top = 126`，随 `gridStepMm()` 实时绘制长度标尺与 `1M GRID / 2M GRID` 文本。
-- **右上 Sync Tally Chip（核验仪）**：`top = 40, w = 224, h = 56`，有房间时右缘锚定 `worldW - 332`（与右侧 `LEAVE ROOM` `worldW - 312..worldW - 72` 保持 `20px` 安全间距）；本地调试时右缘锚定 `worldW - 40`。
+- **右上 Sync Tally Chip（核验仪）**：`top = 40, w = 232, h = 56`，有房间时右缘锚定 `worldW - 332`（与右侧 `LEAVE ROOM` `worldW - 312..worldW - 72` 保持 `20px` 安全间距）；本地调试时右缘锚定 `worldW - 40`。
 - **右上 AR 相机缩略图（`CameraPreview`）**：仅在真机 AR 建图且非手动回退时出现，位于 `LEAVE ROOM` 正下方（`right = worldW - 40, top = 112`, 宽 `min(180, worldW * 0.20)`, 4:3），采用同色系暗色石板衬底与 `HAIRLINE` 描边，且 `isHudHit()` 屏蔽其区域误触落笔。
 - **左下 Drafting Dock（测绘坞）**：`bottom = 32, h = 76`：
-  - 常态（边界/总览）：`Slot 0` 边界胶囊 `x = 40, w = 248`；`Slot 1` 墙体胶囊 `x = 304, w = 220`。
-  - 放墙中（`wallModeT: 0 → 1`）：`Slot 0` 平滑缩窄为回退胶囊 `x = 40, w = 188`；`Slot 3` 中止墙体胶囊淡入 `x = 242, w = 180`；`Slot 1` 平滑右移为保存墙体胶囊 `x = 436, w = 220`。
+  - 常态（边界/总览）：`Slot 0` 边界胶囊 `x = 40, w = 268`；`Slot 1` 墙体胶囊 `x = 324, w = 220`。
+  - 放墙中（`wallModeT: 0 → 1`）：`Slot 0` 平滑缩窄为回退胶囊 `x = 40, w = 192`；`Slot 3` 中止墙体胶囊淡入 `x = 246, w = 208`；`Slot 1` 平滑右移为保存墙体胶囊 `x = 468, w = 220`。
 - **右下 Confirm / Delete Pod（核验/删墙同位主控板）**：`x = worldW - 40 - 264, bottom = 32, w = 264, h = 76`。
 
 ```text
@@ -92,11 +92,11 @@
 
 | 组件 | 形状与尺寸 | 圆角 / 描边 | 静止态 | 交互 / 禁用 / 完成态 |
 |---|---|---|---|---|
-| **Boundary 胶囊 (`Slot 0`)** | 宽 `248→188px` × 高 `76px` | 圆角 `16px`，描边 `2px` | `SLATE_SURFACE` 底 + `BOUNDARY_INK` 边框 + 多边形矢量图标 | 长按 900ms 左向右严格圆角裁切填充；靠近起点时边框与靶环同步转为 `BOUNDARY_CLOSE`；放墙态缩窄并切换为左向回退图标 `STEP BACK`（按下洗白，松手回退一点） |
-| **Cancel Wall 胶囊 (`Slot 3`)** | 宽 `180px` × 高 `76px` | 圆角 `16px`，描边 `2px` | 仅放墙态淡入：`SLATE_SURFACE` + `DELETE_GLOW` 边框 + `×` 图标 | 长按 450ms 左向右填充，触发后当前草稿折线原地淡出并退出放墙态 |
-| **Wall 胶囊 (`Slot 1`)** | 宽 `220px` × 高 `76px` | 圆角 `16px`，描边 `2px` | 边界存在后淡入：`SLATE_SURFACE` + `WALL_INK` 边框 + 折线节点图标 | 长按 900ms 进入放墙或保存整笔折线（自动裁剪至边界内）；放墙态横向滑移至 `x=436` |
+| **Boundary 胶囊 (`Slot 0`)** | 宽 `268→192px` × 高 `76px` | 圆角 `16px`，描边 `2px` | `SLATE_SURFACE` 底 + `BOUNDARY_INK` 边框 + 多边形矢量图标 | 长按 900ms 左向右严格圆角裁切填充；靠近起点时边框与靶环同步转为 `BOUNDARY_CLOSE`；放墙态缩窄并切换为左向回退图标 `STEP BACK`（按下洗白，松手回退一点） |
+| **Cancel Wall 胶囊 (`Slot 3`)** | 宽 `208px` × 高 `76px` | 圆角 `16px`，描边 `2px` | 仅放墙态淡入：`SLATE_SURFACE` + `DELETE_GLOW` 边框 + `×` 图标 | 长按 450ms 左向右填充，触发后当前草稿折线原地淡出并退出放墙态 |
+| **Wall 胶囊 (`Slot 1`)** | 宽 `220px` × 高 `76px` | 圆角 `16px`，描边 `2px` | 边界存在后淡入：`SLATE_SURFACE` + `WALL_INK` 边框 + 折线节点图标 | 长按 900ms 进入放墙或保存整笔折线（自动裁剪至边界内）；放墙态横向滑移至 `x=468` |
 | **Confirm / Delete 主控板 (`Slot 2`)** | 宽 `264px` × 高 `76px` | 圆角 `16px`，描边 `2px` | 不可用时 `alpha→0` 彻底淡出；可用时 `CONFIRM_BLUE` + `✓` 图标 | 长按 900ms 填充并在完成时触发白蓝脉冲；选中整笔墙体时在**同一坐标**平滑混合为 `DELETE_RED` + 删墙斜杠图标 `DELETE (n)` |
-| **Sync Tally Chip** | 宽 `224px` × 高 `56px` | 圆角 `14px`，描边 `1.5px` | `SLATE_SURFACE` 底 + 2 枚 `r=8.5px` 凹槽灯 + `0 / 2` | 每次确认时对应圆灯平滑放大填充 `CONFIRM_GLOW` 并向外扩散一圈光环脉冲，数字经 `TextFade` 交叉淡化 |
+| **Sync Tally Chip** | 宽 `232px` × 高 `56px` | 圆角 `14px`，描边 `1.5px` | `SLATE_SURFACE` 底 + 2 枚 `r=8.5px` 凹槽灯 + `0 / 2` | 每次确认时对应圆灯平滑放大填充 `CONFIRM_GLOW` 并向外扩散一圈光环脉冲，数字经 `TextFade` 交叉淡化 |
 
 ---
 

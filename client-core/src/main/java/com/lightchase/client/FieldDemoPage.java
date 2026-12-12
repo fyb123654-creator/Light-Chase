@@ -995,7 +995,7 @@ final class FieldDemoPage {
         if (drawStage == FieldDrawFlow.Stage.READY) {
             activeStep = 2;
         } else if (wallsAreTheSubject() || wallMode
-                || (roomState == null && editor.boundary().size() >= 3 && passFinished)) {
+                || (roomState == null && editor.boundary().size() >= 3)) {
             activeStep = 1;
         }
         for (int i = 0; i < 3; i++) {

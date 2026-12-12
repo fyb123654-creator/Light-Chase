@@ -66,7 +66,7 @@ final class FieldSetupTheme {
     /** Top-left Phase Beacon & Directive Capsule. */
     static final float BEACON_X = EDGE_MARGIN;
     static final float BEACON_TOP = 28f;
-    static final float BEACON_W = 584f;
+    static final float BEACON_W = 656f;
     static final float BEACON_H = 84f;
     static final float BEACON_RADIUS = 14f;
 
@@ -75,7 +75,7 @@ final class FieldSetupTheme {
     static final float SCALE_TOP = BEACON_TOP + BEACON_H + 14f;
 
     /** Top-right Sync Tally Chip (clears LEAVE ROOM at worldW - 312..worldW - 72). */
-    static final float TALLY_W = 224f;
+    static final float TALLY_W = 232f;
     static final float TALLY_H = 56f;
     static final float TALLY_TOP = Layout.QUIT_TOP;
     static final float TALLY_RADIUS = 14f;
@@ -87,11 +87,11 @@ final class FieldSetupTheme {
     static final float DOCK_GAP = 14f;
 
     static final float BOUNDARY_X = EDGE_MARGIN;
-    static final float BOUNDARY_W_IDLE = 248f;
-    static final float BOUNDARY_W_WALL = 188f;
+    static final float BOUNDARY_W_IDLE = 268f;
+    static final float BOUNDARY_W_WALL = 192f;
 
     static final float CANCEL_WALL_X = BOUNDARY_X + BOUNDARY_W_WALL + DOCK_GAP;
-    static final float CANCEL_WALL_W = 180f;
+    static final float CANCEL_WALL_W = 208f;
 
     static final float WALL_X_IDLE = BOUNDARY_X + BOUNDARY_W_IDLE + 16f;
     static final float WALL_X_ACTIVE = CANCEL_WALL_X + CANCEL_WALL_W + DOCK_GAP;
