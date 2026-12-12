@@ -181,6 +181,21 @@ public final class FakeGateway implements GameGateway {
         listener.onControl(new ControlStatus(id, "SET_READY", ControlStatus.State.SUCCEEDED, null));
     }
 
+    @Override public void startMatch() {
+        if (listener == null) return;
+        String id = nextRequestId();
+        listener.onControl(new ControlStatus(id, "START_MATCH", ControlStatus.State.PENDING, null));
+        if (!connected) { fail(id, "START_MATCH", "NOT_CONNECTED"); return; }
+        if (phase != RoomPhase.LOBBY) { fail(id, "START_MATCH", "INVALID_PHASE"); return; }
+        if (selfRole == null) { fail(id, "START_MATCH", "ROLE_REQUIRED"); return; }
+        // The offline guest is a fixture: it counts as ready and the host's START begins the demo.
+        opponentReady = true;
+        phase = RoomPhase.COUNTDOWN;
+        countdownMs = countdownTotalMs();
+        emitRoom();
+        listener.onControl(new ControlStatus(id, "START_MATCH", ControlStatus.State.SUCCEEDED, null));
+    }
+
     private void cancelCountdown() {
         if (phase == RoomPhase.COUNTDOWN) {
             phase = RoomPhase.LOBBY;
@@ -258,7 +273,7 @@ public final class FakeGateway implements GameGateway {
         }
         if (phase == RoomPhase.COUNTDOWN) {
             countdownMs -= (int) Math.round(elapsed * 1000.0);
-            if (countdownMs <= 0) startMatch();
+            if (countdownMs <= 0) beginMatch();
             else emitRoom();
             return;
         }
@@ -315,7 +330,7 @@ public final class FakeGateway implements GameGateway {
      */
 
 
-    private void startMatch() {
+    private void beginMatch() {
         matchId = MATCH_PREFIX + (++matchSeq);
         SpawnPose spawn = data.map.spawns.get(selfRole);
         x = spawn.x;

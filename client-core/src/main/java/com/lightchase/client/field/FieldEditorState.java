@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * The map editor's state: what has been drawn so far, which step is active, and how a submit is
@@ -400,7 +401,7 @@ public final class FieldEditorState {
                 List.copyOf(boundary), List.copyOf(walls),
                 new ArrayList<>(starts.entrySet()).stream()
                         .map(e -> new RoleStart(e.getKey(), e.getValue()))
-                        .toList(),
+                        .collect(Collectors.toList()),
                 List.copyOf(materials), List.copyOf(exits));
     }
 

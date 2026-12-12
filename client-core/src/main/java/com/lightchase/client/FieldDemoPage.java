@@ -14,6 +14,8 @@ import com.badlogic.gdx.utils.ShortArray;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCanvas;
 import com.lightchase.client.field.FieldCoordinates;
+import com.lightchase.client.field.CameraPreviewSource;
+import com.lightchase.client.field.FieldCameraPreview;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldDrawFlow;
 import com.lightchase.client.field.FieldPenSource;
@@ -229,6 +231,10 @@ final class FieldDemoPage {
     private final ManualPenSource manualPen = new ManualPenSource();
     private final Color slotInk = new Color();
     private FieldPenSource posePen;
+    private CameraPreviewSource cameraPreviewSource;
+    private final FieldCameraPreview cameraPreview = new FieldCameraPreview();
+    private final Rectangle cameraPreviewBounds = new Rectangle();
+    private PointMm framePen;
     private PointMm setupPen;
     private final FieldCanvas canvas = new FieldCanvas();
     private final FieldSetupControls setupControls = new FieldSetupControls();
@@ -390,6 +396,7 @@ final class FieldDemoPage {
 
     void dispose() {
         setupHud.dispose();
+        cameraPreview.dispose();
     }
 
     // ---- input ---------------------------------------------------------------------------
@@ -481,8 +488,8 @@ final class FieldDemoPage {
         if (pen == null || !drawingPassOpen()) {
             return;
         }
-        float px = canvas.screenX(pen.xMm());
-        float py = worldH - canvas.screenY(pen.yMm());
+        float px = penScreenX();
+        float py = penScreenY();
         float margin = 90f;
         float dx = 0f;
         float dy = 0f;
@@ -491,7 +498,8 @@ final class FieldDemoPage {
         if (py < margin + UiTheme.CTA_H) dy = (margin + UiTheme.CTA_H) - py;
         else if (py > worldH - margin) dy = (worldH - margin) - py;
         if (dx != 0f || dy != 0f) {
-            canvas.pan(-dx, dy);
+            // pan moves the sheet with the finger. Only its top-down Y needs inversion.
+            canvas.pan(dx, -dy);
             fitCanvas = false;
         }
     }
@@ -506,10 +514,23 @@ final class FieldDemoPage {
             return;
         }
         boolean wasTracking = setupPen != null;
-        setupPen = posePen.position();
-        if (setupPen == null && wasTracking) hint = "TRACKING LOST - PAUSE THE WALK";
-        else if (setupPen != null && !wasTracking) {
-            hint = boundaryWalking ? "WALK THE BOUNDARY AND RETURN TO THE START" : "WALK TO THE OTHER WALL END";
+        setupPen = framePen;
+        if (setupPen == null && wasTracking) {
+            hint = activePose().needsRedraw()
+                    ? "AR SESSION LOST - DRAW THIS PASS AGAIN"
+                    : "TRACKING LOST - HOLD STILL, WAITING FOR THE CAMERA";
+        } else if (setupPen != null && !wasTracking) {
+            if (trail.size() == 0) {
+                // The first point of the pass, not a recovery: nothing has been walked yet.
+                hint = boundaryWalking
+                        ? "WALK THE BOUNDARY AND RETURN TO THE START"
+                        : "WALK TO THE OTHER WALL END";
+            } else {
+                hint = boundaryWalking
+                        ? "TRACKING BACK - CONTINUE THE WALK"
+                        : "TRACKING BACK - CONTINUE TO THE OTHER WALL END";
+                noteRecoveredGap();
+            }
         }
         recordStep(setupPen, false);
         keepPenOnScreen();
@@ -564,6 +585,12 @@ final class FieldDemoPage {
                 return true;
             }
         }
+        if (showCameraPreview()) {
+            Rectangle r = cameraPreviewBounds();
+            if (FieldSetupTheme.inside(x, y, r.x, r.y, r.width, r.height)) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -576,6 +603,22 @@ final class FieldDemoPage {
     private void drawSlots(ShapeRenderer shapes, float w) {
         prepareHudFrame(w);
         setupHud.drawSurfaces(shapes, hudFrame);
+    }
+
+    /**
+     * The pen is live again. The trail skipped everything the phone passed while tracking was gone,
+     * and the next point is joined to the last one with a straight line; a long gap is a shortcut
+     * across the room, so say it out loud instead of silently accepting it.
+     */
+    private void noteRecoveredGap() {
+        List<PointMm> walked = trail.trail();
+        if (walked.isEmpty() || setupPen == null) return;
+        PointMm last = walked.get(walked.size() - 1);
+        double gapM = Math.hypot(setupPen.xMm() - last.xMm(), setupPen.yMm() - last.yMm()) / 1000.0;
+        if (gapM >= 1.0) {
+            hint = "TRACKING BACK - CHECK THE LINE, "
+                    + String.format(java.util.Locale.US, "%.1f", gapM) + " M GAP";
+        }
     }
 
     private boolean manualSetup() {
@@ -719,11 +762,10 @@ final class FieldDemoPage {
 
     void setupInput(float x, float y, boolean down, boolean multiple, float dt) {
         tickFocus(dt);
+        // latest() drives ARCore Session.update(). Share one position across the controls and pen.
+        framePen = manualSetup() ? null : posePen.position();
         refreshSetupControls();
         runSlots(x, y, down, multiple, dt);
-        for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
-        canvasTaps.clear();
-        sampleSetupPen();
         for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
         canvasTaps.clear();
         sampleSetupPen();
@@ -924,7 +966,7 @@ final class FieldDemoPage {
             wallSlot.want(wallPoints.size() >= 2 ? "SAVE WALL" : "FINISH WALL");
             cancelWallSlot.want("CANCEL WALL");
         } else {
-            actionSlot.want(!boundaryWalking && externalPose != null && !poseTracking()
+            actionSlot.want(!boundaryWalking && !manualSetup() && !poseTracking() && !activePose().needsRedraw()
                     ? "WAIT TRACKING"
                     : boundaryWalking
                             ? (nearStart ? "FINISH RING"
@@ -1021,7 +1063,7 @@ final class FieldDemoPage {
         String action = actionAtPress != null ? actionAtPress : nextActionName();
         switch (action) {
             case "NONE" -> hint = "WAIT FOR THE FLOOR FIRST";
-            case "WAIT_TRACKING" -> hint = "WAITING FOR TRACKING - POINT THE CAMERA AT THE FLOOR";
+            case "WAIT_TRACKING" -> hint = "WAITING FOR TRACKING - POINT THE CAMERA AT A TEXTURED SURFACE";
             case "STEP_BACK" -> stepWallBack();
             case "STOP" -> abandonBoundary();
             case "FINISH" -> commitBoundaryNow();
@@ -1058,6 +1100,7 @@ final class FieldDemoPage {
         if (roomState == null) {
             drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
         }
+        startDrawingPose();
         boundaryWalking = true;
         trail.clear();
         hint = stashedBoundary != null
@@ -1070,14 +1113,7 @@ final class FieldDemoPage {
      * which looks to the player like the floor must be drawn by hand.
      */
     private boolean poseTracking() {
-        if (debugRoom) {
-            return true;                       // the debug room is drawn by taps on purpose
-        }
-        if (externalPose == null) {
-            return false;                      // the sandbox has no camera; taps are the point there
-        }
-        com.lightchase.contracts.field.FieldPoseFrame frame = externalPose.latest();
-        return frame != null && frame.tracking() && frame.position() != null;
+        return debugRoom || framePen != null;
     }
 
     /** True when the walk has come back near where it started, so it can be closed. */
@@ -1127,6 +1163,10 @@ final class FieldDemoPage {
      * the start point is dropped by the recorder's dedupe, so the ring is closed here instead.
      */
     private void commitBoundaryNow() {
+        if (!manualSetup() && !poseTracking()) {
+            hint = activePose().needsRedraw() ? "AR SESSION LOST - REDRAW" : "TRACKING LOST - HOLD STILL";
+            return;
+        }
         if (trail.size() < 3) {
             hint = "WALK THE BOUNDARY FIRST";
             return;
@@ -1156,7 +1196,7 @@ final class FieldDemoPage {
 
     /** The word this player's slot carries right now, and therefore what it will do. */
     private String nextActionName() {
-        if (drawsBoundary() && !boundaryWalking && externalPose != null && !poseTracking()) {
+        if (drawsBoundary() && !boundaryWalking && !manualSetup() && !poseTracking() && !activePose().needsRedraw()) {
             return "WAIT_TRACKING";
         }
         if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
@@ -1368,6 +1408,17 @@ final class FieldDemoPage {
     private void runSetupAction(FieldSetupControls.Action action) {
         switch (action) {
             case START_BOUNDARY -> {
+                if (!manualSetup() && !poseTracking()) {
+                    if (activePose().needsRedraw()) {
+                        // The AR frame itself was lost before this pass started; build a new one
+                        // instead of blocking the player behind a camera that cannot come back.
+                        startDrawingPose();
+                        hint = "AR SESSION LOST - RESTARTING, TRY AGAIN";
+                    } else {
+                        hint = "WAITING FOR TRACKING - POINT THE CAMERA AT A TEXTURED SURFACE";
+                    }
+                    return;
+                }
                 if (drawStage == FieldDrawFlow.Stage.NONE) {
                     drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
                 }
@@ -1376,7 +1427,15 @@ final class FieldDemoPage {
                 hint = manualSetup() ? "TAP THE CORNERS AND RETURN TO THE FIRST"
                         : "WALK THE BOUNDARY AND RETURN TO THE START";
             }
-            case FINISH_BOUNDARY -> finishPass();
+            case FINISH_BOUNDARY -> {
+                if (!manualSetup() && !poseTracking()) {
+                    hint = activePose().needsRedraw()
+                            ? "AR SESSION LOST - DRAW THIS PASS AGAIN"
+                            : "TRACKING LOST - WAIT FOR THE CAMERA BEFORE ENDING";
+                    return;
+                }
+                finishPass();
+            }
             case REDRAW_BOUNDARY -> {
                 resetDrawingPass();
                 editor.clear();
@@ -1384,14 +1443,34 @@ final class FieldDemoPage {
                 previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
                 pendingRestart = roomState != null;
                 if (roomState == null) drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+                // A redraw starts a new floor; give the pose source a fresh anchor too, so a lost
+                // AR session or a start-up manual fallback does not poison the second attempt.
+                startDrawingPose();
                 hint = "START THE BOUNDARY AGAIN";
             }
             case START_WALL -> {
+                if (!manualSetup() && !poseTracking()) {
+                    if (activePose().needsRedraw()) {
+                        startDrawingPose();
+                        hint = "AR SESSION LOST - RESTARTING, TRY AGAIN";
+                    } else {
+                        hint = "WAITING FOR TRACKING - POINT THE CAMERA AT A TEXTURED SURFACE";
+                    }
+                    return;
+                }
                 wallWalking = true;
                 trail.clear();
                 hint = manualSetup() ? "TAP THE TWO WALL ENDS" : "WALK TO THE OTHER WALL END";
             }
-            case FINISH_WALL -> finishWall();
+            case FINISH_WALL -> {
+                if (!manualSetup() && !poseTracking()) {
+                    hint = activePose().needsRedraw()
+                            ? "AR SESSION LOST - DRAW THIS WALL AGAIN"
+                            : "TRACKING LOST - WAIT FOR THE CAMERA BEFORE ENDING";
+                    return;
+                }
+                finishWall();
+            }
             case KEEP_WALL, DISCARD_WALL -> keepOrDiscardWall(action == KEEP_WALL);
             case DELETE_WALL, DESELECT_WALL -> {
                 if (action == DELETE_WALL) {
@@ -1760,9 +1839,13 @@ final class FieldDemoPage {
     void usePoseSource(com.lightchase.client.field.FieldPoseSource source) {
         this.externalPose = source;
         this.posePen = source == null ? null : new PosePenSource(source);
+        this.cameraPreviewSource = source instanceof CameraPreviewSource
+                ? (CameraPreviewSource) source : null;
+        if (source == null) cameraPreview.dispose();
     }
 
     private void startDrawingPose() {
+        framePen = null;
         activePose().start("LC_FIELD_REF_1");
         activePose().requestAlignment();
     }
@@ -2166,6 +2249,7 @@ final class FieldDemoPage {
         shapes.setProjectionMatrix(ui.getCamera().combined);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         drawSetupSlots(shapes);
+        drawCameraPreviewFrame(shapes);
         shapes.end();
 
         // Pass 4: Crisp HUD typography
@@ -2173,7 +2257,43 @@ final class FieldDemoPage {
         batch.begin();
         drawSlotWords(batch, fonts);
         batch.end();
+        drawCameraPreview(ui);
     }
+
+    /** True when the drawer's camera is available and the page should show its thumbnail. */
+    private boolean showCameraPreview() {
+        return !showMatchView() && !manualSetup() && cameraPreviewSource != null
+                && cameraPreview.available() && cameraPreviewSource.cameraPreviewReady();
+    }
+
+    private Rectangle cameraPreviewBounds() {
+        float width = Math.min(180f, worldW * 0.20f);
+        float height = width * 0.75f;
+        cameraPreviewBounds.set(worldW - FieldSetupTheme.EDGE_MARGIN - width,
+                FieldSetupTheme.tallyBottom(worldH) - height - 16f, width, height);
+        return cameraPreviewBounds;
+    }
+
+    /** Frosted dark-slate bed under the camera preview thumbnail, aligned to the top-right edge. */
+    private void drawCameraPreviewFrame(ShapeRenderer shapes) {
+        if (!showCameraPreview()) return;
+        Rectangle r = cameraPreviewBounds();
+        ShapeKit.rounded(shapes, r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f, 8f,
+                FieldSetupTheme.SLATE_SURFACE);
+        ShapeKit.roundedOutline(shapes, r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f, 8f,
+                1.5f, FieldSetupTheme.HAIRLINE);
+    }
+
+    private void drawCameraPreview(Viewport ui) {
+        if (!showCameraPreview()) return;
+        Rectangle r = cameraPreviewBounds();
+        cameraPreview.draw(cameraPreviewSource.cameraPreviewTexture(),
+                cameraPreviewSource.cameraPreviewUv(),
+                r.x, r.y, r.width, r.height, ui.getCamera().combined);
+    }
+
+    float penScreenX() { return canvas.screenX(setupPen.xMm()); }
+    float penScreenY() { return worldH - canvas.screenY(setupPen.yMm()); }
 
     void layoutCanvas(float width, float height) {
         boolean match = showMatchView();
@@ -2377,6 +2497,11 @@ final class FieldDemoPage {
         return step;
     }
 
+    // gridStepMm targets at least 28 screen units between lines, plus one edge on each side.
+    private static int gridLineLimit(float extent) {
+        return 2 + (int) Math.ceil(extent / 28.0);
+    }
+
     /**
      * Adaptive drafting grid where odd subdivisions fade out smoothly before the step doubles,
      * eliminating pop/snap transitions during pinch-zoom.
@@ -2394,9 +2519,16 @@ final class FieldDemoPage {
         double topMm = canvas.yOf(0f);
         double bottomMm = canvas.yOf(worldH);
 
-        long first = (long) Math.floor(leftMm / step);
-        long last = (long) Math.ceil(rightMm / step);
-        for (long i = first; i <= last; i++) {
+        // Bound work by viewport size even if a corrupt coordinate saturates a long.
+        // An inclusive loop ending at Long.MAX_VALUE would wrap around and never finish.
+        double first = Math.floor(leftMm / step);
+        double firstY = Math.floor(bottomMm / step);
+        if (!Double.isFinite(first) || !Double.isFinite(firstY)) return;
+        int columns = gridLineLimit(w);
+        int rows = gridLineLimit(worldH);
+        for (int offset = 0; offset < columns; offset++) {
+            long i = (long) (first + offset);
+            if (i * step > rightMm) break;
             float x = canvas.screenX(i * step);
             boolean major = i % 5 == 0;
             float fade = (i % 2 == 0 || major) ? 1f : oddFade;
@@ -2405,9 +2537,9 @@ final class FieldDemoPage {
             shapes.setColor(c.r, c.g, c.b, c.a * fade * entranceAlpha);
             shapes.rect(x, 0f, major ? 2f : 1f, worldH);
         }
-        long firstY = (long) Math.floor(bottomMm / step);
-        long lastY = (long) Math.ceil(topMm / step);
-        for (long i = firstY; i <= lastY; i++) {
+        for (int offset = 0; offset < rows; offset++) {
+            long i = (long) (firstY + offset);
+            if (i * step > topMm) break;
             float y = worldH - canvas.screenY(i * step);
             boolean major = i % 5 == 0;
             float fade = (i % 2 == 0 || major) ? 1f : oddFade;
@@ -2463,7 +2595,13 @@ final class FieldDemoPage {
     private PageChrome.Spec spec() {
         if (!showMatchView()) {
             String message = hint.isEmpty() ? FieldDrawFlow.status(drawStage, drawerId(), meId()) : hint;
-            String footer = manualSetup() ? message + "   /   MANUAL INPUT" : message;
+            boolean showTracking = !manualSetup()
+                    && (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                        || drawStage == FieldDrawFlow.Stage.WALL_DRAWING)
+                    && FieldDrawFlow.isDrawing(drawStage, drawerId(), meId());
+            String inputStatus = showTracking ? activePose().trackingHint() : "";
+            if (inputStatus.isEmpty() && manualSetup()) inputStatus = "MANUAL INPUT";
+            String footer = inputStatus.isEmpty() ? message : message + "  /  " + inputStatus;
             return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MAP / " + stageWord(),
                     List.of(), "", false, "", "", footer);
         }
@@ -2483,6 +2621,11 @@ final class FieldDemoPage {
                         / (double) Math.max(1, rules.tickRate())) + "S" : "";
             String clock = liveMatch ? "  " + view.remainingTicks() / Math.max(1, rules.tickRate()) + "S" : "";
             footer = (hint.isEmpty() ? "" : hint + "   ") + exits + guard + clock;
+        }
+        if (liveMatch) {
+            String inputStatus = activePose().trackingHint();
+            if (inputStatus.isEmpty() && activePose().isManualFallback()) inputStatus = "MANUAL INPUT";
+            if (!inputStatus.isEmpty()) footer = inputStatus + "  /  " + footer;
         }
         return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
                 selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);

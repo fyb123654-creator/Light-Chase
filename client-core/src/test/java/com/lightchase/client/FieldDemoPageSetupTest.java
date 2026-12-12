@@ -100,11 +100,57 @@ public class FieldDemoPageSetupTest {
         hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         source.placeAt(4, 5);
         frame(page, 0, 0, false, false);
+        tap(page, 748f, 430f);
         source.loseTracking();
         frame(page, 0, 0, false, false);
         FieldDrawPreview preview = page.takePreviewToSend(1000, 7);
         assertEquals(List.of(new PointM(2, 3), new PointM(4, 5)), preview.trail());
         assertEquals(7, preview.fieldRevision());
+    }
+
+    @Test
+    public void startWaitsForTrackingBeforeOpeningThePass() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(7, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(2, 3);
+        frame(page, 0, 0, false, false);
+        source.loseTracking();
+        frame(page, 0, 0, false, false);
+
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        assertNull("a pass must not start while the camera has no position",
+                page.takePreviewToSend(1000, 7));
+
+        source.placeAt(2, 3);                 // the camera sees the room again
+        frame(page, 0, 0, false, false);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        source.placeAt(4, 5);
+        frame(page, 0, 0, false, false);
+        assertEquals(List.of(new PointM(2, 3), new PointM(4, 5)),
+                page.takePreviewToSend(1100, 7).trail());
+    }
+
+    @Test
+    public void aLostPassKeepsWalkingWhenTrackingComesBack() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(7, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(2, 3);
+        frame(page, 0, 0, false, false);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+
+        source.placeAt(4, 5);
+        frame(page, 0, 0, false, false);
+        source.loseTracking();
+        frame(page, 0, 0, false, false);
+        source.placeAt(6, 7);                 // standing still through the loss
+        frame(page, 0, 0, false, false);
+
+        assertEquals(List.of(new PointM(2, 3), new PointM(4, 5), new PointM(6, 7)),
+                page.takePreviewToSend(1200, 7).trail());
     }
 
     @Test
@@ -261,6 +307,37 @@ public class FieldDemoPageSetupTest {
         assertEquals("0 / 2", page.tallyForTest());
         for (int i = 0; i < 12; i++) frame(page, 0, 0, false, false);
         assertEquals("1 / 2", page.tallyForTest());
+    }
+
+    @Test
+    public void walkingOutsideTheViewportKeepsPenVisibleOnBothAxes() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(0, 0);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        // The initial origin itself lies under the bottom control margin.
+        assertEquals(90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
+        for (int sign : new int[]{1, -1}) {
+            source.placeAt(25 * sign, 20 * sign);
+            for (int i = 0; i < 40; i++) frame(page, 0, 0, false, false);
+            assertEquals(sign > 0 ? UiTheme.W - 90 : 90, page.penScreenX(), 0.1f);
+            assertEquals(sign > 0 ? UiTheme.H - 90 : 90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
+        }
+    }
+
+    @Test
+    public void wallPassKeepsCameraPenVisibleAtTheBottomEdge() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(0, 0);
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        for (int i = 0; i < 120; i++) frame(page, 0, 0, false, false);
+        assertEquals(90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
     }
 
     private static void hold(FieldDemoPage page, float x, float y, int frames) {

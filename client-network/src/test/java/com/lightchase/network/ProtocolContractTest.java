@@ -34,6 +34,9 @@ public class ProtocolContractTest {
         samples.put("HELLO", codec.encode("HELLO", 1, "r1", null,
                 fields("clientBuild", "TEST_ONLY", "mapHash", "test-map", "configHash", "test-rules")));
         samples.put("JOIN_ROOM", codec.encode("JOIN_ROOM", 2, "r2", null, fields("roomId", "TEST")));
+        samples.put("CREATE_ROOM", codec.encode("CREATE_ROOM", 10, "r10", null,
+                fields("gameMode", "FIELD")));
+        samples.put("START_MATCH", codec.encode("START_MATCH", 11, "r11", null, fields()));
         samples.put("SELECT_ROLE", codec.encode("SELECT_ROLE", 3, "r3", null, fields("role", "POLICE")));
         samples.put("SET_READY", codec.encode("SET_READY", 4, "r4", null, fields("ready", true)));
         samples.put("INPUT", codec.encode("INPUT", 5, null, "m1",

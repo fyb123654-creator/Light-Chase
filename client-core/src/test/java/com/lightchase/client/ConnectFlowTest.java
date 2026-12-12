@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.badlogic.gdx.Input;
+import com.lightchase.client.field.ManualPoseSource;
 import com.lightchase.contracts.ConnectionOptions;
 import com.lightchase.contracts.ConnectionStatus;
 import com.lightchase.contracts.GatewayError;
@@ -20,6 +22,9 @@ import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldPoseFrame;
 import com.lightchase.contracts.field.FieldSetupStage;
 import com.lightchase.contracts.field.GameMode;
+import com.lightchase.contracts.field.PointM;
+import com.lightchase.contracts.field.PointMm;
+import com.lightchase.contracts.field.RoleStart;
 import com.lightchase.contracts.GameGateway;
 import com.lightchase.contracts.GameGatewayListener;
 import com.lightchase.contracts.RoomMember;
@@ -44,6 +49,7 @@ public class ConnectFlowTest {
         boolean closed;
         GameGatewayListener listener;
         ConnectionOptions lastOptions;
+        final List<Object> fieldReadyMessages = new ArrayList<>();
 
         @Override public void connect(ConnectionOptions options, GameGatewayListener listener) {
             connectCalls++;
@@ -71,8 +77,8 @@ public class ConnectFlowTest {
         @Override public void confirmFieldSetup(ConfirmFieldSetup confirmation) { }
         @Override public void restartFieldDraw() { }
         @Override public void selectRole(Role role) { }
-        @Override public void setReady(boolean ready) { }
-        @Override public void submitFieldPose(FieldPoseFrame frame) { }
+        @Override public void setReady(boolean ready) { fieldReadyMessages.add(ready); }
+        @Override public void submitFieldPose(FieldPoseFrame frame) { fieldReadyMessages.add(frame); }
         @Override public void submitFieldIntent(FieldIntentFrame frame) { }
         @Override public void submitInput(InputFrame frame) { }
         @Override public void returnToLobby() { }
@@ -93,6 +99,63 @@ public class ConnectFlowTest {
         }
     }
 
+    private static void configureLan(LightChaseApp app, DataFiles data, boolean field) {
+        app.configureForTest(data, true, field);
+        app.textDialog = (listener, title, initial, hint, keyboard) -> listener.input("AB12");
+    }
+
+    @Test
+    public void joinPromptsBeforeConnectingAndCanCancelOrRetry() {
+        StubGateway gateway = new StubGateway();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
+        app.configureForTest(DataFiles.bundled(), true, true);
+        List<Input.TextInputListener> dialogs = new ArrayList<>();
+        app.textDialog = (listener, title, initial, hint, keyboard) -> {
+            assertEquals("JOIN ROOM", title);
+            assertEquals("", initial);
+            dialogs.add(listener);
+        };
+        app.tapConnectForTest();
+        app.tapCreateForTest();
+        stepFrames(app, 30);
+        assertEquals(1, dialogs.size());
+        assertEquals(0, gateway.connectCalls);
+        dialogs.get(0).canceled();
+        stepFrames(app, 2);
+        assertEquals(0, gateway.connectCalls);
+        for (String invalid : List.of(" ", "AB-1", "123456789")) {
+            app.tapConnectForTest();
+            stepFrames(app, 30);
+            dialogs.get(dialogs.size() - 1).input(invalid);
+            stepFrames(app, 2);
+            assertTrue(app.errorTextForTest().contains("INVALID_ROOM_ID"));
+            assertEquals(0, gateway.connectCalls);
+        }
+        app.tapConnectForTest();
+        stepFrames(app, 30);
+        dialogs.get(4).input("  ab12  ");
+        stepFrames(app, 2);
+        assertEquals(1, gateway.connectCalls);
+        assertEquals("AB12", gateway.lastOptions.roomId);
+        assertTrue(gateway.lastOptions.joinExisting);
+        assertFalse(gateway.lastOptions.createRoom);
+        assertEquals(GameMode.FIELD, gateway.lastOptions.gameMode);
+    }
+
+    @Test
+    public void createDoesNotAskForARoomCode() {
+        StubGateway gateway = new StubGateway();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
+        app.configureForTest(DataFiles.bundled(), true, false);
+        app.tapCreateForTest();
+        app.tapConnectForTest();
+        stepFrames(app, 30);
+        assertEquals(1, gateway.connectCalls);
+        assertTrue(gateway.lastOptions.createRoom);
+        assertFalse(gateway.lastOptions.joinExisting);
+        assertEquals("", gateway.lastOptions.roomId);
+    }
+
     private static void stepFrames(LightChaseApp app, int frames) {
         for (int i = 0; i < frames; i++) {
             app.stepHeadlessForTest(DT);
@@ -108,7 +171,7 @@ public class ConnectFlowTest {
             created.add(gw);
             return gw;
         }, null);
-        app.configureForTest(data, true, false);
+        configureLan(app, data, false);
 
         // First tap initiates the press wash and triggers connect() after 0.20 s.
         app.tapConnectForTest();
@@ -147,7 +210,7 @@ public class ConnectFlowTest {
             created.add(gw);
             return gw;
         }, null);
-        app.configureForTest(data, true, true);
+        configureLan(app, data, true);
 
         app.tapConnectForTest();
         stepFrames(app, 14);
@@ -199,7 +262,7 @@ public class ConnectFlowTest {
                     return gw;
                 },
                 null);
-        app.configureForTest(data, true, false);
+        configureLan(app, data, false);
 
         app.tapConnectForTest();
         stepFrames(app, 14);
@@ -230,7 +293,7 @@ public class ConnectFlowTest {
             classicCreated.add(gw);
             return gw;
         }, null);
-        classicApp.configureForTest(data, true, false);
+        configureLan(classicApp, data, false);
 
         classicApp.tapConnectForTest();
         stepFrames(classicApp, 14);
@@ -259,7 +322,7 @@ public class ConnectFlowTest {
             fieldCreated.add(gw);
             return gw;
         }, null);
-        fieldApp.configureForTest(data, true, true);
+        configureLan(fieldApp, data, true);
 
         fieldApp.tapConnectForTest();
         stepFrames(fieldApp, 14);
@@ -282,7 +345,7 @@ public class ConnectFlowTest {
         DataFiles data = DataFiles.bundled();
         StubGateway gateway = new StubGateway();
         LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
-        app.configureForTest(data, true, false);
+        configureLan(app, data, false);
         app.tapConnectForTest();
         stepFrames(app, 20);
         gateway.completeJoin(data);
@@ -309,6 +372,35 @@ public class ConnectFlowTest {
         stepFrames(app, 100);
         assertEquals("LOBBY", app.shownPageForTest());
         assertEquals(1, gateway.connectCalls);
+    }
+
+    @Test
+    public void secondFieldReadySendsTheCalibratedStartPoseBeforeReady() {
+        DataFiles data = DataFiles.bundled();
+        StubGateway gateway = new StubGateway();
+        ManualPoseSource pose = new ManualPoseSource();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null, pose);
+        configureLan(app, data, true);
+        app.tapConnectForTest();
+        stepFrames(app, 20);
+        gateway.completeJoin(data);
+
+        FieldMap floor = new FieldMap(new FieldMapDraft(1, "test", List.of(), List.of(), List.of(
+                        new RoleStart(Role.POLICE, new PointMm(-4000, 2000)),
+                        new RoleStart(Role.THIEF, new PointMm(4000, 2000))), List.of(), List.of()),
+                "test-hash", new FieldGeometry(List.of()));
+        gateway.listener.onRoom(fieldRoom(data, 3, RoomPhase.LOBBY, FieldSetupStage.READY, floor));
+        stepFrames(app, 100);
+        pose.nudgeManual(2.0, 3.0);
+        assertTrue(gateway.fieldReadyMessages.isEmpty());
+
+        app.setReady(true);
+        assertEquals(2, gateway.fieldReadyMessages.size());
+        FieldPoseFrame calibrated = (FieldPoseFrame) gateway.fieldReadyMessages.get(0);
+        assertTrue(calibrated.tracking());
+        assertEquals(new PointM(-4.0, 2.0), calibrated.position());
+        assertEquals(0.0, calibrated.aimRad(), 1e-9);
+        assertEquals(Boolean.TRUE, gateway.fieldReadyMessages.get(1));
     }
 
     private static RoomSnapshot fieldRoom(DataFiles data, long revision, RoomPhase phase,

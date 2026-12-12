@@ -120,7 +120,7 @@ public class ModeWebSocketClientGatewayTest {
                         new RoomMember("p1", Role.POLICE, true, "CONNECTED", false, null),
                         new RoomMember("p2", Role.THIEF, true, "CONNECTED", false, null)));
         JsonObject goodJson = new com.google.gson.Gson().toJsonTree(goodRoom).getAsJsonObject();
-        assertTrue(tracker.accept(goodRoom, goodJson, opts, "p1"));
+        assertTrue(tracker.accept(goodRoom, goodJson, opts, "p1", opts.roomId));
 
         // Tampered mapHash rejected by RoomStateTracker.
         FieldMap tamperedMap = new FieldMap(canonical, "0".repeat(64), new FieldGeometry(List.of()));
@@ -129,7 +129,7 @@ public class ModeWebSocketClientGatewayTest {
                 "test-room", "mh", "ch", tamperedMap, rules, "m-1", 0, goodRoom.players());
         JsonObject tamperedJson = new com.google.gson.Gson().toJsonTree(tamperedRoom).getAsJsonObject();
         assertThrows(IllegalArgumentException.class,
-                () -> tracker.accept(tamperedRoom, tamperedJson, opts, "p1"));
+                () -> tracker.accept(tamperedRoom, tamperedJson, opts, "p1", opts.roomId));
 
         // Police snapshot with leaked thief field rejected by FieldSnapshotValidator.
         FieldThief dummyThief = new FieldThief(

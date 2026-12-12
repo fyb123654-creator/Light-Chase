@@ -18,6 +18,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /** Canonicalizes FieldMapDraft and computes its deterministic SHA-256 fingerprint per 01 §3.1. */
 public final class FieldMapCanonicalizer {
@@ -29,7 +30,7 @@ public final class FieldMapCanonicalizer {
         Objects.requireNonNull(draft, "draft");
         List<PointMm> boundary = draft.boundary().stream()
                 .map(FieldMapCanonicalizer::copyPoint)
-                .toList();
+                .collect(Collectors.toList());
         List<Wall> walls = draft.walls().stream()
                 .sorted(Comparator.comparing(Wall::id))
                 .map(wall -> new Wall(
@@ -39,8 +40,8 @@ public final class FieldMapCanonicalizer {
                         wall.doors().stream()
                                 .sorted(Comparator.comparingInt(DoorGap::startMm))
                                 .map(door -> new DoorGap(door.id(), door.startMm(), door.endMm()))
-                                .toList()))
-                .toList();
+                                .collect(Collectors.toList())))
+                .collect(Collectors.toList());
 
         RoleStart policeStart = findStart(draft.starts(), Role.POLICE);
         RoleStart thiefStart = findStart(draft.starts(), Role.THIEF);
@@ -51,12 +52,12 @@ public final class FieldMapCanonicalizer {
         List<MaterialSite> materials = draft.materials().stream()
                 .sorted(Comparator.comparing(MaterialSite::id))
                 .map(m -> new MaterialSite(m.id(), copyPoint(m.pickup()), copyPoint(m.delivery())))
-                .toList();
+                .collect(Collectors.toList());
 
         List<ExitSite> exits = draft.exits().stream()
                 .sorted(Comparator.comparing(ExitSite::id))
                 .map(e -> new ExitSite(e.id(), copyPoint(e.point())))
-                .toList();
+                .collect(Collectors.toList());
 
         return new FieldMapDraft(
                 draft.schemaVersion(),

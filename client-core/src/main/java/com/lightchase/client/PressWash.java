@@ -5,8 +5,8 @@ package com.lightchase.client;
  * Reaching white is what sends the request, so the state machine reports that moment instead of
  * running actions itself.
  *
- * <p>Ten slots, numbered by the caller: 0 CONNECT, 1 BACK TO LOBBY, 2 SCENARIO, 3 MODE, 4..6 the
- * connection fields, and 9 QUIT.
+ * <p>Ten slots, numbered by the caller: 0 JOIN, 1 BACK TO LOBBY, 2 SCENARIO, 3 MODE, 4..6 the
+ * connection fields, 8 CREATE and 9 QUIT.
  */
 final class PressWash {
 
@@ -28,6 +28,10 @@ final class PressWash {
         level = new float[slots];
         filling = new boolean[slots];
         falling = new boolean[slots];
+    }
+
+    boolean pending(int id) {
+        return filling[id];
     }
 
     /** Starts the fill for a slot; a slot already filling is left alone. */

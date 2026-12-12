@@ -56,15 +56,20 @@ public final class DataFiles {
             if (in == null) {
                 throw new IllegalStateException("Missing resource: " + path);
             }
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[4096];
-            for (int n; (n = in.read(buffer)) != -1; ) {
-                out.write(buffer, 0, n);
-            }
-            return out.toByteArray();
+            return readBytes(in);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    // Shared by both rule loaders. InputStream.readAllBytes() requires Android API 33.
+    static byte[] readBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[4096];
+        for (int n; (n = in.read(buffer)) != -1; ) {
+            out.write(buffer, 0, n);
+        }
+        return out.toByteArray();
     }
 
     public static String hash(byte[] bytes) {

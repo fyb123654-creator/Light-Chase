@@ -31,9 +31,11 @@ final class RoomStateTracker {
     }
 
     /** False means a stale revision or an identical retransmission. */
-    boolean accept(RoomSnapshot room, JsonObject body, ConnectionOptions options, String playerId) {
+    boolean accept(RoomSnapshot room, JsonObject body, ConnectionOptions options, String playerId,
+                   String expectedRoomId) {
         if (playerId == null
-                || !Objects.equals(options.roomId.trim().toUpperCase(Locale.ROOT), room.roomId())
+                || (expectedRoomId != null
+                && !Objects.equals(expectedRoomId.trim().toUpperCase(Locale.ROOT), room.roomId()))
                 || !Objects.equals(options.mapHash, room.classicMapHash())
                 || !Objects.equals(options.configHash, room.classicConfigHash())
                 || room.classicMapId().trim().isEmpty()) {
@@ -125,8 +127,9 @@ final class RoomStateTracker {
         if (room.hostPlayerId() == null || !ids.contains(room.hostPlayerId())) bad();
         if (room.phase() == RoomPhase.COUNTDOWN) {
             if (room.players().size() != 2 || roles.size() != 2) bad();
+            // The host starts the room; only the other player has to be ready.
             for (RoomMember member : room.players()) {
-                if (!member.ready()) bad();
+                if (!member.playerId().equals(room.hostPlayerId()) && !member.ready()) bad();
             }
         }
         if (room.phase() == RoomPhase.RUNNING && (room.players().size() != 2 || roles.size() != 2)) {

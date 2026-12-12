@@ -12,6 +12,16 @@ public final class FloorPoseMath {
 
     private FloorPoseMath() {}
 
+    /** Rotation about world up that preserves the phone's horizontal forward direction. */
+    public static double yawAboutUp(double forwardX, double forwardZ) {
+        return Math.atan2(-forwardX, -forwardZ);
+    }
+
+    /** Close to vertical, the projected forward vector is too small for a stable heading. */
+    public static boolean hasHorizontalHeading(double forwardX, double forwardZ) {
+        return Math.hypot(forwardX, forwardZ) >= 0.1;
+    }
+
     /**
      * Converts an anchor-relative translation ({@code relTx}, {@code relTz}) and camera forward
      * vector ({@code fwdX}, {@code fwdZ}) into 2D floor coordinates and heading in {@code [0, 2π)}.

@@ -357,6 +357,8 @@ public final class LobbyServer extends WebSocketServer {
                     send(connection, session, cached.responseType, message.requestId, cached.matchId, cached.responseBody);
                     if (!"ERROR".equals(cached.responseType)) validPacket(connection, session);
                     if ("JOIN_ROOM".equals(message.type) && "ACK".equals(cached.responseType)) sendRoom(connection, session);
+                    if ("CREATE_ROOM".equals(message.type) && "ACK".equals(cached.responseType)) sendRoom(connection, session);
+                    if ("START_MATCH".equals(message.type) && "ACK".equals(cached.responseType)) sendRoom(connection, session);
                     if ("RETURN_LOBBY".equals(message.type) && "ACK".equals(cached.responseType)) sendRoom(connection, session);
                 }
                 return;
@@ -432,9 +434,11 @@ public final class LobbyServer extends WebSocketServer {
                             "heartbeatMs", 1000, "disconnectMs", DISCONNECT_MS));
                 }
                 break;
+            case "CREATE_ROOM": createRoom(connection, session, message); break;
             case "JOIN_ROOM": join(connection, session, message); break;
             case "SELECT_ROLE": selectRole(connection, session, message); break;
             case "SET_READY": setReady(connection, session, message); break;
+            case "START_MATCH": startRoom(connection, session, message); break;
             case "SET_MODE":
                 if (fieldEnabled) setMode(connection, session, message);
                 else reject(connection, session, message, "INVALID_PHASE", "Action is unavailable in this phase", false);
@@ -1123,8 +1127,55 @@ public final class LobbyServer extends WebSocketServer {
         }
     }
 
+    /**
+     * Allocates a fresh, short room code and joins the creator as the host.
+     *
+     * <p>The code is server-generated so two rooms can never end up with the same name and a
+     * mistyped join can never silently create a room. Four characters from a reduced alphabet are
+     * enough for a classroom-sized deployment and easy to read out loud.
+     */
+    private void createRoom(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId != null) {
+            reject(connection, session, message, "INVALID_PHASE", "Leave the current room first", false);
+            return;
+        }
+        if (rooms.size() >= MAX_ROOMS) {
+            reject(connection, session, message, "SERVER_BUSY", "Maximum 8 rooms", true);
+            return;
+        }
+        String id = freshRoomId();
+        Room room = new Room();
+        if (fieldEnabled && message.body.has("gameMode")) {
+            room.mode = GameMode.valueOf(WireCodec.string(message.body, "gameMode"));
+        }
+        room.hostPlayerId = session.playerId;
+        rooms.put(id, room);
+        room.members.add(connection);
+        seedFieldSetupIfReady(room, false);
+        room.revision++;
+        session.roomId = id;
+        session.poseTracker.clearSample();
+        session.lastFieldReady = null;
+        log.info("[ROOM] Player {} created roomId={}, revision={}", session.playerId, id, room.revision);
+        ack(connection, session, message);
+        broadcastRoom(id);
+    }
+
+    private String freshRoomId() {
+        String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        for (int attempt = 0; attempt < 512; attempt++) {
+            StringBuilder id = new StringBuilder(4);
+            for (int i = 0; i < 4; i++) {
+                id.append(alphabet.charAt(fieldSetupRandom.nextInt(alphabet.length())));
+            }
+            if (!rooms.containsKey(id.toString())) return id.toString();
+        }
+        return "R" + Integer.toHexString(fieldSetupRandom.nextInt()).toUpperCase(Locale.ROOT);
+    }
+
     private void join(WebSocket connection, Session session, WireCodec.Message message) {
         String id = WireCodec.string(message.body, "roomId");
+        boolean strictJoin = message.body.has("create") && !WireCodec.bool(message.body, "create");
         if (!id.matches("[A-Z0-9]{1,8}")) {
             reject(connection, session, message, "INVALID_ROOM_ID", "Use 1-8 uppercase letters/digits", false);
         } else if (session.roomId != null) {
@@ -1135,6 +1186,10 @@ public final class LobbyServer extends WebSocketServer {
             }
         } else {
             Room room = rooms.get(id);
+            if (room == null && strictJoin) {
+                reject(connection, session, message, "ROOM_NOT_FOUND", "No room with that code", false);
+                return;
+            }
             if (room == null && rooms.size() >= MAX_ROOMS) {
                 reject(connection, session, message, "SERVER_BUSY", "Maximum 8 rooms", true);
                 return;
@@ -1389,8 +1444,88 @@ public final class LobbyServer extends WebSocketServer {
         if (changed) broadcastRoom(session.roomId); else sendRoom(connection, session);
     }
 
+    /**
+     * The host's START. With no field map yet it opens the drawing pass (the host always draws);
+     * once a map exists it is the start signal for the countdown, and the other player only has to
+     * be ready.
+     */
+    private void startRoom(WebSocket connection, Session session, WireCodec.Message message) {
+        if (session.roomId == null) {
+            reject(connection, session, message, "NOT_IN_ROOM", "Join first", false);
+            return;
+        }
+        Room room = rooms.get(session.roomId);
+        if (room.phase != RoomPhase.LOBBY) {
+            reject(connection, session, message, "INVALID_PHASE", "The room is not in the lobby", false);
+            return;
+        }
+        if (!Objects.equals(room.hostPlayerId, session.playerId)) {
+            reject(connection, session, message, "NOT_ROOM_HOST", "Only the host can start", false);
+            return;
+        }
+        if (room.members.size() != 2) {
+            reject(connection, session, message, "START_NOT_READY", "Waiting for a second player", false);
+            return;
+        }
+        Session guest = otherSession(room, session.playerId);
+        if (guest == null) {
+            reject(connection, session, message, "START_NOT_READY", "Waiting for a second player", false);
+            return;
+        }
+        if (!guest.ready) {
+            reject(connection, session, message, "START_NOT_READY", "The other player is not ready", false);
+            return;
+        }
+        if (session.role == null || guest.role == null || session.role == guest.role) {
+            reject(connection, session, message, "ROLE_REQUIRED", "Both players need different roles", false);
+            return;
+        }
+        if (fieldEnabled && room.mode == GameMode.FIELD && room.fieldMap == null) {
+            if (room.setupStage == FieldSetupStage.NONE && !beginFieldSetup(room)) {
+                reject(connection, session, message, "INVALID_STAGE", "The room cannot start its floor", false);
+                return;
+            }
+            room.revision++;
+            ack(connection, session, message);
+            broadcastRoom(session.roomId);
+            return;
+        }
+        long now = clock.getAsLong();
+        if (!startCountdownIfReady(session.roomId, room, now, true)) {
+            reject(connection, session, message, "START_NOT_READY",
+                    "Both players need a valid pose inside their start zone", false);
+            return;
+        }
+        room.revision++;
+        ack(connection, session, message);
+        broadcastRoom(session.roomId);
+    }
+
+    private Session otherSession(Room room, String playerId) {
+        for (WebSocket peer : room.members) {
+            Session s = sessions.get(peer);
+            if (s != null && !Objects.equals(s.playerId, playerId)) return s;
+        }
+        return null;
+    }
+
+    private boolean beginFieldSetup(Room room) {
+        Session host = hostSession(room);
+        if (host == null || host.role == null) return false;
+        Session guest = otherSession(room, host.playerId);
+        if (guest == null || guest.role == null || host.role == guest.role) return false;
+        room.setupDrawerId = host.playerId;
+        room.setupStage = FieldSetupStage.BOUNDARY_DRAWING;
+        room.latestDrawPreview = null;
+        return true;
+    }
+
     private boolean startCountdownIfReady(String id, Room room, long now) {
-        if (room.phase != RoomPhase.LOBBY || !canStart(room, now)) return false;
+        return startCountdownIfReady(id, room, now, false);
+    }
+
+    private boolean startCountdownIfReady(String id, Room room, long now, boolean hostStarted) {
+        if (room.phase != RoomPhase.LOBBY || !canStart(room, now, hostStarted)) return false;
         room.phase = RoomPhase.COUNTDOWN;
         room.countdownStartedAt = room.countdownBroadcastAt = now;
         room.countdownRemainingMs = countdownDurationMs(room);
@@ -1400,18 +1535,29 @@ public final class LobbyServer extends WebSocketServer {
     }
 
     private boolean canStart(Room room, long now) {
+        return canStart(room, now, true);
+    }
+
+    /**
+     * @param hostStarted true when the host pressed START. Then only the guest has to be ready;
+     *                    the guest can still start the old way when both marked ready.
+     */
+    private boolean canStart(Room room, long now, boolean hostStarted) {
         if (room.members.size() != 2) return false;
-        Session first = sessions.get(room.members.get(0));
-        Session second = sessions.get(room.members.get(1));
-        boolean baseReady = first != null && second != null && first.ready && second.ready
-                && first.role != null && second.role != null && first.role != second.role
-                && data.mapHash.equals(first.mapHash) && data.mapHash.equals(second.mapHash)
-                && data.configHash.equals(first.configHash) && data.configHash.equals(second.configHash);
+        Session host = hostSession(room);
+        if (host == null || !Objects.equals(host.playerId, room.hostPlayerId)) return false;
+        Session guest = otherSession(room, host.playerId);
+        if (guest == null) return false;
+        if (!guest.ready) return false;
+        if (!hostStarted && !host.ready) return false;
+        boolean baseReady = host.role != null && guest.role != null && host.role != guest.role
+                && data.mapHash.equals(host.mapHash) && data.mapHash.equals(guest.mapHash)
+                && data.configHash.equals(host.configHash) && data.configHash.equals(guest.configHash);
         if (!baseReady) return false;
         if (fieldEnabled && room.mode == GameMode.FIELD) {
-            if (room.fieldMap == null || first.suspect || second.suspect) return false;
+            if (room.fieldMap == null || host.suspect || guest.suspect) return false;
             if (room.sharedSetup != null && room.sharedSetup.confirmedCount() != 2) return false;
-            return isFieldPlayerStartable(room, first, now) && isFieldPlayerStartable(room, second, now);
+            return isFieldPlayerStartable(room, host, now) && isFieldPlayerStartable(room, guest, now);
         }
         return true;
     }

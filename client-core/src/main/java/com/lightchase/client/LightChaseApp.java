@@ -112,6 +112,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     private long lastFieldPoseSentAtMs;
     /** The map revision the pose has already been calibrated onto; -1 means "not calibrated". */
     private long lastCalibratedFieldRevision = -1;
+    private Role calibratedFieldRole;
     /** The map revision whose start already started the pose source. */
     private long poseStartedFieldRevision = -1;
     private final ConcurrentLinkedQueue<Runnable> callbacks = new ConcurrentLinkedQueue<>();
@@ -203,11 +204,18 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     private String host = "10.0.2.2";
     private String port = "8080";
-    private String roomId = "DEMO";
+    private String roomId = "";
     private FakeGateway.Scenario scenario = FakeGateway.Scenario.NORMAL;
     /** Field whose editor opens once its press animation has finished. */
     private int pendingEditor = -1;
     private boolean editorOpen;
+    @FunctionalInterface
+    interface TextDialog {
+        void show(Input.TextInputListener listener, String title, String initial, String hint,
+                  Input.OnscreenKeyboardType keyboard);
+    }
+    TextDialog textDialog = (listener, title, initial, hint, keyboard) ->
+            Gdx.input.getTextInput(listener, title, initial, hint, keyboard);
 
     /** What is actually on screen. It lags behind {@link #page()} until the cover is white,
      *  so a scene can never appear before the transition that hides it. */
@@ -245,11 +253,12 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.roleNoticeT = lobby.roleNoticeT;
         f.roleNoticeRole = lobby.roleNoticeRole;
         f.roleNoticeText = lobby.roleNoticeText;
-        f.busy = pending("SET_READY");
+        f.busy = pending("SET_READY") || pending("START_MATCH");
         f.reveal = UiAnim.smooth(lobby.readyReveal);
         f.pressLit = UiAnim.smooth(lobby.readyPress);
         f.cta = currentCta();
-        f.ctaMuted = "WAITING...".equals(f.cta);
+        f.ctaMuted = "WAITING...".equals(f.cta) || "STARTING...".equals(f.cta)
+                || (isHost() && !hostCanStart());
         f.leaveHot = lobby.leaveHot;
         f.lobbyStatus = lobbyStatusFade;
         f.modeLabel = "MODE  " + mode.name();
@@ -274,6 +283,12 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     /** The one word the primary action shows, decided once so the view cannot disagree. */
     private String currentCta() {
+        if (isHost()) {
+            if (lobby.readyQueued) return lobby.readyLabelAtPress;
+            if (lobby.readyReturning) return lobby.readyLabelAfter;
+            if (pending("START_MATCH")) return "STARTING...";
+            return "START";
+        }
         if (lobby.readyQueued) return lobby.readyLabelAtPress;
         if (lobby.readyReturning) return lobby.readyLabelAfter;
         if (pending("SET_READY")) return "WAITING...";
@@ -286,13 +301,13 @@ public final class LightChaseApp extends ApplicationAdapter {
         ConnectView.Frame f = connectFrame;
         f.host = host;
         f.port = port;
-        f.room = roomId;
+        f.room = roomId.isEmpty() ? "-" : roomId;
         f.editedChip = editedChip;
         f.editedAtMs = editedAtMs;
         f.scenarioFade = scenarioFade;
         f.scenarioLabel = scenarioLabel();
         f.modeLabel = modeLabel();
-        f.lanAvailable = lanGatewayFactory != null;
+        f.offline = mode == Mode.OFFLINE;
         f.permission = permission;
         f.status = statusFade;
         f.detail = detailFade;
@@ -307,6 +322,8 @@ public final class LightChaseApp extends ApplicationAdapter {
         f.actionTop = CONNECT_ACTION_TOP;
         f.ctaW = CTA_W;
         f.ctaH = CTA_H;
+        f.joinX = f.margin;
+        f.createX = f.margin + f.ctaW + f.gap;
         f.scenarioW = SCENARIO_W;
         f.scenarioX = scenarioX(w);
         f.modeW = MODE_W;
@@ -358,6 +375,10 @@ public final class LightChaseApp extends ApplicationAdapter {
         this.offlineGateway = offlineGateway;
         this.gateway = offlineGateway;
         this.lanGatewayFactory = lanGatewayFactory;
+        if (lanGatewayFactory != null) {
+            mode = Mode.LAN;
+            scenarioFade = 0f;
+        }
         this.permission = permission;
         this.poseSource = poseSource;
     }
@@ -414,6 +435,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     if (!fieldMode && LightChaseApp.this.room != null
                             && LightChaseApp.this.room.mode() == GameMode.FIELD) resetFieldSetup();
                     LightChaseApp.this.room = room;
+                    if (mode == Mode.LAN && room.roomId() != null && !room.roomId().isEmpty()) roomId = room.roomId();
                     if (fieldMode && session != null) fieldDemo.updateNetworkSetup(room, session.playerId);
                     if (room.phase() == RoomPhase.LOBBY
                             && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
@@ -598,7 +620,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         shownPage = null;
         curtain.reset();
         // Keep LAN users on the Connect page when they switch apps (e.g. to copy the host IP).
-        if (mode == Mode.OFFLINE || wasConnected) connect();
+        if (mode == Mode.OFFLINE || wasConnected) connect(roomId.trim().isEmpty());
     }
 
     @Override public void dispose() {
@@ -667,7 +689,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
     }
 
-    private void connect() {
+    private void connect(boolean create) {
         if (isConnectionActive()) {
             errorText = "ALREADY_CONNECTED - a session already exists";
             return;
@@ -685,8 +707,8 @@ public final class LightChaseApp extends ApplicationAdapter {
             // Never send a FIELD connection through the offline fixture.
             mode = Mode.LAN;
         }
-        if (roomId.trim().isEmpty()) {
-            errorText = "INVALID_ADDRESS - room id must not be empty";
+        if (mode == Mode.LAN && !create && roomId.trim().isEmpty()) {
+            errorText = "INVALID_ADDRESS - enter the room code first";
             notice = "";
             return;
         }
@@ -696,8 +718,10 @@ public final class LightChaseApp extends ApplicationAdapter {
             return;
         }
 
-        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber, roomId.trim(),
-                "s0", data.mapHash, data.configHash, fieldMode ? GameMode.FIELD : GameMode.CLASSIC);
+        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber,
+                create ? "" : mode == Mode.OFFLINE ? "DEMO" : roomId.trim(),
+                "s0", data.mapHash, data.configHash,
+                fieldMode ? GameMode.FIELD : GameMode.CLASSIC, create, !create);
 
         GameGateway next;
         if (mode == Mode.LAN) {
@@ -726,7 +750,9 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
 
         errorText = "";
-        notice = "Connecting to " + host + ":" + portNumber + " ...";
+        notice = mode == Mode.OFFLINE ? "Starting offline demo ..." : create
+                ? "Creating a room on " + host + ":" + portNumber + " ..."
+                : "Joining " + roomId + " on " + host + ":" + portNumber + " ...";
         connectionState = ConnectionStates.CONNECTING;
         connectionDetail = "";
         resetSession();
@@ -845,7 +871,11 @@ public final class LightChaseApp extends ApplicationAdapter {
         gateway.selectRole(role);
     }
 
-    private void setReady(boolean ready) {
+    void setReady(boolean ready) {
+        if (ready && fieldMode && room != null && room.fieldMap() != null && poseSource != null
+                && !calibrateFieldPoseAtStart()) {
+            return;
+        }
         gateway.setReady(ready);
     }
 
@@ -860,6 +890,7 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     private void resetFieldSetup() {
         lastCalibratedFieldRevision = -1;
+        calibratedFieldRole = null;
         poseStartedFieldRevision = -1;
         lastFieldPoseSentAtMs = 0L;
         fieldDemo.resetSession();
@@ -873,8 +904,8 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     /**
-     * Pose is needed for READY after the map exists, which happens in the lobby, not only while
-     * the field map page is on screen. Keep sending it from whichever field page is visible.
+     * Keep tracking in the lobby so the player can calibrate at their start. Once calibrated,
+     * send poses throughout the lobby, countdown and match.
      */
     private void submitFieldPoseIfDue() {
         if (!fieldMode || gateway == null || room == null || poseSource == null
@@ -887,16 +918,15 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (now - lastFieldPoseSentAtMs < 50L) return;
         lastFieldPoseSentAtMs = now;
         com.lightchase.contracts.field.FieldPoseFrame frame = poseSource.latest();
-        if (frame != null) gateway.submitFieldPose(frame);
+        if (frame != null && room.fieldRevision() == lastCalibratedFieldRevision
+                && calibratedFieldRole == selfRoleIn(room, session)) gateway.submitFieldPose(frame);
     }
 
     /**
      * Everything the field session does off the field page.
      *
-     * <p>Splitting it out of {@link #render()} matters: the floor is assembled and published while
-     * the lobby is on screen, the setup confirmations are pressed on a page that is about to change,
-     * and the pose has to be calibrated before the second READY. None of that may be tied to the
-     * field page being the visible one.
+     * <p>The floor is assembled and published while the lobby is on screen. Start tracking there
+     * as soon as the map arrives so the player can align the phone before the second READY.
      */
     private void updateFieldSession() {
         String selfId = session != null ? session.playerId : null;
@@ -923,60 +953,54 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (intent != null) {
             gateway.submitFieldIntent(intent);
         }
-        calibratePoseToStartIfNeeded();
+        startFieldPoseIfNeeded();
     }
 
-    /**
-     * Puts this phone's pose into the map's coordinates once the room has a floor.
-     *
-     * <p>Each phone walks its own start spot before the round, and the published map says where each
-     * role starts. Mapping "standing here now" onto that start is what makes one map meaningful on
-     * two phones that never shared an AR anchor: from then on both of them report the map's
-     * coordinates, so READY's start-zone check and the match's positions agree.
-     */
-    private void calibratePoseToStartIfNeeded() {
-        com.lightchase.contracts.field.FieldMap map =
-                room == null ? null : room.fieldMap();
-        if (poseSource == null || map == null || map.map() == null) {
+    private void startFieldPoseIfNeeded() {
+        if (poseSource == null || room.fieldMap() == null) {
             lastCalibratedFieldRevision = -1;
+            calibratedFieldRole = null;
             poseStartedFieldRevision = -1;
             return;
         }
-        if (room.fieldRevision() == lastCalibratedFieldRevision) {
-            return;
-        }
-        Role role = selfRoleIn(room, session);
-        if (role == null) {
-            return;
-        }
-        com.lightchase.contracts.field.PointMm own = null;
-        com.lightchase.contracts.field.PointMm policeStart = null;
-        com.lightchase.contracts.field.PointMm thiefStart = null;
-        for (com.lightchase.contracts.field.RoleStart start : map.map().starts()) {
-            if (start.role() == Role.POLICE) policeStart = start.point();
-            if (start.role() == Role.THIEF) thiefStart = start.point();
-            if (start.role() == role) own = start.point();
-        }
-        if (own == null) {
-            return;
-        }
-        if (room.fieldRevision() != poseStartedFieldRevision) {
-            // A player who never drew has no pose running yet; READY would be checked without one.
+        if (poseStartedFieldRevision != room.fieldRevision()) {
             poseStartedFieldRevision = room.fieldRevision();
             poseSource.start("LC_FIELD_REF_1");
         }
-        lastCalibratedFieldRevision = room.fieldRevision();
-        poseSource.setRole(role);
-        double heading = policeStart != null && thiefStart != null
-                ? Math.atan2(thiefStart.yMm() - policeStart.yMm(),
-                        thiefStart.xMm() - policeStart.xMm())
-                : Math.PI / 2.0;
-        if (heading < 0) {
-            heading += Math.PI * 2;
+    }
+
+    /** The second READY records the phone at its own start facing the other start. */
+    private boolean calibrateFieldPoseAtStart() {
+        com.lightchase.contracts.field.FieldMap map = room.fieldMap();
+        Role role = selfRoleIn(room, session);
+        if (role == null || map.map() == null) return false;
+        com.lightchase.contracts.field.PointMm own = null;
+        com.lightchase.contracts.field.PointMm other = null;
+        for (com.lightchase.contracts.field.RoleStart start : map.map().starts()) {
+            if (start.role() == role) own = start.point();
+            else other = start.point();
         }
+        if (own == null || other == null) return false;
+        startFieldPoseIfNeeded();
+        poseSource.setRole(role);
+        double heading = com.lightchase.client.field.FloorPoseMath.wrap0To2Pi(
+                Math.atan2(other.yMm() - own.yMm(), other.xMm() - own.xMm()));
         poseSource.calibrate(
                 new com.lightchase.contracts.field.PointM(own.xMm() / 1000.0, own.yMm() / 1000.0),
                 heading);
+        com.lightchase.contracts.field.FieldPoseFrame frame = poseSource.latest();
+        if (frame == null || !frame.tracking() || frame.position() == null
+                || (role == Role.POLICE && frame.aimRad() == null)) {
+            String status = poseSource.trackingHint();
+            notice = status.isEmpty() ? "WAIT FOR POSITION AND TAP READY AGAIN" : status;
+            return false;
+        }
+        lastCalibratedFieldRevision = room.fieldRevision();
+        calibratedFieldRole = role;
+        lastFieldPoseSentAtMs = nowMs();
+        // The server validates the supplied pose immediately when it receives SET_READY.
+        gateway.submitFieldPose(frame);
+        return true;
     }
 
     private static Role selfRoleIn(com.lightchase.contracts.RoomSnapshot room,
@@ -1072,6 +1096,21 @@ public final class LightChaseApp extends ApplicationAdapter {
                 // The click starts the animation; the request goes out when it lands, so the
                 // button reacts before the network does.
                 if (lobby.selectedRole == null || lobby.readyReveal < 0.5f) break;
+                if (isHost()) {
+                    if (!hostCanStart()) {
+                        notice = room != null && room.players().size() < 2
+                                ? "WAITING FOR A SECOND PLAYER"
+                                : "WAITING FOR THE OTHER PLAYER TO READY";
+                        break;
+                    }
+                    if (!pending("START_MATCH") && !lobby.readyQueued) {
+                        lobby.readyLabelAtPress = "START";
+                        lobby.readyLabelAfter = "STARTING...";
+                        lobby.readyQueued = true;
+                        lobby.readyPress = 0f;
+                    }
+                    break;
+                }
                 if (!pending("SET_READY") && !lobby.readyQueued) {
                     // Two words: the one under the finger now, and the one that replaces it at the
                     // peak of the wash. Both are decided here, so the swap needs no server reply.
@@ -1110,13 +1149,15 @@ public final class LightChaseApp extends ApplicationAdapter {
                 }
                 break;
             case UiHitTest.CONNECT_GO:
+            case UiHitTest.CONNECT_CREATE:
                 if (isConnectionActive()) {
                     // Keep the first connection untouched and avoid restarting PressWash, which
                     // would otherwise delay the curtain transition into the room.
                     errorText = "ALREADY_CONNECTED - a session already exists";
                     break;
                 }
-                startWash(hit);
+                if (hit == UiHitTest.CONNECT_CREATE && mode == Mode.OFFLINE) break;
+                if (!wash.pending(UiHitTest.CONNECT_GO) && !wash.pending(UiHitTest.CONNECT_CREATE)) startWash(hit);
                 break;
             case UiHitTest.RETURN_LOBBY:
                 if (resultFrame().canLeave) startWash(1);
@@ -1147,7 +1188,13 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** What a completed press does; the slot numbering is PressWash's. */
     private void runPress(int id) {
         switch (id) {
-            case 0: connect(); break;
+            case UiHitTest.CONNECT_GO:
+                if (mode == Mode.OFFLINE) connect(false);
+                else openEditor(2, true);
+                break;
+            case UiHitTest.CONNECT_CREATE:
+                if (mode == Mode.LAN && !editorOpen) connect(true);
+                break;
             case 1: returnToLobby(); break;
             case 2: {
                 FakeGateway.Scenario[] all = FakeGateway.Scenario.values();
@@ -1160,6 +1207,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             }
             case 3:
                 mode = mode == Mode.OFFLINE ? Mode.LAN : Mode.OFFLINE;
+                if (mode == Mode.OFFLINE) fieldMode = false;
                 errorText = "";
                 notice = "";
                 break;
@@ -1182,36 +1230,71 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     /** Uses the platform editor for selection and clipboard operations. */
-    private void openEditor(int field) {
+    private void openEditor(int field, boolean join) {
         if (editorOpen || page() != Page.CONNECT) return;
         editorOpen = true;
-        String title = field == 0 ? "SERVER HOST" : field == 1 ? "PORT" : "ROOM";
+        String title = join ? "JOIN ROOM" : field == 0 ? "SERVER HOST" : field == 1 ? "PORT" : "ROOM";
         String value = field == 0 ? host : field == 1 ? port : roomId;
         // The Android backend delivers these callbacks on the render thread; queueing keeps other backends safe too.
-        Gdx.input.getTextInput(new Input.TextInputListener() {
+        textDialog.show(new Input.TextInputListener() {
             @Override public void input(String text) {
                 callbacks.add(() -> {
+                    if (!editorOpen) return;
                     editorOpen = false;
+                    if (page() != Page.CONNECT) return;
                     String edited = text == null ? "" : text.trim();
+                    if (field == 2 && !edited.matches("[a-zA-Z0-9]{1,8}")) {
+                        errorText = "INVALID_ROOM_ID - use 1-8 letters or digits";
+                        notice = "";
+                        return;
+                    }
                     if (edited.isEmpty()) return;
                     if (field == 0) host = edited;
                     else if (field == 1) port = edited;
                     else roomId = edited.toUpperCase(Locale.ROOT);
                     editedChip = field;
                     editedAtMs = nowMs();
+                    if (join) connect(false);
                 });
             }
 
             @Override public void canceled() {
                 callbacks.add(() -> editorOpen = false);
             }
-        }, title, value, "", field == 1 ? Input.OnscreenKeyboardType.NumberPad
+        }, title, value, field == 2 ? "Enter room code" : "", field == 1 ? Input.OnscreenKeyboardType.NumberPad
                 : Input.OnscreenKeyboardType.Default);
     }
 
     private boolean isSelfReady() {
         RoomMember self = selfPlayer();
         return self != null && self.ready();
+    }
+
+    /** True when this client owns the room; only the host sees START instead of READY. */
+    private boolean isHost() {
+        return room != null && session != null && session.playerId.equals(room.hostPlayerId());
+    }
+
+    /** The host may start when the room has two players and the guest is ready. */
+    private boolean hostCanStart() {
+        if (!isHost() || room == null || room.phase() != RoomPhase.LOBBY) return false;
+        if (room.players().size() != 2) return false;
+        RoomMember guest = opponentPlayer();
+        // The offline fixture has no real guest to press READY; its START is the demo button.
+        if (gateway instanceof FakeGateway) return guest != null;
+        return guest != null && guest.ready();
+    }
+
+    /**
+     * The host's ONE button. With no map this opens the field setup; with a map it records the
+     * host at their start (field) and asks the server to begin.
+     */
+    private void requestStart() {
+        if (fieldMode && room != null && room.fieldMap() != null && poseSource != null
+                && !calibrateFieldPoseAtStart()) {
+            return;
+        }
+        gateway.startMatch();
     }
 
     private RoomMember selfPlayer() {
@@ -1588,16 +1671,26 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** The lobby footer's current wording, before it is faded onto the screen. */
     private String lobbyStatusText() {
         if (room == null) return "";
-        int ready = 0;
-        int total = 0;
-        for (RoomMember p : room.players()) {
-            total++;
-            if (p.ready()) ready++;
-        }
+        int total = room.players().size();
+        RoomMember guest = opponentPlayer();
+        boolean guestReady = guest != null && guest.ready();
         if (total <= 1) return "WAITING FOR A SECOND PLAYER";
-        if (ready >= total) return "STARTING...";
-        if (ready == 0) return "0 / " + total + " READY \u00b7 BOTH MUST READY";
-        return ready + " / " + total + " READY \u00b7 WAITING FOR OPPONENT";
+        if (isHost()) {
+            if (gateway instanceof FakeGateway) return "OFFLINE DEMO \u00b7 TAP START";
+            if (fieldMode && room.fieldMap() == null) {
+                return guestReady
+                        ? "OTHER PLAYER READY \u00b7 TAP START TO SET UP THE MAP"
+                        : "WAITING FOR THE OTHER PLAYER TO READY";
+            }
+            return guestReady
+                    ? "OTHER PLAYER READY \u00b7 TAP START"
+                    : "WAITING FOR THE OTHER PLAYER TO READY";
+        }
+        if (isSelfReady()) return "READY \u00b7 WAITING FOR THE HOST TO START";
+        if (fieldMode && room.fieldMap() != null) {
+            return "AT YOUR START, FACE THE OTHER START AND TAP READY";
+        }
+        return "TAP READY \u00b7 THE HOST WILL START";
     }
 
     private String scenarioLabel() { return "SCENARIO  " + scenario; }
@@ -1812,7 +1905,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (pendingEditor >= 0 && pendingEditor == settled - UiHitTest.CHIP_HOST) {
             int field = pendingEditor;
             pendingEditor = -1;
-            openEditor(field);
+            openEditor(field, false);
         }
         lobby.lobbyClock += dt;
         // Touch only: there is no pointer to hover with on a phone, so the state machine is
@@ -1878,7 +1971,8 @@ public final class LightChaseApp extends ApplicationAdapter {
             if (lobby.readyPress >= 1f) {
                 lobby.readyQueued = false;
                 lobby.readyReturning = true;
-                if (!pending("SET_READY")) setReady(!isSelfReady());
+                if (isHost()) requestStart();
+                else if (!pending("SET_READY")) setReady(!isSelfReady());
             }
         } else if (lobby.readyReturning) {
             lobby.readyPress = Math.max(0f, lobby.readyPress - dt / WASH_DOWN);
@@ -1957,6 +2051,11 @@ public final class LightChaseApp extends ApplicationAdapter {
     void tapConnectForTest() {
         if (curtain.busy() || editorOpen) return;
         reactToTap(UiHitTest.CONNECT_GO);
+    }
+
+    void tapCreateForTest() {
+        if (curtain.busy() || editorOpen) return;
+        reactToTap(UiHitTest.CONNECT_CREATE);
     }
 
     void tapGameForTest() {

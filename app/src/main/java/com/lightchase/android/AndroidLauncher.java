@@ -3,6 +3,7 @@ package com.lightchase.android;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowManager;
 import com.badlogic.gdx.backends.android.AndroidApplication;
 import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
 import com.lightchase.client.FakeGateway;
@@ -45,6 +46,10 @@ public final class AndroidLauncher extends AndroidApplication {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // A field walk can take minutes. Letting the screen sleep pauses the AR session and turns
+        // a perfectly good walk into a lost anchor, which is the most common avoidable tracking
+        // loss on a real phone.
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         AndroidApplicationConfiguration config = new AndroidApplicationConfiguration();
         config.useAccelerometer = false;
         config.useCompass = false;
@@ -65,6 +70,15 @@ public final class AndroidLauncher extends AndroidApplication {
             poseSource.onPause();
         }
         super.onPause();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == AndroidFieldPoseSource.REQUEST_CAMERA && poseSource != null
+                && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            poseSource.onCameraPermissionGranted();
+        }
     }
 
     @Override protected void onDestroy() {
