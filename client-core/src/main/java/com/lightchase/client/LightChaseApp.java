@@ -1150,6 +1150,14 @@ public final class LightChaseApp extends ApplicationAdapter {
                 break;
             case UiHitTest.CONNECT_GO:
             case UiHitTest.CONNECT_CREATE:
+                if (fieldMode && Gdx.app != null && Gdx.app.getType()
+                        == com.badlogic.gdx.Application.ApplicationType.Android) {
+                    // Experiment sandbox shortcut: on Android, V3 FIELD + JOIN/CREATE enters the
+                    // field setup screen directly without requiring a server.
+                    fieldDemo.debugEnter();
+                    shownPage = Page.FIELD;
+                    break;
+                }
                 if (isConnectionActive()) {
                     // Keep the first connection untouched and avoid restarting PressWash, which
                     // would otherwise delay the curtain transition into the room.

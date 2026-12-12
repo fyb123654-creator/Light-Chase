@@ -2179,6 +2179,26 @@ final class FieldDemoPage {
         }
     }
 
+    /**
+     * Experiment-branch shortcut: opens the field setup screen locally with no room or server so
+     * the UI and drawing gestures can be tested directly on a device or emulator.
+     */
+    void debugEnter() {
+        debugRoom = false;
+        resetSession();
+        debugRoom = true;
+        active = true;
+        entranceAlpha = 0f;
+        cameraInitialized = false;
+        fitCanvas = true;
+        drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+        boundaryWalking = false;
+        wallWalking = false;
+        passFinished = false;
+        trail.clear();
+        hint = "HOLD DRAW BOUNDARY TO BEGIN";
+    }
+
     private void demoRoom() {
         FieldEditorState fresh = new FieldEditorState();
         fresh.addRectangleBoundary(new PointMm(0, 0), new PointMm(12000, 10000));
