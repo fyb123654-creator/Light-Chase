@@ -46,6 +46,21 @@ public interface FieldPoseSource {
         return false;
     }
 
+    /** Current device tracking or fallback status for the field UI, if available. */
+    default String trackingHint() {
+        return "";
+    }
+
+    /**
+     * True when this run's AR frame is gone: the session was recreated, the camera died, or the
+     * anchor was lost. Short tracking losses do not count; they recover on their own and the walk
+     * can continue. Only a lost frame makes the walked trail meaningless, so the page asks for a
+     * fresh pass instead of silently stitching two coordinate systems.
+     */
+    default boolean needsRedraw() {
+        return false;
+    }
+
     /** Optional 2D step nudge (in metres) supported when {@link #isManualFallback()} is true. */
     default void nudgeManual(double dxMetres, double dyMetres) {}
 

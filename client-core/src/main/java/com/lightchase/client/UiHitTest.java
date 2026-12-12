@@ -10,7 +10,10 @@ final class UiHitTest {
     static final int NONE = -1;
 
     // Ids match the press slots in the application: the caller feeds them straight to startWash.
+    /** Join the room code in the ROOM chip. */
     static final int CONNECT_GO = 0;
+    /** Create a fresh room and become its host. */
+    static final int CONNECT_CREATE = 8;
     static final int RETURN_LOBBY = 1;
     static final int CONNECT_SCENARIO = 2;
     static final int CONNECT_MODE = 3;
@@ -73,6 +76,10 @@ final class UiHitTest {
         float actionY = UiTheme.yFromTop(Layout.CONNECT_ACTION_TOP, Layout.CTA_H);
         if (inside(px, py, UiTheme.MARGIN, actionY, Layout.CTA_W, Layout.CTA_H)) {
             return CONNECT_GO;
+        }
+        if (inside(px, py, UiTheme.MARGIN + Layout.CTA_W + Layout.GRID_GAP, actionY,
+                Layout.CTA_W, Layout.CTA_H)) {
+            return CONNECT_CREATE;
         }
         if (scenarioFade > 0.5f
                 && inside(px, py, g.scenarioX(width), actionY, Layout.SCENARIO_W, Layout.CTA_H)) {

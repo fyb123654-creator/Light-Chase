@@ -43,6 +43,14 @@ public interface GameGateway {
 
     void setReady(boolean ready);
 
+    /**
+     * The host asks the room to begin. With no field map this opens the host's map setup; with a
+     * map it starts the countdown once the other player is ready.
+     */
+    default void startMatch() {
+        throw new UnsupportedOperationException("Host start is unavailable on this transport");
+    }
+
     void submitFieldPose(FieldPoseFrame frame);
 
     void submitFieldIntent(FieldIntentFrame frame);

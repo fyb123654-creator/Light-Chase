@@ -60,6 +60,8 @@ public class UiHitTestTest {
     public void theGoButtonIsBelowTheChips() {
         float y = yFromTop(Layout.CONNECT_ACTION_TOP, Layout.CTA_H) + Layout.CTA_H / 2f;
         assertEquals(UiHitTest.CONNECT_GO, connectAt(UiTheme.MARGIN + Layout.CTA_W / 2f, y));
+        assertEquals(UiHitTest.CONNECT_CREATE, connectAt(
+                UiTheme.MARGIN + Layout.CTA_W + Layout.GRID_GAP + Layout.CTA_W / 2f, y));
     }
 
     @Test

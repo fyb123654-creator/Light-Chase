@@ -104,6 +104,8 @@ public final class WebSocketClientGateway implements GameGateway {
     private String playerId;
     private Role selfRole;
     private RoomSnapshot snapshotRoom;
+    /** Room code the server allocated for a CREATE_ROOM connection. */
+    private String createdRoomId;
     private long lastViewTick = -1;
     private boolean terminalViewReceived;
 
@@ -185,6 +187,7 @@ public final class WebSocketClientGateway implements GameGateway {
         lastViewTick = -1;
         terminalViewReceived = false;
         roomStates.reset();
+        createdRoomId = null;
         welcomed = false;
         suspect = false;
         running = false;
@@ -413,12 +416,25 @@ public final class WebSocketClientGateway implements GameGateway {
         requests.complete(m.requestId, "HELLO", null);
         welcomed = true;
         transitionState("JOINING", null);
-        sendControl("JOIN_ROOM", map("roomId", options.roomId.trim().toUpperCase(Locale.ROOT), "gameMode", options.gameMode.name()), null);
+        if (options.createRoom) {
+            sendControl("CREATE_ROOM", map("gameMode", options.gameMode.name()), null);
+        } else if (options.joinExisting) {
+            sendControl("JOIN_ROOM", map("roomId", options.roomId.trim().toUpperCase(Locale.ROOT),
+                    "gameMode", options.gameMode.name(), "create", false), null);
+        } else {
+            sendControl("JOIN_ROOM", map("roomId", options.roomId.trim().toUpperCase(Locale.ROOT),
+                    "gameMode", options.gameMode.name()), null);
+        }
     }
 
     private void handleRoomState(WireCodec.Message m) {
         RoomSnapshot room = codec.body(m, RoomSnapshot.class);
-        if (!roomStates.accept(room, m.body, options, playerId)) return;
+        if (options.createRoom && createdRoomId == null) {
+            // The server allocated the code; every later snapshot must keep using it.
+            createdRoomId = room.roomId();
+        }
+        String expectedRoomId = options.createRoom ? createdRoomId : options.roomId;
+        if (!roomStates.accept(room, m.body, options, playerId, expectedRoomId)) return;
 
         Role nextRole = findRole(room, playerId);
         if (snapshotRoom == null
@@ -607,6 +623,11 @@ public final class WebSocketClientGateway implements GameGateway {
     @Override
     public synchronized void setReady(boolean ready) {
         sendControl("SET_READY", map("ready", ready), null);
+    }
+
+    @Override
+    public synchronized void startMatch() {
+        sendControl("START_MATCH", map(), null);
     }
 
     @Override

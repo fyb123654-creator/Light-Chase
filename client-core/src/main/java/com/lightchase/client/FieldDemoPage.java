@@ -12,6 +12,8 @@ import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCanvas;
 import com.lightchase.client.field.FieldCoordinates;
+import com.lightchase.client.field.CameraPreviewSource;
+import com.lightchase.client.field.FieldCameraPreview;
 import com.lightchase.client.field.FieldEditorState;
 import com.lightchase.client.field.FieldDrawFlow;
 import com.lightchase.client.field.FieldPenSource;
@@ -98,6 +100,9 @@ final class FieldDemoPage {
     private final ManualPenSource manualPen = new ManualPenSource();
     private final Color slotInk = new Color();
     private FieldPenSource posePen;
+    private CameraPreviewSource cameraPreviewSource;
+    private final FieldCameraPreview cameraPreview = new FieldCameraPreview();
+    private final Rectangle cameraPreviewBounds = new Rectangle();
     private PointMm setupPen;
     private final FieldCanvas canvas = new FieldCanvas();
     private final FieldSetupControls setupControls = new FieldSetupControls();
@@ -336,11 +341,47 @@ final class FieldDemoPage {
         }
         boolean wasTracking = setupPen != null;
         setupPen = posePen.position();
-        if (setupPen == null && wasTracking) hint = "TRACKING LOST - PAUSE THE WALK";
-        else if (setupPen != null && !wasTracking) {
-            hint = boundaryWalking ? "WALK THE BOUNDARY AND RETURN TO THE START" : "WALK TO THE OTHER WALL END";
+        if (setupPen == null && wasTracking) {
+            hint = activePose().needsRedraw()
+                    ? "AR SESSION LOST - DRAW THIS PASS AGAIN"
+                    : "TRACKING LOST - HOLD STILL, WAITING FOR THE CAMERA";
+        } else if (setupPen != null && !wasTracking) {
+            if (trail.size() == 0) {
+                // The first point of the pass, not a recovery: nothing has been walked yet.
+                hint = boundaryWalking
+                        ? "WALK THE BOUNDARY AND RETURN TO THE START"
+                        : "WALK TO THE OTHER WALL END";
+            } else {
+                hint = boundaryWalking
+                        ? "TRACKING BACK - CONTINUE THE WALK"
+                        : "TRACKING BACK - CONTINUE TO THE OTHER WALL END";
+                noteRecoveredGap();
+            }
         }
         recordStep(setupPen, false);
+    }
+
+    /**
+     * The pen is live again. The trail skipped everything the phone passed while tracking was gone,
+     * and the next point is joined to the last one with a straight line; a long gap is a shortcut
+     * across the room, so say it out loud instead of silently accepting it.
+     */
+    private void noteRecoveredGap() {
+        List<PointMm> walked = trail.trail();
+        if (walked.isEmpty() || setupPen == null) return;
+        PointMm last = walked.get(walked.size() - 1);
+        double gapM = Math.hypot(setupPen.xMm() - last.xMm(), setupPen.yMm() - last.yMm()) / 1000.0;
+        if (gapM >= 1.0) {
+            hint = "TRACKING BACK - CHECK THE LINE, "
+                    + String.format(java.util.Locale.US, "%.1f", gapM) + " M GAP";
+        }
+    }
+
+    /** True when the camera is producing a position right now. */
+    private boolean poseTracking() {
+        if (manualSetup()) return false;
+        com.lightchase.contracts.field.FieldPoseFrame frame = activePose().latest();
+        return frame != null && frame.tracking() && frame.position() != null;
     }
 
     private boolean manualSetup() {
@@ -483,6 +524,10 @@ final class FieldDemoPage {
     }
 
     void setupInput(float x, float y, boolean down, boolean multiple, float dt) {
+        // Keep the camera (and its thumbnail) live even before a pass starts: the player can aim
+        // first, and the footer can explain why the floor is not ready yet. During a pass the pen
+        // sampler below is the single reader, so one frame is not pulled twice.
+        if (!manualSetup() && externalPose != null && !drawingPassOpen()) activePose().latest();
         refreshSetupControls();
         int slot = multiple ? -1 : slotAt(x, y);
         FieldSetupControls.Action action = setupControls.update(down || multiple, slot, dt);
@@ -495,6 +540,17 @@ final class FieldDemoPage {
     private void runSetupAction(FieldSetupControls.Action action) {
         switch (action) {
             case START_BOUNDARY -> {
+                if (!manualSetup() && !poseTracking()) {
+                    if (activePose().needsRedraw()) {
+                        // The AR frame itself was lost before this pass started; build a new one
+                        // instead of blocking the player behind a camera that cannot come back.
+                        startDrawingPose();
+                        hint = "AR SESSION LOST - RESTARTING, TRY AGAIN";
+                    } else {
+                        hint = "WAITING FOR TRACKING - POINT THE CAMERA AT A TEXTURED SURFACE";
+                    }
+                    return;
+                }
                 if (drawStage == FieldDrawFlow.Stage.NONE) {
                     drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
                 }
@@ -503,7 +559,15 @@ final class FieldDemoPage {
                 hint = manualSetup() ? "TAP THE CORNERS AND RETURN TO THE FIRST"
                         : "WALK THE BOUNDARY AND RETURN TO THE START";
             }
-            case FINISH_BOUNDARY -> finishPass();
+            case FINISH_BOUNDARY -> {
+                if (!manualSetup() && !poseTracking()) {
+                    hint = activePose().needsRedraw()
+                            ? "AR SESSION LOST - DRAW THIS PASS AGAIN"
+                            : "TRACKING LOST - WAIT FOR THE CAMERA BEFORE ENDING";
+                    return;
+                }
+                finishPass();
+            }
             case REDRAW_BOUNDARY -> {
                 resetDrawingPass();
                 editor.clear();
@@ -511,14 +575,34 @@ final class FieldDemoPage {
                 previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
                 pendingRestart = roomState != null;
                 if (roomState == null) drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+                // A redraw starts a new floor; give the pose source a fresh anchor too, so a lost
+                // AR session or a start-up manual fallback does not poison the second attempt.
+                startDrawingPose();
                 hint = "START THE BOUNDARY AGAIN";
             }
             case START_WALL -> {
+                if (!manualSetup() && !poseTracking()) {
+                    if (activePose().needsRedraw()) {
+                        startDrawingPose();
+                        hint = "AR SESSION LOST - RESTARTING, TRY AGAIN";
+                    } else {
+                        hint = "WAITING FOR TRACKING - POINT THE CAMERA AT A TEXTURED SURFACE";
+                    }
+                    return;
+                }
                 wallWalking = true;
                 trail.clear();
                 hint = manualSetup() ? "TAP THE TWO WALL ENDS" : "WALK TO THE OTHER WALL END";
             }
-            case FINISH_WALL -> finishWall();
+            case FINISH_WALL -> {
+                if (!manualSetup() && !poseTracking()) {
+                    hint = activePose().needsRedraw()
+                            ? "AR SESSION LOST - DRAW THIS WALL AGAIN"
+                            : "TRACKING LOST - WAIT FOR THE CAMERA BEFORE ENDING";
+                    return;
+                }
+                finishWall();
+            }
             case KEEP_WALL, DISCARD_WALL -> keepOrDiscardWall(action == KEEP_WALL);
             case DELETE_WALL, DESELECT_WALL -> {
                 if (action == DELETE_WALL) {
@@ -763,6 +847,9 @@ final class FieldDemoPage {
     void usePoseSource(com.lightchase.client.field.FieldPoseSource source) {
         this.externalPose = source;
         this.posePen = source == null ? null : new PosePenSource(source);
+        this.cameraPreviewSource = source instanceof CameraPreviewSource
+                ? (CameraPreviewSource) source : null;
+        if (source == null) cameraPreview.dispose();
     }
 
     private void startDrawingPose() {
@@ -1080,6 +1167,7 @@ final class FieldDemoPage {
         } else {
             drawSetupFloor(shapes, ui);
             drawSetupSlots(shapes);
+            drawCameraPreviewFrame(shapes);
         }
         PageChrome.drawSurfaces(shapes, ui, spec);
         shapes.end();
@@ -1093,6 +1181,37 @@ final class FieldDemoPage {
             drawSetupLabels(batch, fonts);
         }
         batch.end();
+        if (!match) drawCameraPreview(ui);
+    }
+
+    /** True when the drawer's camera is available and the page should show its thumbnail. */
+    private boolean showCameraPreview() {
+        return !showMatchView() && !manualSetup() && cameraPreviewSource != null
+                && cameraPreview.available() && cameraPreviewSource.cameraPreviewReady();
+    }
+
+    private Rectangle cameraPreviewBounds() {
+        float width = Math.min(180f, worldW * 0.22f);
+        float height = width * 0.75f;
+        cameraPreviewBounds.set(worldW - UiTheme.MARGIN - width,
+                FLOOR_LIFT + FLOOR_HEIGHT - height - 10f, width, height);
+        return cameraPreviewBounds;
+    }
+
+    /** A dark bed under the camera image, drawn with the rest of the map so the frame has an edge. */
+    private void drawCameraPreviewFrame(ShapeRenderer shapes) {
+        if (!showCameraPreview()) return;
+        Rectangle r = cameraPreviewBounds();
+        shapes.setColor(0f, 0f, 0f, 0.72f);
+        shapes.rect(r.x - 3f, r.y - 3f, r.width + 6f, r.height + 6f);
+    }
+
+    private void drawCameraPreview(Viewport ui) {
+        if (!showCameraPreview()) return;
+        Rectangle r = cameraPreviewBounds();
+        cameraPreview.draw(cameraPreviewSource.cameraPreviewTexture(),
+                cameraPreviewSource.cameraPreviewUv(),
+                r.x, r.y, r.width, r.height, ui.getCamera().combined);
     }
 
     void layoutCanvas(float width, float height) {
@@ -1169,7 +1288,13 @@ final class FieldDemoPage {
     private PageChrome.Spec spec() {
         if (!showMatchView()) {
             String message = hint.isEmpty() ? FieldDrawFlow.status(drawStage, drawerId(), meId()) : hint;
-            String footer = manualSetup() ? message + "   /   MANUAL INPUT" : message;
+            boolean showTracking = !manualSetup()
+                    && (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                        || drawStage == FieldDrawFlow.Stage.WALL_DRAWING)
+                    && FieldDrawFlow.isDrawing(drawStage, drawerId(), meId());
+            String inputStatus = showTracking ? activePose().trackingHint() : "";
+            if (inputStatus.isEmpty() && manualSetup()) inputStatus = "MANUAL INPUT";
+            String footer = inputStatus.isEmpty() ? message : message + "  /  " + inputStatus;
             return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MAP / " + stageWord(),
                     List.of(), "", false, "", "", footer);
         }
@@ -1189,6 +1314,11 @@ final class FieldDemoPage {
                         / (double) Math.max(1, rules.tickRate())) + "S" : "";
             String clock = liveMatch ? "  " + view.remainingTicks() / Math.max(1, rules.tickRate()) + "S" : "";
             footer = (hint.isEmpty() ? "" : hint + "   ") + exits + guard + clock;
+        }
+        if (liveMatch) {
+            String inputStatus = activePose().trackingHint();
+            if (inputStatus.isEmpty() && activePose().isManualFallback()) inputStatus = "MANUAL INPUT";
+            if (!inputStatus.isEmpty()) footer = inputStatus + "  /  " + footer;
         }
         return new PageChrome.Spec("LIGHT \u00B7 CHASE", "FIELD MATCH", chips,
                 selfRole == Role.THIEF ? "THIEF" : "POLICE", true, "", "", footer);

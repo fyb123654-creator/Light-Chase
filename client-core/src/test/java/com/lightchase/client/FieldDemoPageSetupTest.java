@@ -94,11 +94,57 @@ public class FieldDemoPageSetupTest {
         hold(page, BOUNDARY_SLOT, 22);
         source.placeAt(4, 5);
         frame(page, 0, 0, false, false);
+        tap(page, 748f, 430f);
         source.loseTracking();
         frame(page, 0, 0, false, false);
         FieldDrawPreview preview = page.takePreviewToSend(1000, 7);
         assertEquals(List.of(new PointM(2, 3), new PointM(4, 5)), preview.trail());
         assertEquals(7, preview.fieldRevision());
+    }
+
+    @Test
+    public void startWaitsForTrackingBeforeOpeningThePass() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(7, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(2, 3);
+        frame(page, 0, 0, false, false);
+        source.loseTracking();
+        frame(page, 0, 0, false, false);
+
+        hold(page, BOUNDARY_SLOT, 22);
+        assertNull("a pass must not start while the camera has no position",
+                page.takePreviewToSend(1000, 7));
+
+        source.placeAt(2, 3);                 // the camera sees the room again
+        frame(page, 0, 0, false, false);
+        hold(page, BOUNDARY_SLOT, 22);
+        source.placeAt(4, 5);
+        frame(page, 0, 0, false, false);
+        assertEquals(List.of(new PointM(2, 3), new PointM(4, 5)),
+                page.takePreviewToSend(1100, 7).trail());
+    }
+
+    @Test
+    public void aLostPassKeepsWalkingWhenTrackingComesBack() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(7, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(2, 3);
+        frame(page, 0, 0, false, false);
+        hold(page, BOUNDARY_SLOT, 22);
+
+        source.placeAt(4, 5);
+        frame(page, 0, 0, false, false);
+        source.loseTracking();
+        frame(page, 0, 0, false, false);
+        source.placeAt(6, 7);                 // standing still through the loss
+        frame(page, 0, 0, false, false);
+
+        assertEquals(List.of(new PointM(2, 3), new PointM(4, 5), new PointM(6, 7)),
+                page.takePreviewToSend(1200, 7).trail());
     }
 
     @Test
