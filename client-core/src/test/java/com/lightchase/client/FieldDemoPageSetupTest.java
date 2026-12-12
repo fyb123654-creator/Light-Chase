@@ -184,6 +184,37 @@ public class FieldDemoPageSetupTest {
         assertEquals(5, page.takePreviewToSend(1000, 1).trail().size());
     }
 
+    @Test
+    public void walkingOutsideTheViewportKeepsPenVisibleOnBothAxes() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(0, 0);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        // The initial origin itself lies under the bottom control margin.
+        assertEquals(90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
+        for (int sign : new int[]{1, -1}) {
+            source.placeAt(25 * sign, 20 * sign);
+            for (int i = 0; i < 40; i++) frame(page, 0, 0, false, false);
+            assertEquals(sign > 0 ? UiTheme.W - 90 : 90, page.penScreenX(), 0.1f);
+            assertEquals(sign > 0 ? UiTheme.H - 90 : 90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
+        }
+    }
+
+    @Test
+    public void wallPassKeepsCameraPenVisibleAtTheBottomEdge() {
+        FieldDemoPage page = new FieldDemoPage();
+        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
+        page.usePoseSource(source);
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        source.placeAt(0, 0);
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        for (int i = 0; i < 120; i++) frame(page, 0, 0, false, false);
+        assertEquals(90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
+    }
+
     private static void hold(FieldDemoPage page, float x, float y, int frames) {
         for (int i = 0; i < 9; i++) frame(page, x, y, false, false);
         for (int i = 0; i < frames; i++) frame(page, x, y, true, false);

@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.badlogic.gdx.Input;
 import com.lightchase.client.field.ManualPoseSource;
 import com.lightchase.contracts.ConnectionOptions;
 import com.lightchase.contracts.ConnectionStatus;
@@ -98,6 +99,63 @@ public class ConnectFlowTest {
         }
     }
 
+    private static void configureLan(LightChaseApp app, DataFiles data, boolean field) {
+        app.configureForTest(data, true, field);
+        app.textDialog = (listener, title, initial, hint, keyboard) -> listener.input("AB12");
+    }
+
+    @Test
+    public void joinPromptsBeforeConnectingAndCanCancelOrRetry() {
+        StubGateway gateway = new StubGateway();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
+        app.configureForTest(DataFiles.bundled(), true, true);
+        List<Input.TextInputListener> dialogs = new ArrayList<>();
+        app.textDialog = (listener, title, initial, hint, keyboard) -> {
+            assertEquals("JOIN ROOM", title);
+            assertEquals("", initial);
+            dialogs.add(listener);
+        };
+        app.tapConnectForTest();
+        app.tapCreateForTest();
+        stepFrames(app, 30);
+        assertEquals(1, dialogs.size());
+        assertEquals(0, gateway.connectCalls);
+        dialogs.get(0).canceled();
+        stepFrames(app, 2);
+        assertEquals(0, gateway.connectCalls);
+        for (String invalid : List.of(" ", "AB-1", "123456789")) {
+            app.tapConnectForTest();
+            stepFrames(app, 30);
+            dialogs.get(dialogs.size() - 1).input(invalid);
+            stepFrames(app, 2);
+            assertTrue(app.errorTextForTest().contains("INVALID_ROOM_ID"));
+            assertEquals(0, gateway.connectCalls);
+        }
+        app.tapConnectForTest();
+        stepFrames(app, 30);
+        dialogs.get(4).input("  ab12  ");
+        stepFrames(app, 2);
+        assertEquals(1, gateway.connectCalls);
+        assertEquals("AB12", gateway.lastOptions.roomId);
+        assertTrue(gateway.lastOptions.joinExisting);
+        assertFalse(gateway.lastOptions.createRoom);
+        assertEquals(GameMode.FIELD, gateway.lastOptions.gameMode);
+    }
+
+    @Test
+    public void createDoesNotAskForARoomCode() {
+        StubGateway gateway = new StubGateway();
+        LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
+        app.configureForTest(DataFiles.bundled(), true, false);
+        app.tapCreateForTest();
+        app.tapConnectForTest();
+        stepFrames(app, 30);
+        assertEquals(1, gateway.connectCalls);
+        assertTrue(gateway.lastOptions.createRoom);
+        assertFalse(gateway.lastOptions.joinExisting);
+        assertEquals("", gateway.lastOptions.roomId);
+    }
+
     private static void stepFrames(LightChaseApp app, int frames) {
         for (int i = 0; i < frames; i++) {
             app.stepHeadlessForTest(DT);
@@ -113,7 +171,7 @@ public class ConnectFlowTest {
             created.add(gw);
             return gw;
         }, null);
-        app.configureForTest(data, true, false);
+        configureLan(app, data, false);
 
         // First tap initiates the press wash and triggers connect() after 0.20 s.
         app.tapConnectForTest();
@@ -152,7 +210,7 @@ public class ConnectFlowTest {
             created.add(gw);
             return gw;
         }, null);
-        app.configureForTest(data, true, true);
+        configureLan(app, data, true);
 
         app.tapConnectForTest();
         stepFrames(app, 14);
@@ -204,7 +262,7 @@ public class ConnectFlowTest {
                     return gw;
                 },
                 null);
-        app.configureForTest(data, true, false);
+        configureLan(app, data, false);
 
         app.tapConnectForTest();
         stepFrames(app, 14);
@@ -235,7 +293,7 @@ public class ConnectFlowTest {
             classicCreated.add(gw);
             return gw;
         }, null);
-        classicApp.configureForTest(data, true, false);
+        configureLan(classicApp, data, false);
 
         classicApp.tapConnectForTest();
         stepFrames(classicApp, 14);
@@ -264,7 +322,7 @@ public class ConnectFlowTest {
             fieldCreated.add(gw);
             return gw;
         }, null);
-        fieldApp.configureForTest(data, true, true);
+        configureLan(fieldApp, data, true);
 
         fieldApp.tapConnectForTest();
         stepFrames(fieldApp, 14);
@@ -287,7 +345,7 @@ public class ConnectFlowTest {
         DataFiles data = DataFiles.bundled();
         StubGateway gateway = new StubGateway();
         LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null);
-        app.configureForTest(data, true, false);
+        configureLan(app, data, false);
         app.tapConnectForTest();
         stepFrames(app, 20);
         gateway.completeJoin(data);
@@ -322,7 +380,7 @@ public class ConnectFlowTest {
         StubGateway gateway = new StubGateway();
         ManualPoseSource pose = new ManualPoseSource();
         LightChaseApp app = new LightChaseApp(new FakeGateway(), () -> gateway, null, pose);
-        app.configureForTest(data, true, true);
+        configureLan(app, data, true);
         app.tapConnectForTest();
         stepFrames(app, 20);
         gateway.completeJoin(data);

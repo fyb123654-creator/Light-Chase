@@ -10,7 +10,7 @@ final class UiHitTest {
     static final int NONE = -1;
 
     // Ids match the press slots in the application: the caller feeds them straight to startWash.
-    /** Join the room code in the ROOM chip. */
+    /** Prompt for a room code, or launch the offline demo. */
     static final int CONNECT_GO = 0;
     /** Create a fresh room and become its host. */
     static final int CONNECT_CREATE = 8;

@@ -204,11 +204,18 @@ public final class LightChaseApp extends ApplicationAdapter {
 
     private String host = "10.0.2.2";
     private String port = "8080";
-    private String roomId = "DEMO";
+    private String roomId = "";
     private FakeGateway.Scenario scenario = FakeGateway.Scenario.NORMAL;
     /** Field whose editor opens once its press animation has finished. */
     private int pendingEditor = -1;
     private boolean editorOpen;
+    @FunctionalInterface
+    interface TextDialog {
+        void show(Input.TextInputListener listener, String title, String initial, String hint,
+                  Input.OnscreenKeyboardType keyboard);
+    }
+    TextDialog textDialog = (listener, title, initial, hint, keyboard) ->
+            Gdx.input.getTextInput(listener, title, initial, hint, keyboard);
 
     /** What is actually on screen. It lags behind {@link #page()} until the cover is white,
      *  so a scene can never appear before the transition that hides it. */
@@ -294,13 +301,13 @@ public final class LightChaseApp extends ApplicationAdapter {
         ConnectView.Frame f = connectFrame;
         f.host = host;
         f.port = port;
-        f.room = roomId;
+        f.room = roomId.isEmpty() ? "-" : roomId;
         f.editedChip = editedChip;
         f.editedAtMs = editedAtMs;
         f.scenarioFade = scenarioFade;
         f.scenarioLabel = scenarioLabel();
         f.modeLabel = modeLabel();
-        f.lanAvailable = lanGatewayFactory != null;
+        f.offline = mode == Mode.OFFLINE;
         f.permission = permission;
         f.status = statusFade;
         f.detail = detailFade;
@@ -368,6 +375,10 @@ public final class LightChaseApp extends ApplicationAdapter {
         this.offlineGateway = offlineGateway;
         this.gateway = offlineGateway;
         this.lanGatewayFactory = lanGatewayFactory;
+        if (lanGatewayFactory != null) {
+            mode = Mode.LAN;
+            scenarioFade = 0f;
+        }
         this.permission = permission;
         this.poseSource = poseSource;
     }
@@ -424,7 +435,7 @@ public final class LightChaseApp extends ApplicationAdapter {
                     if (!fieldMode && LightChaseApp.this.room != null
                             && LightChaseApp.this.room.mode() == GameMode.FIELD) resetFieldSetup();
                     LightChaseApp.this.room = room;
-                    if (room.roomId() != null && !room.roomId().isEmpty()) roomId = room.roomId();
+                    if (mode == Mode.LAN && room.roomId() != null && !room.roomId().isEmpty()) roomId = room.roomId();
                     if (fieldMode && session != null) fieldDemo.updateNetworkSetup(room, session.playerId);
                     if (room.phase() == RoomPhase.LOBBY
                             && (previousPhase == RoomPhase.FINISHED || previousPhase == RoomPhase.RUNNING)) {
@@ -695,19 +706,19 @@ public final class LightChaseApp extends ApplicationAdapter {
             // Never send a FIELD connection through the offline fixture.
             mode = Mode.LAN;
         }
-        if (!create && roomId.trim().isEmpty()) {
+        if (mode == Mode.LAN && !create && roomId.trim().isEmpty()) {
             errorText = "INVALID_ADDRESS - enter the room code first";
             notice = "";
             return;
         }
-        if (create) roomId = "";
         if (mode == Mode.LAN && permission != null && !permission.granted()) {
             permission.request();
             errorText = "ACCESS_LOCAL_NETWORK " + permission.describe() + " - grant it, then connect again";
             return;
         }
 
-        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber, roomId.trim(),
+        ConnectionOptions options = new ConnectionOptions(host.trim(), portNumber,
+                create ? "" : mode == Mode.OFFLINE ? "DEMO" : roomId.trim(),
                 "s0", data.mapHash, data.configHash,
                 fieldMode ? GameMode.FIELD : GameMode.CLASSIC, create, !create);
 
@@ -738,7 +749,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         }
 
         errorText = "";
-        notice = create
+        notice = mode == Mode.OFFLINE ? "Starting offline demo ..." : create
                 ? "Creating a room on " + host + ":" + portNumber + " ..."
                 : "Joining " + roomId + " on " + host + ":" + portNumber + " ...";
         connectionState = ConnectionStates.CONNECTING;
@@ -1144,7 +1155,8 @@ public final class LightChaseApp extends ApplicationAdapter {
                     errorText = "ALREADY_CONNECTED - a session already exists";
                     break;
                 }
-                startWash(hit);
+                if (hit == UiHitTest.CONNECT_CREATE && mode == Mode.OFFLINE) break;
+                if (!wash.pending(UiHitTest.CONNECT_GO) && !wash.pending(UiHitTest.CONNECT_CREATE)) startWash(hit);
                 break;
             case UiHitTest.RETURN_LOBBY:
                 if (resultFrame().canLeave) startWash(1);
@@ -1175,8 +1187,13 @@ public final class LightChaseApp extends ApplicationAdapter {
     /** What a completed press does; the slot numbering is PressWash's. */
     private void runPress(int id) {
         switch (id) {
-            case 0: connect(false); break;
-            case UiHitTest.CONNECT_CREATE: connect(true); break;
+            case UiHitTest.CONNECT_GO:
+                if (mode == Mode.OFFLINE) connect(false);
+                else openEditor(2, true);
+                break;
+            case UiHitTest.CONNECT_CREATE:
+                if (mode == Mode.LAN && !editorOpen) connect(true);
+                break;
             case 1: returnToLobby(); break;
             case 2: {
                 FakeGateway.Scenario[] all = FakeGateway.Scenario.values();
@@ -1189,6 +1206,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             }
             case 3:
                 mode = mode == Mode.OFFLINE ? Mode.LAN : Mode.OFFLINE;
+                if (mode == Mode.OFFLINE) fieldMode = false;
                 errorText = "";
                 notice = "";
                 break;
@@ -1211,30 +1229,38 @@ public final class LightChaseApp extends ApplicationAdapter {
     }
 
     /** Uses the platform editor for selection and clipboard operations. */
-    private void openEditor(int field) {
+    private void openEditor(int field, boolean join) {
         if (editorOpen || page() != Page.CONNECT) return;
         editorOpen = true;
-        String title = field == 0 ? "SERVER HOST" : field == 1 ? "PORT" : "ROOM";
+        String title = join ? "JOIN ROOM" : field == 0 ? "SERVER HOST" : field == 1 ? "PORT" : "ROOM";
         String value = field == 0 ? host : field == 1 ? port : roomId;
         // The Android backend delivers these callbacks on the render thread; queueing keeps other backends safe too.
-        Gdx.input.getTextInput(new Input.TextInputListener() {
+        textDialog.show(new Input.TextInputListener() {
             @Override public void input(String text) {
                 callbacks.add(() -> {
+                    if (!editorOpen) return;
                     editorOpen = false;
+                    if (page() != Page.CONNECT) return;
                     String edited = text == null ? "" : text.trim();
+                    if (field == 2 && !edited.matches("[a-zA-Z0-9]{1,8}")) {
+                        errorText = "INVALID_ROOM_ID - use 1-8 letters or digits";
+                        notice = "";
+                        return;
+                    }
                     if (edited.isEmpty()) return;
                     if (field == 0) host = edited;
                     else if (field == 1) port = edited;
                     else roomId = edited.toUpperCase(Locale.ROOT);
                     editedChip = field;
                     editedAtMs = nowMs();
+                    if (join) connect(false);
                 });
             }
 
             @Override public void canceled() {
                 callbacks.add(() -> editorOpen = false);
             }
-        }, title, value, "", field == 1 ? Input.OnscreenKeyboardType.NumberPad
+        }, title, value, field == 2 ? "Enter room code" : "", field == 1 ? Input.OnscreenKeyboardType.NumberPad
                 : Input.OnscreenKeyboardType.Default);
     }
 
@@ -1878,7 +1904,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (pendingEditor >= 0 && pendingEditor == settled - UiHitTest.CHIP_HOST) {
             int field = pendingEditor;
             pendingEditor = -1;
-            openEditor(field);
+            openEditor(field, false);
         }
         lobby.lobbyClock += dt;
         // Touch only: there is no pointer to hover with on a phone, so the state machine is

@@ -154,7 +154,7 @@ public final class FieldDataFiles {
             if (in == null) {
                 throw new IllegalStateException("Missing bundled field resource " + path);
             }
-            return in.readAllBytes();
+            return DataFiles.readBytes(in);
         } catch (IOException e) {
             throw new UncheckedIOException("Could not read bundled field resource " + path, e);
         }

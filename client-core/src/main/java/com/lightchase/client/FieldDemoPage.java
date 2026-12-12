@@ -166,6 +166,7 @@ final class FieldDemoPage {
     private CameraPreviewSource cameraPreviewSource;
     private final FieldCameraPreview cameraPreview = new FieldCameraPreview();
     private final Rectangle cameraPreviewBounds = new Rectangle();
+    private PointMm framePen;
     private PointMm setupPen;
     private final FieldCanvas canvas = new FieldCanvas();
     private final FieldSetupControls setupControls = new FieldSetupControls();
@@ -405,8 +406,8 @@ final class FieldDemoPage {
         if (pen == null || !drawingPassOpen()) {
             return;
         }
-        float px = canvas.screenX(pen.xMm());
-        float py = worldH - canvas.screenY(pen.yMm());
+        float px = penScreenX();
+        float py = penScreenY();
         float margin = 90f;
         float dx = 0f;
         float dy = 0f;
@@ -415,7 +416,8 @@ final class FieldDemoPage {
         if (py < margin + UiTheme.CTA_H) dy = (margin + UiTheme.CTA_H) - py;
         else if (py > worldH - margin) dy = (worldH - margin) - py;
         if (dx != 0f || dy != 0f) {
-            canvas.pan(-dx, dy);
+            // pan moves the sheet with the finger. Only its top-down Y needs inversion.
+            canvas.pan(dx, -dy);
             fitCanvas = false;
         }
     }
@@ -430,7 +432,7 @@ final class FieldDemoPage {
             return;
         }
         boolean wasTracking = setupPen != null;
-        setupPen = posePen.position();
+        setupPen = framePen;
         if (setupPen == null && wasTracking) {
             hint = activePose().needsRedraw()
                     ? "AR SESSION LOST - DRAW THIS PASS AGAIN"
@@ -772,15 +774,10 @@ final class FieldDemoPage {
 
     void setupInput(float x, float y, boolean down, boolean multiple, float dt) {
         tickFocus(dt);
-        // Keep the camera (and its thumbnail) live even before a pass starts: the player can aim
-        // first, and the footer can explain why the floor is not ready yet. During a pass the pen
-        // sampler below is the single reader, so one frame is not pulled twice.
-        if (!manualSetup() && externalPose != null && !drawingPassOpen()) activePose().latest();
+        // latest() drives ARCore Session.update(). Share one position across the controls and pen.
+        framePen = manualSetup() ? null : posePen.position();
         refreshSetupControls();
         runSlots(x, y, down, multiple, dt);
-        for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
-        canvasTaps.clear();
-        sampleSetupPen();
         for (Vector2 point : canvasTaps) tapFloor(point.x, point.y);
         canvasTaps.clear();
         sampleSetupPen();
@@ -930,14 +927,7 @@ final class FieldDemoPage {
      * which looks to the player like the floor must be drawn by hand.
      */
     private boolean poseTracking() {
-        if (debugRoom) {
-            return true;                       // the debug room is drawn by taps on purpose
-        }
-        if (externalPose == null) {
-            return false;                      // the sandbox has no camera; taps are the point there
-        }
-        com.lightchase.contracts.field.FieldPoseFrame frame = externalPose.latest();
-        return frame != null && frame.tracking() && frame.position() != null;
+        return debugRoom || framePen != null;
     }
 
     /** True when the walk has come back near where it started, so it can be closed. */
@@ -1541,6 +1531,7 @@ final class FieldDemoPage {
     }
 
     private void startDrawingPose() {
+        framePen = null;
         activePose().start("LC_FIELD_REF_1");
         activePose().requestAlignment();
     }
@@ -1930,6 +1921,9 @@ final class FieldDemoPage {
                 r.x, r.y, r.width, r.height, ui.getCamera().combined);
     }
 
+    float penScreenX() { return canvas.screenX(setupPen.xMm()); }
+    float penScreenY() { return worldH - canvas.screenY(setupPen.yMm()); }
+
     void layoutCanvas(float width, float height) {
         boolean match = showMatchView();
         if (worldW != width || matchCanvas != match) fitCanvas = true;
@@ -2076,6 +2070,11 @@ final class FieldDemoPage {
         return step;
     }
 
+    // gridStepMm targets at least 28 screen units between lines, plus one edge on each side.
+    private static int gridLineLimit(float extent) {
+        return 2 + (int) Math.ceil(extent / 28.0);
+    }
+
     /** The canvas sheet: dim grey, with a finer grid and a brighter line every five steps. */
     private void drawGrid(ShapeRenderer shapes, float w) {
         double step = gridStepMm();
@@ -2087,16 +2086,23 @@ final class FieldDemoPage {
         double topMm = canvas.yOf(0f);
         double bottomMm = canvas.yOf(worldH);
 
-        long first = (long) Math.floor(leftMm / step);
-        long last = (long) Math.ceil(rightMm / step);
-        for (long i = first; i <= last; i++) {
+        // Bound work by viewport size even if a corrupt coordinate saturates a long.
+        // An inclusive loop ending at Long.MAX_VALUE would wrap around and never finish.
+        double first = Math.floor(leftMm / step);
+        double firstY = Math.floor(bottomMm / step);
+        if (!Double.isFinite(first) || !Double.isFinite(firstY)) return;
+        int columns = gridLineLimit(w);
+        int rows = gridLineLimit(worldH);
+        for (int offset = 0; offset < columns; offset++) {
+            long i = (long) (first + offset);
+            if (i * step > rightMm) break;
             float x = canvas.screenX(i * step);
             shapes.setColor(i % 5 == 0 ? GRID_MAJOR : GRID_MINOR);
             shapes.rect(x, 0f, i % 5 == 0 ? 2f : 1f, worldH);
         }
-        long firstY = (long) Math.floor(bottomMm / step);
-        long lastY = (long) Math.ceil(topMm / step);
-        for (long i = firstY; i <= lastY; i++) {
+        for (int offset = 0; offset < rows; offset++) {
+            long i = (long) (firstY + offset);
+            if (i * step > topMm) break;
             float y = worldH - canvas.screenY(i * step);
             shapes.setColor(i % 5 == 0 ? GRID_MAJOR : GRID_MINOR);
             shapes.rect(0f, y, w, i % 5 == 0 ? 2f : 1f);
