@@ -17,13 +17,16 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class FieldDemoPageSetupTest {
-    // The drawing buttons are rings in the top right; CONFIRM is the V1 slab bottom right.
-    private static final float BOUNDARY_SLOT = 1138f;
-    private static final float BOUNDARY_Y = 554f;
-    private static final float WALL_SLOT = 1138f;
-    private static final float WALL_Y = 390f;
-    private static final float CONFIRM_SLOT = 1094f;
-    private static final float CONFIRM_Y = 76f;
+    // Bottom Drafting Dock & Contextual Confirm Pod coordinates on the 1280x720 baseline.
+    private static final float BOUNDARY_SLOT = 160f;
+    private static final float BOUNDARY_Y = 70f;
+    private static final float CANCEL_WALL_SLOT = 332f;
+    private static final float CANCEL_WALL_Y = 70f;
+    private static final float WALL_SLOT = 414f;
+    private static final float SAVE_WALL_SLOT = 546f;
+    private static final float WALL_Y = 70f;
+    private static final float CONFIRM_SLOT = 1108f;
+    private static final float CONFIRM_Y = 70f;
 
     @Test
     public void drawerUsesThreeSlotsToPublishOneRevisionedMap() {
@@ -51,8 +54,8 @@ public class FieldDemoPageSetupTest {
         hold(page, WALL_SLOT, WALL_Y, 22);
         tap(page, 610f, 350f);
         tap(page, 660f, 350f);
-        hold(page, WALL_SLOT, WALL_Y, 22);
-        hold(page, WALL_SLOT, WALL_Y, 22);
+        hold(page, SAVE_WALL_SLOT, WALL_Y, 22);
+        assertFalse(page.wallModeForTest());
         hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.WALL, page.takeConfirmStage().stage());
 
@@ -138,8 +141,130 @@ public class FieldDemoPageSetupTest {
         assertEquals(5, page.takePreviewToSend(1000, 1).trail().size());
     }
 
+    @Test
+    public void abortingBoundaryRedrawRestoresPreviousFloorAndWalls() {
+        FieldDemoPage page = new FieldDemoPage();
+        page.toggle();
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        tap(page, 400f, 220f);
+        tap(page, 880f, 220f);
+        tap(page, 880f, 520f);
+        tap(page, 400f, 520f);
+        tap(page, 400f, 220f);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        assertEquals(4, page.boundarySizeForTest());
+
+        // Add one wall before attempting a redraw
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        tap(page, 560f, 320f);
+        tap(page, 720f, 320f);
+        hold(page, SAVE_WALL_SLOT, WALL_Y, 22);
+        assertEquals(1, page.wallCountForTest());
+
+        // Begin redraw: old boundary is hidden/cleared while drawing
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        assertEquals(0, page.boundarySizeForTest());
+        tap(page, 480f, 300f);
+
+        // Abort redraw: previous boundary and wall are restored
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        assertEquals(4, page.boundarySizeForTest());
+        assertEquals(1, page.wallCountForTest());
+    }
+
+    @Test
+    public void wallPassCanAbortAndWholeStrokeSelectsDeselectsDeletes() {
+        FieldDemoPage page = new FieldDemoPage();
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        tap(page, 420f, 240f);
+        tap(page, 860f, 240f);
+        tap(page, 860f, 520f);
+        tap(page, 420f, 520f);
+        tap(page, 420f, 240f);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
+        for (int i = 0; i < 12; i++) frame(page, 0, 0, false, false);
+
+        // Start a wall pass, tap points, then abort it via CANCEL WALL
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        assertTrue(page.wallModeForTest());
+        tap(page, 540f, 340f);
+        tap(page, 640f, 340f);
+        hold(page, CANCEL_WALL_SLOT, CANCEL_WALL_Y, 12);
+        assertFalse(page.wallModeForTest());
+        assertEquals(0, page.wallCountForTest());
+
+        // Add one 3-segment polyline wall stroke inside the boundary
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        tap(page, 520f, 330f);
+        tap(page, 620f, 330f);
+        tap(page, 620f, 420f);
+        tap(page, 720f, 420f);
+        hold(page, SAVE_WALL_SLOT, WALL_Y, 22);
+        assertEquals(3, page.wallCountForTest());
+
+        // Let camera glide settle before hit-testing segments
+        for (int i = 0; i < 12; i++) frame(page, 0, 0, false, false);
+
+        // Tap near the center of the stroke (around screen center after focus): selects ALL 3 segments
+        tap(page, 640f, 360f);
+        assertEquals(3, page.selectedStrokeCountForTest());
+
+        // Tap the same stroke again: deselects the whole stroke
+        for (int i = 0; i < 10; i++) frame(page, 0, 0, false, false);
+        tap(page, 640f, 360f);
+        assertEquals(0, page.selectedStrokeCountForTest());
+
+        // Select again and delete from the bottom-right pod
+        tap(page, 640f, 360f);
+        assertEquals(3, page.selectedStrokeCountForTest());
+        hold(page, CONFIRM_SLOT, CONFIRM_Y, 18);
+        assertEquals(0, page.wallCountForTest());
+        assertEquals(0, page.selectedStrokeCountForTest());
+        assertEquals(3f, page.dyingWallCountForTest(), 0.01f);
+        for (int i = 0; i < 6; i++) frame(page, 0, 0, false, false);
+        assertEquals(0f, page.dyingWallCountForTest(), 0.01f);
+    }
+
+    @Test
+    public void stateTransitionsAndCameraFocusNeverSnap() {
+        FieldDemoPage page = new FieldDemoPage();
+        page.updateNetworkSetup(roomWithCount(1, FieldSetupStage.BOUNDARY_DRAWING, 0), "host");
+        frame(page, 0, 0, false, false);
+        assertEquals(0f, page.confirmVisForTest(), 0.001f);
+
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        tap(page, 400f, 220f);
+        tap(page, 880f, 220f);
+        tap(page, 880f, 520f);
+        tap(page, 400f, 520f);
+        tap(page, 400f, 220f);
+
+        // Finishing boundary starts a smooth camera glide and smoothly fades Confirm Pod in
+        double scaleBefore = page.cameraScaleForTest();
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        // Immediately after finishing (1 release frame), confirmVis is partial (between 0 and 1)
+        assertTrue(page.confirmVisForTest() > 0f && page.confirmVisForTest() < 1f);
+        assertTrue(page.cameraMovingForTest());
+        frame(page, 0, 0, false, false);
+        double scaleMid = page.cameraScaleForTest();
+        assertNotEquals(scaleBefore, scaleMid, 0.000001);
+
+        // Tally updates cleanly via cross-fade from 0 / 2 -> 1 / 2
+        for (int i = 0; i < 12; i++) frame(page, 0, 0, false, false);
+        assertEquals("0 / 2", page.tallyForTest());
+        page.updateNetworkSetup(roomWithCount(1, FieldSetupStage.BOUNDARY_CONFIRMING, 1), "host");
+        frame(page, 0, 0, false, false);
+        // Still fading out old numeral on frame 1 (no instant jump)
+        assertEquals("0 / 2", page.tallyForTest());
+        for (int i = 0; i < 12; i++) frame(page, 0, 0, false, false);
+        assertEquals("1 / 2", page.tallyForTest());
+    }
+
     private static void hold(FieldDemoPage page, float x, float y, int frames) {
-        for (int i = 0; i < 9; i++) frame(page, x, y, false, false);
+        for (int i = 0; i < 12; i++) frame(page, x, y, false, false);
         for (int i = 0; i < frames; i++) frame(page, x, y, true, false);
         frame(page, x, y, false, false);
     }
@@ -160,9 +285,14 @@ public class FieldDemoPageSetupTest {
     }
 
     private static RoomSnapshot room(long revision, FieldSetupStage stage) {
+        return roomWithCount(revision, stage, null);
+    }
+
+    private static RoomSnapshot roomWithCount(long revision, FieldSetupStage stage, Integer confirmedCount) {
         return new RoomSnapshot("DEMO", revision, RoomPhase.LOBBY, GameMode.FIELD, "host",
                 0, revision, null, null, null, null, null, null, 0, List.of(
                 new RoomMember("host", Role.POLICE, true, "CONNECTED", false, null),
-                new RoomMember("peer", Role.THIEF, true, "CONNECTED", false, null)), stage, "host");
+                new RoomMember("peer", Role.THIEF, true, "CONNECTED", false, null)),
+                stage, "host", "host", confirmedCount);
     }
 }

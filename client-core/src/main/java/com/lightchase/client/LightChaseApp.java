@@ -604,6 +604,7 @@ public final class LightChaseApp extends ApplicationAdapter {
     @Override public void dispose() {
         touch.clear();
         gateway.close();
+        fieldDemo.dispose();
         if (shapes != null) shapes.dispose();
         if (batch != null) batch.dispose();
         uiRound.dispose();

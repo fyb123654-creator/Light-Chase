@@ -6,9 +6,11 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.g2d.Batch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.math.EarClippingTriangulator;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.scenes.scene2d.utils.ScissorStack;
+import com.badlogic.gdx.utils.ShortArray;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.lightchase.client.field.FieldCanvas;
 import com.lightchase.client.field.FieldCoordinates;
@@ -62,21 +64,31 @@ final class FieldDemoPage {
     private static final float MATCH_BAND_BOTTOM = UiTheme.RULE2_TOP - 16f;
     private static final float SLOT_BOTTOM = UiTheme.yFromTop(UiTheme.CTA_TOP, UiTheme.CTA_H);
     private static final float SLOT_GAP = 20f;
-    /** The drawing sheet: dim grey, with two weights of grid line on it. */
-    private static final Color CANVAS_BG = new Color(0.16f, 0.16f, 0.17f, 1f);
-    private static final Color GRID_MINOR = new Color(0.22f, 0.22f, 0.24f, 1f);
-    /** The classic READY blue, straight from the lobby. */
-    private static final Color READY_BLUE = new Color(0.13f, 0.25f, 0.40f, 1f);
-    /** Walls are drawn in this red, and so is the ring of the wall button. */
-    private static final Color WALL_INK = new Color(0.88f, 0.42f, 0.36f, 1f);
-    private static final Color GRID_MAJOR = new Color(0.30f, 0.30f, 0.33f, 1f);
-    /** A confirmed floor is drawn in a heavy dark yellow, so it reads as the room's outline. */
-    private static final Color BOUNDARY_INK = new Color(0.80f, 0.62f, 0.13f, 1f);
+    /** The drawing sheet and semantic inks come from {@link FieldSetupTheme}. */
+    private static final Color CANVAS_BG = FieldSetupTheme.SLATE_BG;
+    private static final Color GRID_MINOR = FieldSetupTheme.GRID_MINOR;
+    private static final Color READY_BLUE = FieldSetupTheme.CONFIRM_BLUE;
+    private static final Color WALL_INK = FieldSetupTheme.WALL_INK;
+    private static final Color GRID_MAJOR = FieldSetupTheme.GRID_MAJOR;
+    private static final Color BOUNDARY_INK = FieldSetupTheme.BOUNDARY_INK;
     /** How close the pen must come back to its start before the ring counts as closed. */
     private static final double SOFT_CLOSE_MM = 1500.0;
     private static final float MINIMAP_MAX = 200f;
     private static final int MAX_TRAIL_POINTS = 1024;
     private static final List<PointMm> EMPTY_FRAME = List.of(new PointMm(0, 0), new PointMm(12000, 10000));
+
+    private static final class DyingWall {
+        final PointMm a;
+        final PointMm b;
+        final boolean wasSelected;
+        float alpha = 1f;
+
+        DyingWall(PointMm a, PointMm b, boolean wasSelected) {
+            this.a = a;
+            this.b = b;
+            this.wasSelected = wasSelected;
+        }
+    }
 
     private com.lightchase.client.field.FieldPoseSource externalPose;
     private String roomSetupDrawerId;
@@ -90,11 +102,18 @@ final class FieldDemoPage {
     private boolean passFinished;
     /** The ring this player walked, kept so a stage change cannot lose it before it is published. */
     private List<PointMm> committedBoundary;
-    /** The two slots this player owns: their own job, and the shared confirmation. */
+    /** Snapshot saved before a boundary redraw so aborting restores the previous floor intact. */
+    private List<PointMm> stashedBoundary;
+    private List<Wall> stashedWalls;
+    private final java.util.Map<String, Integer> stashedWallStrokes = new java.util.HashMap<>();
+    private float stashedBoundaryAlpha;
+    /** The slots this player owns, driven with continuous fade and cross-fade transitions. */
     private final com.lightchase.client.field.FieldSlot actionSlot =
             new com.lightchase.client.field.FieldSlot("DRAW BOUNDARY");
     private final com.lightchase.client.field.FieldSlot wallSlot =
-            new com.lightchase.client.field.FieldSlot("ADD A WALL");
+            new com.lightchase.client.field.FieldSlot("ADD WALL");
+    private final com.lightchase.client.field.FieldSlot cancelWallSlot =
+            new com.lightchase.client.field.FieldSlot("CANCEL WALL");
     private final com.lightchase.client.field.FieldSlot confirmSlot =
             new com.lightchase.client.field.FieldSlot("CONFIRM");
 
@@ -105,6 +124,8 @@ final class FieldDemoPage {
             new com.lightchase.client.field.HoldBar(900);
     private final com.lightchase.client.field.HoldBar wallHold =
             new com.lightchase.client.field.HoldBar(900);
+    private final com.lightchase.client.field.HoldBar cancelWallHold =
+            new com.lightchase.client.field.HoldBar(450);
     private final com.lightchase.client.field.HoldBar confirmHold =
             new com.lightchase.client.field.HoldBar(900);
     /** What the action slot will do, frozen at the moment the finger landed. */
@@ -112,16 +133,50 @@ final class FieldDemoPage {
     /** A press fires once; it is re-armed only when the finger lifts. */
     private boolean actionSpent;
     private boolean wallSpent;
+    private boolean cancelWallSpent;
     /** 0..1 press wash for STEP BACK, and whether the finger is down on it. */
     private float stepBackWash;
     /** 0..1 how visible each button is; every appearance and disappearance is a fade. */
     private float actionVis = 1f;
-    private float wallVis = 1f;
+    private float wallVis;
+    private float cancelWallVis;
     private float confirmVis;
+    private float wallModeT;
+    private float deleteModeT;
+    private float actionFlash;
+    private float wallFlash;
+    private float cancelWallFlash;
+    private float confirmFlash;
     private boolean stepBackHeld;
     private boolean confirmSpent;
     private float actionLit;
     private float confirmLit;
+
+    /** Smooth visual animators for the Darkroom Drafting Slate HUD and canvas. */
+    private final FieldSetupHud setupHud = new FieldSetupHud();
+    private final FieldSetupHud.Frame hudFrame = new FieldSetupHud.Frame();
+    private final TextFade directiveFade = new TextFade();
+    private final TextFade roleFade = new TextFade();
+    private final TextFade tallyFade = new TextFade();
+    private final TextFade scaleFade = new TextFade();
+    private final float[] stepGlow = new float[3];
+    private final float[] pipFill = new float[2];
+    private final float[] pipPulse = new float[2];
+    private int lastTallyShown = -1;
+    private float tallyRight = FieldSetupTheme.tallyRightTarget(UiTheme.W, false);
+    private float entranceAlpha;
+    private float setupClock;
+    private float closeZoneLit;
+    private float boundaryAlpha = 1f;
+    private float boundaryFillAlpha;
+    private float boundarySettleGlow;
+    private boolean cameraInitialized;
+
+    /** Cached triangulated boundary polygon for concave-safe interior fill. */
+    private final EarClippingTriangulator triangulator = new EarClippingTriangulator();
+    private List<PointMm> triangulatedSource = List.of();
+    private float[] boundaryPolyVerts = new float[0];
+    private ShortArray boundaryPolyTris = new ShortArray();
 
     private boolean boundaryWalking;
     private boolean manualTrail;
@@ -129,6 +184,9 @@ final class FieldDemoPage {
     private boolean wallWalking;
     /** The wall being tapped right now: its points, in order. Empty when no wall is being drawn. */
     private final java.util.List<PointMm> wallPoints = new java.util.ArrayList<>();
+    private final java.util.List<Float> wallPointPops = new java.util.ArrayList<>();
+    private final java.util.List<PointMm> fadingWallDraft = new java.util.ArrayList<>();
+    private float fadingWallDraftAlpha;
     /** True while the wall pass owns the button row. */
     private boolean wallMode;
     /** Bounding box of the wall points being saved, so the view can glide onto them. */
@@ -136,8 +194,18 @@ final class FieldDemoPage {
     /** The wall just walked, waiting for keep or throw away. */
     private com.lightchase.contracts.field.PointMm pendingWallStart;
     private com.lightchase.contracts.field.PointMm pendingWallEnd;
-    /** The wall the player tapped, offered for deletion. */
+    /** The wall the player tapped, offered for deletion, plus all segments of its stroke. */
     private String selectedWallId;
+    private final java.util.Set<String> selectedStrokeIds = new java.util.HashSet<>();
+    private final java.util.Map<String, Integer> wallStrokeById = new java.util.HashMap<>();
+    private final java.util.Map<String, Float> wallSelectWeights = new java.util.HashMap<>();
+    private final java.util.List<DyingWall> dyingWalls = new java.util.ArrayList<>();
+    private int nextStrokeId = 1;
+    /** Partner live preview ghosts so clearing a preview fades out rather than snapping. */
+    private List<PointMm> previewBoundaryGhost = List.of();
+    private float previewBoundaryAlpha;
+    private List<PointMm> previewWallGhost = List.of();
+    private float previewWallAlpha;
     /** Wall focus glides instead of jumping: from where the view is, to where the wall is. */
     private boolean focusMoving;
     private float focusT;
@@ -283,10 +351,18 @@ final class FieldDemoPage {
                 if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING && !previewBoundary.equals(points)) {
                     fitCanvas = true;
                 }
+                if (!points.isEmpty()) {
+                    previewBoundaryGhost = List.copyOf(points);
+                }
                 previewBoundary = points;
             }
             case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> {
-                if (preview.stage() == com.lightchase.contracts.field.FieldPreviewStage.WALL) previewWall = points;
+                if (preview.stage() == com.lightchase.contracts.field.FieldPreviewStage.WALL) {
+                    if (!points.isEmpty()) {
+                        previewWallGhost = List.copyOf(points);
+                    }
+                    previewWall = points;
+                }
             }
             default -> { }
         }
@@ -308,7 +384,12 @@ final class FieldDemoPage {
         resetSession();
         pose.stop();
         active = open;
-        hint = open ? "HOLD START BOUNDARY" : "";
+        entranceAlpha = 0f;
+        hint = open ? "HOLD DRAW BOUNDARY TO BEGIN" : "";
+    }
+
+    void dispose() {
+        setupHud.dispose();
     }
 
     // ---- input ---------------------------------------------------------------------------
@@ -434,41 +515,56 @@ final class FieldDemoPage {
         keepPenOnScreen();
     }
 
-    /** The two drawing buttons are the thief's action buttons: circles, top right, stacked. */
-    private static final float HOLD_R = 70f;
-    private static final float HOLD_RING = 7.5f;
-    private static final float CIRCLE_GAP = 24f;
-    private static final float CIRCLE_TOP = 56f;
-    private static final float CONFIRM_W = 228f;
-    private static final float CONFIRM_H = 64f;
-    private static final float CONFIRM_BOTTOM = 44f;
-
-    private float circleCx(float w) {
-        return w - UiTheme.MARGIN - HOLD_R;
-    }
-
-    private float circleCy(int index) {
-        float top = CIRCLE_TOP + index * (2f * HOLD_R + CIRCLE_GAP);
-        return worldH - top - HOLD_R;
-    }
-
-    private float confirmLeft(float w) {
-        return w - UiTheme.MARGIN - CONFIRM_W;
-    }
-
     private int slotAt(float w, float x, float y) {
-        for (int i = 0; i < 2; i++) {
-            float dx = x - circleCx(w);
-            float dy = y - circleCy(i);
-            if (Math.hypot(dx, dy) <= HOLD_R) {
-                return i;
+        float yMin = FieldSetupTheme.DOCK_BOTTOM;
+        float yMax = FieldSetupTheme.DOCK_BOTTOM + FieldSetupTheme.DOCK_H;
+        if (y >= yMin && y <= yMax) {
+            float slot0W = FieldSetupTheme.boundaryWidth(wallModeT);
+            if (actionVis > 0.25f && x >= FieldSetupTheme.BOUNDARY_X
+                    && x <= FieldSetupTheme.BOUNDARY_X + slot0W) {
+                return 0;
+            }
+            if (wallMode && cancelWallVis > 0.25f && x >= FieldSetupTheme.CANCEL_WALL_X
+                    && x <= FieldSetupTheme.CANCEL_WALL_X + FieldSetupTheme.CANCEL_WALL_W) {
+                return 3;
+            }
+            float wallLeft = FieldSetupTheme.wallX(wallModeT);
+            if (wallVis > 0.25f && x >= wallLeft && x <= wallLeft + FieldSetupTheme.WALL_W) {
+                return 1;
+            }
+            float confirmLeft = FieldSetupTheme.confirmX(w);
+            if (confirmVis > 0.25f && x >= confirmLeft && x <= confirmLeft + FieldSetupTheme.CONFIRM_W) {
+                return 2;
             }
         }
-        if (x >= confirmLeft(w) && x <= confirmLeft(w) + CONFIRM_W
-                && y >= CONFIRM_BOTTOM && y <= CONFIRM_BOTTOM + CONFIRM_H) {
-            return 2;
-        }
         return -1;
+    }
+
+    /** True when a screen tap lands on any visible HUD card or button so canvas taps stay clean. */
+    private boolean isHudHit(float w, float x, float y) {
+        if (slotAt(w, x, y) >= 0) {
+            return true;
+        }
+        if (FieldSetupTheme.inside(x, y, FieldSetupTheme.BEACON_X,
+                FieldSetupTheme.beaconBottom(worldH),
+                FieldSetupTheme.BEACON_W, FieldSetupTheme.BEACON_H)) {
+            return true;
+        }
+        float tallyLeft = tallyRight - FieldSetupTheme.TALLY_W;
+        if (FieldSetupTheme.inside(x, y, tallyLeft,
+                FieldSetupTheme.tallyBottom(worldH),
+                FieldSetupTheme.TALLY_W, FieldSetupTheme.TALLY_H)) {
+            return true;
+        }
+        if (roomState != null) {
+            float leaveLeft = w - UiTheme.MARGIN - Layout.QUIT_W;
+            if (FieldSetupTheme.inside(x, y, leaveLeft,
+                    FieldSetupTheme.tallyBottom(worldH),
+                    Layout.QUIT_W, Layout.QUIT_H)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** True when this player is the one the room asked to draw the boundary. */
@@ -476,125 +572,10 @@ final class FieldDemoPage {
         return roomSetupDrawerId == null || roomSetupDrawerId.equals(selfPlayerId);
     }
 
-    /** A stadium shape: rectangle plus a half circle at each end. */
-    private static void capsule(ShapeRenderer shapes, float x, float bottom, float w, float h,
-                                Color color) {
-        if (w <= 0.5f) {
-            return;
-        }
-        float r = Math.min(h / 2f, w / 2f);
-        float flat = Math.max(0f, w - 2f * r);
-        shapes.setColor(color);
-        shapes.rect(x + r, bottom, flat, h);
-        shapes.circle(x + r, bottom + h / 2f, r, 48);
-        shapes.circle(x + r + flat, bottom + h / 2f, r, 48);
-    }
-
-    /** Half circle drawn as short segments, so the stroke keeps one thickness. */
-    private static void strokeArc(ShapeRenderer shapes, float cx, float cy, float radius,
-                                  float fromDeg, float toDeg, float thickness) {
-        int steps = 20;
-        float px = cx + radius * (float) Math.cos(Math.toRadians(fromDeg));
-        float py = cy + radius * (float) Math.sin(Math.toRadians(fromDeg));
-        for (int i = 1; i <= steps; i++) {
-            double a = Math.toRadians(fromDeg + (toDeg - fromDeg) * i / steps);
-            float nx = cx + radius * (float) Math.cos(a);
-            float ny = cy + radius * (float) Math.sin(a);
-            shapes.rectLine(px, py, nx, ny, thickness);
-            px = nx;
-            py = ny;
-        }
-    }
-
-    /**
-     * A hold button: one thickness white ring, and a fill that pours in from the left as the hold
-     * progresses. Disabled buttons are drawn dimmer and never fill.
-     */
-    private void drawHoldButton(ShapeRenderer shapes, float x, float bottom, float w, float h,
-                                float progress, boolean enabled) {
-        float r = Math.min(h / 2f, w / 2f);
-        float flat = Math.max(0f, w - 2f * r);
-        float inset = 4f;
-        capsule(shapes, x, bottom, w, h, CANVAS_BG);   // opaque: the line stops at the pill
-        if (progress > 0.001f) {
-            float filled = (w - 2f * inset) * Math.min(1f, progress);
-            capsule(shapes, x + inset, bottom + inset, filled, h - 2f * inset, UiTheme.ACCENT);
-        }
-        float stroke = 3f;
-        Color ink = enabled ? UiTheme.TEXT : new Color(0.35f, 0.35f, 0.38f, 1f);
-        shapes.setColor(ink);
-        shapes.rect(x + r, bottom + h - stroke, flat, stroke);
-        shapes.rect(x + r, bottom, flat, stroke);
-        strokeArc(shapes, x + r, bottom + r, r - stroke / 2f, 90f, 270f, stroke);
-        strokeArc(shapes, x + r + flat, bottom + r, r - stroke / 2f, -90f, 90f, stroke);
-    }
-
-    /** The two slots, drawn every frame on the drawing screen. */
+    /** The setup HUD surfaces, rendered through {@link FieldSetupHud}. */
     private void drawSlots(ShapeRenderer shapes, float w) {
-        if (wallMode) {
-            if (!wallPoints.isEmpty()) {
-                drawActionCircle(shapes, w, 0, actionHold.progress01(), true, stepBackWash, actionVis);
-            }
-            drawActionCircle(shapes, w, 1, wallHold.progress01(), true, 0f, wallVis);
-            return;
-        }
-        drawActionCircle(shapes, w, 0, actionHold.progress01(), true, 0f, actionVis);
-        if (wallVis > 0.02f) {
-            drawActionCircle(shapes, w, 1, wallHold.progress01(), true, 0f, wallVis);
-        }
-        if (confirmVis > 0.02f) {
-            drawReadySlab(shapes, w, confirmHold.progress01(), true, confirmVis);
-        }
-    }
-
-    /**
-     * The thief's action button, exactly as the match draws it: a white ring, a bed that brightens
-     * when it can be used, and a fill that rises from the bottom. Only the inside is ours.
-     */
-    private void drawActionCircle(ShapeRenderer shapes, float w, int index, float fill,
-                                  boolean enabled) {
-        drawActionCircle(shapes, w, index, fill, enabled, 0f, 1f);
-    }
-
-    /**
-     * The ring, the bed and the fill. {@code wash} turns the bed white while a button is pressed,
-     * which is what STEP BACK uses instead of a rising bar.
-     */
-    private void drawActionCircle(ShapeRenderer shapes, float w, int index, float fill,
-                                  boolean enabled, float wash, float alpha) {
-        float cx = circleCx(w);
-        float cy = circleCy(index);
-        float r = HOLD_R;
-
-        // the ring is the colour of what it draws; the inside is a dark grey plate
-        Color ring = index == 0 ? BOUNDARY_INK : WALL_INK;
-        Color bed = new Color(0.145f, 0.150f, 0.165f, 1f);
-        bed.lerp(new Color(0.94f, 0.95f, 0.96f, 1f), wash);
-
-        Color ringInk = new Color(ring);
-        ringInk.a = alpha;
-        Color bedInk = new Color(bed);
-        bedInk.a = alpha;
-        shapes.setColor(ringInk);
-        shapes.circle(cx, cy, r, 48);
-        shapes.setColor(bedInk);
-        shapes.circle(cx, cy, r - HOLD_RING, 48);
-
-        ShapeKit.bottomUpFill(shapes, cx, cy, r - HOLD_RING, fill,
-                new Color(0.36f, 0.86f, 0.55f, 0.95f * alpha));
-    }
-
-    /** The V1 READY slab: dark blue, washed towards white while held, white word on top. */
-    private void drawReadySlab(ShapeRenderer shapes, float w, float wash, boolean enabled) {
-        drawReadySlab(shapes, w, wash, enabled, 1f);
-    }
-
-    private void drawReadySlab(ShapeRenderer shapes, float w, float wash, boolean enabled,
-                               float alpha) {
-        Color fill = new Color(enabled ? READY_BLUE : UiTheme.LINE);
-        fill.lerp(Color.WHITE, wash);
-        fill.a = alpha;
-        ShapeKit.rounded(shapes, confirmLeft(w), CONFIRM_BOTTOM, CONFIRM_W, CONFIRM_H, 8f, fill);
+        prepareHudFrame(w);
+        setupHud.drawSurfaces(shapes, hudFrame);
     }
 
     private boolean manualSetup() {
@@ -748,48 +729,63 @@ final class FieldDemoPage {
         sampleSetupPen();
     }
 
-    /** A finger on one of the two slots fills that slot; both words fade when they change. */
+    /** Updates all four setup controls and all smooth animation channels without hard cuts. */
     private void runSlots(float x, float y, boolean down, boolean multiple, float dt) {
-        long step = (long) (Math.min(0.05f, Math.max(0f, dt)) * 1000f);
+        float dtSec = Math.min(0.05f, Math.max(0f, dt));
+        long step = (long) (dtSec * 1000f);
+        setupClock += dtSec;
+
         int slot = multiple ? -1 : slotAt(worldW, x, y);
-        // the room says whether a confirmation is wanted right now; the floor says whether there
-        // is anything to confirm at all
+        boolean isDrawer = roomState == null || FieldDrawFlow.isDrawer(drawerId(), meId());
         boolean confirmWanted = FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId())
                 || (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING && passFinished)
-                || drawStage == FieldDrawFlow.Stage.WALL_DRAWING;
-        confirmSlot.enabled = confirmWanted || selectedWallId != null;
+                || drawStage == FieldDrawFlow.Stage.WALL_DRAWING
+                || (roomState == null && editor.boundary().size() >= 3 && !boundaryWalking);
+        boolean waitingConfirm = drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
+                || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING;
+        boolean showDrawingControls = isDrawer && drawStage != FieldDrawFlow.Stage.READY
+                && !waitingConfirm;
 
+        confirmSlot.enabled = !wallMode && (confirmWanted || selectedWallId != null);
+        boolean wallControlsVisible = showDrawingControls && !boundaryWalking
+                && (drawStage == FieldDrawFlow.Stage.WALL_DRAWING
+                        || (roomState == null && editor.boundary().size() >= 3));
+        boolean boundaryControlsVisible = showDrawingControls;
 
+        boolean actionAllowed = boundaryControlsVisible
+                && (!wallMode || !wallPoints.isEmpty());
+        boolean onAction = down && slot == 0 && boundaryControlsVisible;
+        boolean onWall = down && slot == 1 && wallControlsVisible && !boundaryWalking;
+        boolean onCancelWall = down && slot == 3 && wallMode;
+        boolean onConfirm = down && slot == 2 && confirmSlot.enabled && !boundaryWalking && !wallMode;
 
-        boolean onAction = down && slot == 0;
-        boolean onWall = down && slot == 1 && !boundaryWalking;
-        boolean onConfirm = down && slot == 2 && confirmSlot.enabled && !boundaryWalking;
-        if (onAction) {
+        if (onAction && !wallMode) {
             if (!actionHold.pressing()) {
-                actionHold.reset();                 // a new press starts from empty
-                actionAtPress = wallMode ? "STEP_BACK" : nextActionName();
+                actionHold.reset();
+                actionAtPress = nextActionName();
             }
             if (!actionSpent) {
                 actionHold.press(step);
                 if (actionHold.consumeFired()) {
-                    actionSpent = true;               // one fire per finger down
+                    actionSpent = true;
+                    actionFlash = 1f;
                     onActionSlot();
                 }
             }
         } else {
-            actionHold.release();          // no reset here: settle() winds the bar back down
+            actionHold.release();
             actionSpent = false;
             actionAtPress = null;
         }
+
         if (onConfirm) {
             if (!confirmSpent) {
                 confirmHold.press(step);
                 if (confirmHold.consumeFired()) {
                     confirmSpent = true;
+                    confirmFlash = 1f;
                     if (selectedWallId != null) {
-                        editor.removeWall(selectedWallId);
-                        selectedWallId = null;
-                        hint = "WALL DELETED";
+                        deleteSelectedStroke();
                     } else {
                         onConfirmSlot();
                     }
@@ -799,34 +795,48 @@ final class FieldDemoPage {
             confirmHold.release();
             confirmSpent = false;
         }
-        boolean onStepBack = wallMode && down && slot == 0;
+
+        boolean onStepBack = wallMode && down && slot == 0 && !wallPoints.isEmpty();
         if (onStepBack) {
             stepBackHeld = true;
-            stepBackWash = com.lightchase.client.UiAnim.approach(stepBackWash, 1f,
-                    Math.min(0.05f, Math.max(0f, dt)), 14f);
+            stepBackWash = UiAnim.approach(stepBackWash, 1f, dtSec, 14f);
         } else {
-            stepBackWash = com.lightchase.client.UiAnim.approach(stepBackWash, 0f,
-                    Math.min(0.05f, Math.max(0f, dt)), 14f);
+            stepBackWash = UiAnim.approach(stepBackWash, 0f, dtSec, 14f);
             if (stepBackHeld) {
                 stepBackHeld = false;
                 if (wallMode && !wallPoints.isEmpty()) {
-                    stepWallBack();       // the press is the action; the wash is the feedback
+                    stepWallBack();
                 }
             }
         }
         if (wallMode && slot == 0) {
-            // STEP BACK does not accumulate: it washes and fires on release
             actionHold.release();
         }
+
+        if (onCancelWall) {
+            if (!cancelWallSpent) {
+                cancelWallHold.press(step);
+                if (cancelWallHold.consumeFired()) {
+                    cancelWallSpent = true;
+                    cancelWallFlash = 1f;
+                    abortWallPass();
+                }
+            }
+        } else {
+            cancelWallHold.release();
+            cancelWallSpent = false;
+        }
+
         if (onWall) {
             if (!wallSpent) {
                 wallHold.press(step);
                 if (wallHold.consumeFired()) {
                     wallSpent = true;
+                    wallFlash = 1f;
                     if (wallMode) {
-                        finishWallPass();          // the second pill of the wall pass
+                        finishWallPass();
                     } else {
-                        onWallSlot();              // ADD A WALL, the first pill of the row
+                        onWallSlot();
                     }
                 }
             }
@@ -834,36 +844,176 @@ final class FieldDemoPage {
             wallHold.release();
             wallSpent = false;
         }
+
         actionHold.settle(step);
         wallHold.settle(step);
-        float dtVis = Math.min(0.05f, Math.max(0f, dt));
-        actionVis = com.lightchase.client.UiAnim.approach(actionVis, 1f, dtVis, 3.5f);
-        wallVis = com.lightchase.client.UiAnim.approach(wallVis, boundaryWalking ? 0f : 1f, dtVis, 3.5f);
-        confirmVis = com.lightchase.client.UiAnim.approach(confirmVis,
-                confirmSlot.enabled ? 1f : 0f, dtVis, 3.5f);
+        cancelWallHold.settle(step);
         confirmHold.settle(step);
 
-        float dtSec = Math.min(0.05f, Math.max(0f, dt));
-        actionLit = com.lightchase.client.UiAnim.approach(actionLit, actionHold.progress01(),
-                dtSec, 22f);
-        confirmLit = com.lightchase.client.UiAnim.approach(confirmLit, confirmHold.progress01(),
-                dtSec, 22f);
+        // Smooth visibility & layout morphs — zero instantaneous switches
+        entranceAlpha = UiAnim.approach(entranceAlpha, 1f, dtSec, 5.5f);
+        actionVis = UiAnim.approach(actionVis, boundaryControlsVisible ? 1f : 0f, dtSec, 6.5f);
+        wallVis = UiAnim.approach(wallVis, wallControlsVisible ? 1f : 0f, dtSec, 6.5f);
+        cancelWallVis = UiAnim.approach(cancelWallVis, wallMode ? 1f : 0f, dtSec, 7.5f);
+        confirmVis = UiAnim.approach(confirmVis, confirmSlot.enabled ? 1f : 0f, dtSec, 6.5f);
+        wallModeT = UiAnim.approach(wallModeT, wallMode ? 1f : 0f, dtSec, 8.5f);
+        deleteModeT = UiAnim.approach(deleteModeT, selectedWallId != null ? 1f : 0f, dtSec, 9.0f);
+        tallyRight = UiAnim.approach(tallyRight,
+                FieldSetupTheme.tallyRightTarget(worldW, roomState != null), dtSec, 8.0f);
 
-        actionSlot.want(!boundaryWalking && externalPose != null && !poseTracking()
-                ? "WAITING FOR TRACKING"
-                : boundaryWalking
-                        ? (boundaryNearStart() ? "FINISH DRAWING" : "STOP DRAWING")
-                        : editor.boundary().size() >= 3 ? "REBUILD THE BOUNDARY" : "DRAW BOUNDARY");
+        actionFlash = Math.max(0f, actionFlash - dtSec / 0.30f);
+        wallFlash = Math.max(0f, wallFlash - dtSec / 0.30f);
+        cancelWallFlash = Math.max(0f, cancelWallFlash - dtSec / 0.30f);
+        confirmFlash = Math.max(0f, confirmFlash - dtSec / 0.34f);
+
+        actionLit = UiAnim.approach(actionLit, actionHold.progress01(), dtSec, 22f);
+        confirmLit = UiAnim.approach(confirmLit, confirmHold.progress01(), dtSec, 22f);
+
+        // Canvas transition channels
+        boolean hasBoundary = editor.boundary().size() >= 3;
+        boolean nearStart = boundaryWalking && boundaryNearStart();
+        closeZoneLit = UiAnim.approach(closeZoneLit, nearStart ? 1f : 0f, dtSec, 9.0f);
+        boundaryAlpha = UiAnim.approach(boundaryAlpha, hasBoundary ? 1f : 0f, dtSec, 7.0f);
+        boundaryFillAlpha = UiAnim.approach(boundaryFillAlpha,
+                hasBoundary && !boundaryWalking ? 1f : 0f, dtSec, 5.0f);
+        boundarySettleGlow = Math.max(0f, boundarySettleGlow - dtSec / 0.75f);
+        if (stashedBoundary == null || !boundaryWalking) {
+            stashedBoundaryAlpha = Math.max(0f, stashedBoundaryAlpha - dtSec / 0.24f);
+        } else {
+            stashedBoundaryAlpha = Math.max(0f, stashedBoundaryAlpha - dtSec / 0.22f);
+        }
+        if (fadingWallDraftAlpha > 0f) {
+            fadingWallDraftAlpha = Math.max(0f, fadingWallDraftAlpha - dtSec / 0.22f);
+            if (fadingWallDraftAlpha <= 0f) {
+                fadingWallDraft.clear();
+            }
+        }
+        for (int i = dyingWalls.size() - 1; i >= 0; i--) {
+            DyingWall dw = dyingWalls.get(i);
+            dw.alpha -= dtSec / 0.24f;
+            if (dw.alpha <= 0f) {
+                dyingWalls.remove(i);
+            }
+        }
+        for (Wall w : editor.walls()) {
+            float target = selectedStrokeIds.contains(w.id()) ? 1f : 0f;
+            float cur = wallSelectWeights.getOrDefault(w.id(), 0f);
+            wallSelectWeights.put(w.id(), UiAnim.approach(cur, target, dtSec, 11f));
+        }
+        for (int i = 0; i < wallPointPops.size(); i++) {
+            wallPointPops.set(i, UiAnim.approach(wallPointPops.get(i), 1f, dtSec, 14f));
+        }
+        previewBoundaryAlpha = UiAnim.approach(previewBoundaryAlpha,
+                previewBoundary.isEmpty() ? 0f : 1f, dtSec, 7.5f);
+        if (previewBoundaryAlpha <= 0.01f && previewBoundary.isEmpty()) {
+            previewBoundaryGhost = List.of();
+        }
+        previewWallAlpha = UiAnim.approach(previewWallAlpha,
+                previewWall.isEmpty() ? 0f : 1f, dtSec, 7.5f);
+        if (previewWallAlpha <= 0.01f && previewWall.isEmpty()) {
+            previewWallGhost = List.of();
+        }
+
+        // Cross-faded slot labels
+        actionSlot.enabled = actionAllowed;
+        wallSlot.enabled = wallControlsVisible;
+        cancelWallSlot.enabled = wallMode;
+
         if (wallMode) {
             actionSlot.want("STEP BACK");
-            wallSlot.want("FINISH DRAWING");
+            wallSlot.want(wallPoints.size() >= 2 ? "SAVE WALL" : "FINISH WALL");
+            cancelWallSlot.want("CANCEL WALL");
         } else {
-            wallSlot.want("ADD A WALL");
+            actionSlot.want(!boundaryWalking && externalPose != null && !poseTracking()
+                    ? "WAIT TRACKING"
+                    : boundaryWalking
+                            ? (nearStart ? "FINISH RING"
+                                    : stashedBoundary != null ? "ABORT REDRAW" : "CANCEL DRAW")
+                            : hasBoundary ? "REDRAW FLOOR" : "DRAW BOUNDARY");
+            wallSlot.want("ADD WALL");
         }
-        confirmSlot.want(selectedWallId != null ? "DELETE THE WALL" : "CONFIRM");
-        actionSlot.tick(dt);
-        wallSlot.tick(dt);
-        confirmSlot.tick(dt);
+        if (selectedWallId != null) {
+            confirmSlot.want(selectedStrokeIds.size() > 1
+                    ? "DELETE (" + selectedStrokeIds.size() + ")" : "DELETE WALL");
+        } else if (wallsAreTheSubject()) {
+            confirmSlot.want("CONFIRM MAP");
+        } else {
+            confirmSlot.want("CONFIRM RING");
+        }
+        actionSlot.tick(dtSec);
+        wallSlot.tick(dtSec);
+        cancelWallSlot.tick(dtSec);
+        confirmSlot.tick(dtSec);
+
+        stepHudTelemetry(dtSec, isDrawer);
+    }
+
+    private void stepHudTelemetry(float dtSec, boolean isDrawer) {
+        int activeStep = 0;
+        if (drawStage == FieldDrawFlow.Stage.READY) {
+            activeStep = 2;
+        } else if (wallsAreTheSubject() || wallMode
+                || (roomState == null && editor.boundary().size() >= 3 && passFinished)) {
+            activeStep = 1;
+        }
+        for (int i = 0; i < 3; i++) {
+            float target = i == activeStep ? 1f : (i < activeStep ? 0.55f : 0f);
+            stepGlow[i] = UiAnim.approach(stepGlow[i], target, dtSec, 7.5f);
+        }
+
+        int tally = confirmedTally();
+        if (lastTallyShown >= 0 && tally > lastTallyShown) {
+            for (int i = lastTallyShown; i < Math.min(2, tally); i++) {
+                pipPulse[i] = 1f;
+            }
+        }
+        lastTallyShown = tally;
+        for (int i = 0; i < 2; i++) {
+            pipFill[i] = UiAnim.approach(pipFill[i], i < tally ? 1f : 0f, dtSec, 8.5f);
+            pipPulse[i] = Math.max(0f, pipPulse[i] - dtSec / 0.55f);
+        }
+
+        tallyFade.step(dtSec, tally + " / 2");
+        String roleText = roomState == null ? "LOCAL" : (isDrawer ? "YOU DRAW" : "PARTNER");
+        roleFade.step(dtSec, roleText);
+        directiveFade.step(dtSec, currentDirective(isDrawer));
+
+        double stepMm = gridStepMm();
+        String scaleText = stepMm >= 1000.0
+                ? String.format(java.util.Locale.US, "%.0fM GRID", stepMm / 1000.0)
+                : String.format(java.util.Locale.US, "%.1fM GRID", stepMm / 1000.0);
+        scaleFade.step(dtSec, scaleText);
+    }
+
+    private String currentDirective(boolean isDrawer) {
+        if (hint != null && !hint.isEmpty()) {
+            return hint;
+        }
+        if (wallMode) {
+            return wallPoints.size() < 2
+                    ? "TAP 2+ POINTS INSIDE BOUNDARY TO TRACE WALL"
+                    : "TAP MORE CORNERS, OR HOLD SAVE WALL";
+        }
+        if (selectedWallId != null) {
+            return "STROKE SELECTED · TAP AGAIN TO DESELECT OR HOLD DELETE";
+        }
+        if (boundaryWalking) {
+            return boundaryNearStart()
+                    ? "NEAR START BEACON · HOLD FINISH RING TO SETTLE"
+                    : "WALK OR TAP CORNERS, THEN RETURN NEAR START";
+        }
+        if (!isDrawer) {
+            return FieldDrawFlow.status(drawStage, drawerId(), meId());
+        }
+        if (drawStage == FieldDrawFlow.Stage.READY) {
+            return "FLOOR LOCKED · 2/2 CONFIRMED";
+        }
+        if (editor.boundary().size() >= 3) {
+            return wallsAreTheSubject()
+                    ? "ADD INTERIOR WALLS OR HOLD CONFIRM MAP"
+                    : "BOUNDARY SETTLED · HOLD CONFIRM RING OR REDRAW";
+        }
+        return "HOLD DRAW BOUNDARY TO BEGIN";
     }
 
     /** What this player's own slot means right now. */
@@ -875,16 +1025,44 @@ final class FieldDemoPage {
             case "STEP_BACK" -> stepWallBack();
             case "STOP" -> abandonBoundary();
             case "FINISH" -> commitBoundaryNow();
-            case "REBUILD" -> {
-                runSetupAction(REDRAW_BOUNDARY);
-                boundaryWalking = true;      // straight back into drawing, other slots hidden
-                trail.clear();
-            }
+            case "REBUILD" -> beginBoundaryRedraw();
             case "WALL_STOP" -> runSetupAction(FINISH_WALL);
             case "WALL_KEEP" -> runSetupAction(KEEP_WALL);
             case "WALL_START" -> runSetupAction(START_WALL);
             default -> runSetupAction(START_BOUNDARY);
         }
+    }
+
+    /**
+     * Begins redrawing an existing boundary: snapshots the previous ring and walls so aborting the
+     * redraw restores them cleanly, and fades the old boundary out instead of snapping it away.
+     */
+    private void beginBoundaryRedraw() {
+        if (editor.boundary().size() >= 3) {
+            stashedBoundary = List.copyOf(editor.boundary());
+            stashedWalls = new ArrayList<>(editor.walls());
+            stashedWallStrokes.clear();
+            stashedWallStrokes.putAll(wallStrokeById);
+            stashedBoundaryAlpha = boundaryAlpha;
+        } else {
+            stashedBoundary = null;
+            stashedWalls = null;
+            stashedWallStrokes.clear();
+        }
+        resetDrawingPass();
+        editor.clear();
+        wallStrokeById.clear();
+        selectedStrokeIds.clear();
+        previewClearStage = com.lightchase.contracts.field.FieldPreviewStage.BOUNDARY;
+        pendingRestart = roomState != null;
+        if (roomState == null) {
+            drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
+        }
+        boundaryWalking = true;
+        trail.clear();
+        hint = stashedBoundary != null
+                ? "REDRAWING · HOLD ABORT REDRAW TO RESTORE PREVIOUS"
+                : "START THE BOUNDARY AGAIN";
     }
 
     /**
@@ -909,10 +1087,37 @@ final class FieldDemoPage {
         return trail.size() >= 3 && trail.backAtStart(SOFT_CLOSE_MM);
     }
 
-    /** Throws the pass away: nothing is committed, and the slot goes back to DRAW BOUNDARY. */
+    /** Throws the pass away; if a previous boundary was stashed for redraw, restores it smoothly. */
     private void abandonBoundary() {
         trail.clear();
         boundaryWalking = false;
+        if (stashedBoundary != null && stashedBoundary.size() >= 3) {
+            editor.clear();
+            editor.setBoundary(stashedBoundary);
+            if (stashedWalls != null) {
+                for (Wall w : stashedWalls) {
+                    String restoredId = editor.addWall(w.a(), w.b());
+                    if (restoredId != null) {
+                        Integer stroke = stashedWallStrokes.get(w.id());
+                        if (stroke != null) {
+                            wallStrokeById.put(restoredId, stroke);
+                        }
+                    }
+                }
+            }
+            committedBoundary = List.copyOf(stashedBoundary);
+            boundaryAlpha = Math.max(0.05f, stashedBoundaryAlpha);
+            stashedBoundary = null;
+            stashedWalls = null;
+            stashedWallStrokes.clear();
+            stashedBoundaryAlpha = 0f;
+            passFinished = true;
+            previewDirty = true;
+            fitCanvas = false;
+            focusOnRing(editor.boundary());
+            hint = "REDRAW CANCELLED · PREVIOUS BOUNDARY RESTORED";
+            return;
+        }
         passFinished = false;
         hint = "DRAWING ABANDONED";
     }
@@ -931,16 +1136,22 @@ final class FieldDemoPage {
             hint = "THE FLOOR NEEDS AT LEAST THREE CORNERS";
             return;
         }
-        hint = "BOUNDARY " + ring.size() + " CORNERS";
+        stashedBoundary = null;
+        stashedWalls = null;
+        stashedWallStrokes.clear();
+        stashedBoundaryAlpha = 0f;
+        hint = "BOUNDARY SETTLED · " + ring.size() + " CORNERS";
         committedBoundary = List.copyOf(ring);
         reclipWalls();
-        fitCanvas = false;                 // the glide below is the only thing that moves the view
-        focusOnRing(ring);                 // glide onto the finished floor
+        cameraInitialized = true;
+        fitCanvas = false;
+        focusOnRing(ring);
         trail.clear();
         boundaryWalking = false;
         passFinished = true;
         previewDirty = true;
-        fitCanvas = true;
+        boundaryAlpha = 0.2f;
+        boundarySettleGlow = 1f;
     }
 
     /** The word this player's slot carries right now, and therefore what it will do. */
@@ -948,56 +1159,72 @@ final class FieldDemoPage {
         if (drawsBoundary() && !boundaryWalking && externalPose != null && !poseTracking()) {
             return "WAIT_TRACKING";
         }
-        // once the room is on its walls, the action slot is about walls whoever walked the floor
         if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
-            if (pendingWallStart != null && pendingWallEnd != null) {
-                return "WALL_KEEP";
+            if (boundaryWalking) {
+                return boundaryNearStart() ? "FINISH" : "STOP";
             }
-            return wallWalking ? "WALL_STOP" : "WALL_START";
+            if (wallMode) {
+                return "STEP_BACK";
+            }
+            return editor.boundary().size() >= 3 ? "REBUILD" : "START";
         }
         if (!drawsBoundary()) {
             return "NONE";                     // nothing to do until the floor exists
         }
-        if (drawsBoundary()) {
-            if (boundaryWalking) {
-                return boundaryNearStart() ? "FINISH" : "STOP";
-            }
-            return editor.boundary().size() >= 3 ? "REBUILD" : "START";
+        if (boundaryWalking) {
+            return boundaryNearStart() ? "FINISH" : "STOP";
         }
-        return "NONE";
+        return editor.boundary().size() >= 3 ? "REBUILD" : "START";
     }
 
-    /** The wall slot: start a wall, or keep the two ends that were tapped. */
+    /** The wall slot: start a wall pass, or clip and save the tapped polyline. */
     private void onWallSlot() {
         if (!wallMode) {
             wallMode = true;
             wallWalking = true;
             wallPoints.clear();
-            selectedWallId = null;             // adding a wall lets go of whatever was selected
-            hint = "TAP THE WALL POINTS";
+            wallPointPops.clear();
+            selectedWallId = null;
+            selectedStrokeIds.clear();
+            hint = "TAP POINTS INSIDE BOUNDARY";
             return;
         }
         finishWallPass();
     }
 
-    /** Puts the last tapped point back; the pass keeps going until it is finished. */
+    /** Aborts the in-progress wall polyline with a smooth fade-out. */
+    private void abortWallPass() {
+        if (!wallPoints.isEmpty()) {
+            fadingWallDraft.clear();
+            fadingWallDraft.addAll(wallPoints);
+            fadingWallDraftAlpha = 1f;
+        }
+        wallPoints.clear();
+        wallPointPops.clear();
+        wallMode = false;
+        wallWalking = false;
+        pendingWallStart = null;
+        pendingWallEnd = null;
+        hint = "WALL PASS CANCELLED";
+    }
+
     /**
      * Adds a wall, cut to the floor first. The boundary is what decides which side of it is inside,
      * so a wall that pokes out is trimmed rather than refused.
      */
-    private boolean addWallClipped(PointMm a, PointMm b) {
+    private String addWallClipped(PointMm a, PointMm b) {
         List<PointMm> ring = editor.boundary();
         if (ring.size() < 3) {
-            return editor.addWall(a, b) != null;      // no floor yet: keep the wall as it is
+            return editor.addWall(a, b);      // no floor yet: keep the wall as it is
         }
         PointMm[] kept = com.lightchase.client.field.FieldWallClipper.clip(a, b, ring);
-        if (kept == null || kept[0].xMm() == kept[1].xMm() && kept[0].yMm() == kept[1].yMm()) {
-            return false;
+        if (kept == null || (kept[0].xMm() == kept[1].xMm() && kept[0].yMm() == kept[1].yMm())) {
+            return null;
         }
-        return editor.addWall(kept[0], kept[1]) != null;
+        return editor.addWall(kept[0], kept[1]);
     }
 
-    /** Re-cuts every existing wall after the floor changed; a new boundary can orphan a wall. */
+    /** Re-cuts every existing wall after the floor changed while preserving stroke grouping. */
     private void reclipWalls() {
         List<PointMm> ring = editor.boundary();
         if (ring.size() < 3) {
@@ -1005,24 +1232,32 @@ final class FieldDemoPage {
         }
         java.util.List<Wall> existing = new java.util.ArrayList<>(editor.walls());
         for (Wall wall : existing) {
+            Integer stroke = wallStrokeById.remove(wall.id());
             editor.removeWall(wall.id());
-            addWallClipped(wall.a(), wall.b());
+            String newId = addWallClipped(wall.a(), wall.b());
+            if (newId != null && stroke != null) {
+                wallStrokeById.put(newId, stroke);
+            }
         }
     }
 
     private void stepWallBack() {
         if (!wallPoints.isEmpty()) {
             wallPoints.remove(wallPoints.size() - 1);
+            if (!wallPointPops.isEmpty()) {
+                wallPointPops.remove(wallPointPops.size() - 1);
+            }
             hint = wallPoints.isEmpty() ? "NO POINTS YET" : "ONE POINT BACK";
         }
     }
 
     /**
-     * Finishes the wall pass. A pass with fewer than two points saves nothing: a wall needs a
-     * length, and a single tap is not a wall.
+     * Finishes the wall pass. All segments added in this pass share one stroke id so tapping any
+     * segment later selects and deletes the entire wall pass together.
      */
     private void finishWallPass() {
         int saved = 0;
+        int strokeId = nextStrokeId++;
         if (wallPoints.size() >= 2) {
             double minX = Double.MAX_VALUE;
             double maxX = -Double.MAX_VALUE;
@@ -1037,21 +1272,70 @@ final class FieldDemoPage {
             closedWallFrame = new double[]{minX, minY, maxX, maxY};
         }
         for (int i = 0; i + 1 < wallPoints.size(); i++) {
-            if (addWallClipped(wallPoints.get(i), wallPoints.get(i + 1))) {
+            String id = addWallClipped(wallPoints.get(i), wallPoints.get(i + 1));
+            if (id != null) {
+                wallStrokeById.put(id, strokeId);
                 saved++;
             }
         }
-        hint = saved == 0 ? "NO WALL SAVED" : "WALL " + saved + " SEGMENT(S) SAVED";
+        if (saved == 0 && !wallPoints.isEmpty()) {
+            fadingWallDraft.clear();
+            fadingWallDraft.addAll(wallPoints);
+            fadingWallDraftAlpha = 1f;
+        }
+        hint = saved == 0 ? "NO WALL SAVED" : "WALL SAVED (" + saved + " SEGMENTS)";
         if (saved > 0 && closedWallFrame != null) {
             beginFocus(closedWallFrame[0], closedWallFrame[1],
                     closedWallFrame[2], closedWallFrame[3], 1500.0);
         }
         closedWallFrame = null;
         wallPoints.clear();
+        wallPointPops.clear();
         wallMode = false;
         wallWalking = false;
         pendingWallStart = null;
         pendingWallEnd = null;
+    }
+
+    private java.util.Set<String> strokeIdsOf(String wallId) {
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        if (wallId == null) {
+            return ids;
+        }
+        Integer group = wallStrokeById.get(wallId);
+        if (group == null) {
+            ids.add(wallId);
+            return ids;
+        }
+        for (Wall w : editor.walls()) {
+            if (group.equals(wallStrokeById.get(w.id()))) {
+                ids.add(w.id());
+            }
+        }
+        if (ids.isEmpty()) {
+            ids.add(wallId);
+        }
+        return ids;
+    }
+
+    private void deleteSelectedStroke() {
+        if (selectedStrokeIds.isEmpty() && selectedWallId != null) {
+            selectedStrokeIds.addAll(strokeIdsOf(selectedWallId));
+        }
+        int deleted = 0;
+        for (Wall w : new ArrayList<>(editor.walls())) {
+            if (selectedStrokeIds.contains(w.id())) {
+                dyingWalls.add(new DyingWall(w.a(), w.b(), true));
+                editor.removeWall(w.id());
+                wallStrokeById.remove(w.id());
+                wallSelectWeights.remove(w.id());
+                deleted++;
+            }
+        }
+        selectedWallId = null;
+        selectedStrokeIds.clear();
+        clearWallPreview();
+        hint = deleted > 1 ? "WALL STROKE DELETED (" + deleted + " SEGMENTS)" : "WALL DELETED";
     }
 
     /** The shared confirmation, once there is a floor to confirm. */
@@ -1111,11 +1395,11 @@ final class FieldDemoPage {
             case KEEP_WALL, DISCARD_WALL -> keepOrDiscardWall(action == KEEP_WALL);
             case DELETE_WALL, DESELECT_WALL -> {
                 if (action == DELETE_WALL) {
-                    editor.removeWall(selectedWallId);
-                    clearWallPreview();
-                    hint = "WALL DELETED";
+                    deleteSelectedStroke();
+                } else {
+                    selectedWallId = null;
+                    selectedStrokeIds.clear();
                 }
-                selectedWallId = null;
             }
             case CONFIRM_BOUNDARY, FINISH_WALLS, CONFIRM_WALLS -> {
                 if (roomState == null) {
@@ -1170,6 +1454,7 @@ final class FieldDemoPage {
     void canvasTouchDragged(float x, float y, int pointer) {
         if (pointer != firstFinger && pointer != secondFinger) return;
         if (secondFinger >= 0) {
+            focusMoving = false;
             Vector2 moving = pointer == firstFinger ? canvasFirst : canvasSecond;
             float oldDistance = canvasFirst.dst(canvasSecond);
             canvas.pan((x - moving.x) / 2f, (moving.y - y) / 2f);
@@ -1180,6 +1465,7 @@ final class FieldDemoPage {
                         canvasY((canvasFirst.y + canvasSecond.y) / 2f), distance / oldDistance);
             }
         } else if (canvasDragged || canvasFirst.dst2(x, y) >= 144f) {
+            focusMoving = false;
             canvas.pan(x - canvasFirst.x, canvasFirst.y - y);
             canvasFirst.set(x, y);
             canvasDragged = true;
@@ -1205,52 +1491,51 @@ final class FieldDemoPage {
     }
 
     private void tapFloor(float x, float y) {
-        // a touch on a button is a button press, never a corner: the press that starts a pass
-        // would otherwise land as its first point
-        if (slotAt(worldW, x, y) >= 0) {
+        // A touch on any visible HUD card or button never drops a point on the floor.
+        if (isHudHit(worldW, x, y)) {
             return;
         }
         if (wallMode) {
             wallPoints.add(new PointMm((int) Math.round(canvas.xOf(x)),
                     (int) Math.round(canvas.yOf(canvasY(y)))));
-            hint = wallPoints.size() == 1 ? "ONE POINT - TAP ANOTHER" : "TAP ANOTHER, OR FINISH";
+            wallPointPops.add(0.05f);
+            hint = wallPoints.size() == 1
+                    ? "1 POINT SET · TAP NEXT CORNER"
+                    : wallPoints.size() + " POINTS · TAP MORE OR HOLD SAVE WALL";
             return;
         }
         if (!boundaryWalking) {
             String hit = wallAt(x, y);
             if (hit != null) {
-                if (hit.equals(selectedWallId)) {
-                    selectedWallId = null;                 // same wall again: let go
-                    hint = "";
+                if (selectedStrokeIds.contains(hit)) {
+                    selectedWallId = null;
+                    selectedStrokeIds.clear();
+                    hint = "WALL DESELECTED";
                     return;
                 }
                 selectedWallId = hit;
-                focusOnWall(hit);
-                hint = "WALL SELECTED - HOLD DELETE TO REMOVE IT";
+                selectedStrokeIds.clear();
+                selectedStrokeIds.addAll(strokeIdsOf(hit));
+                focusOnStroke(selectedStrokeIds);
+                hint = selectedStrokeIds.size() > 1
+                        ? "WHOLE WALL STROKE SELECTED (" + selectedStrokeIds.size() + " SEGS)"
+                        : "WALL SELECTED · TAP AGAIN TO DESELECT OR HOLD DELETE";
                 return;
             }
             if (selectedWallId != null) {
                 selectedWallId = null;
+                selectedStrokeIds.clear();
                 hint = "";
             }
         }
         if (!FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) return;
-        if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING
-                && FieldDrawFlow.isDrawer(drawerId(), meId())) {
-            // walls are tapped, not walked: the first tap is one end, the second is the other
-            PointMm at = new PointMm((int) Math.round(canvas.xOf(x)),
-                    (int) Math.round(canvas.yOf(canvasY(y))));
-            if (pendingWallStart == null) {
-                pendingWallStart = at;
-                hint = "TAP THE OTHER END OF THE WALL";
-            } else {
-                pendingWallEnd = at;
-                hint = "KEEP THE WALL, OR THROW IT AWAY";
-            }
-        } else if (drawingPassOpen() && manualSetup()) {
+        if (drawingPassOpen() && manualSetup()) {
             manualPen.moveTo(new PointMm((int) Math.round(canvas.xOf(x)),
                     (int) Math.round(canvas.yOf(canvasY(y)))));
             recordStep(manualPen.position(), true);
+            if (boundaryWalking && boundaryNearStart()) {
+                hint = "NEAR START BEACON · HOLD FINISH RING TO SETTLE";
+            }
         }
     }
 
@@ -1276,17 +1561,28 @@ final class FieldDemoPage {
         return Math.hypot(x - holdButtonX(), y - holdButtonY()) < 70f;
     }
 
-    /** Centres the view on one wall and zooms so that wall fills a comfortable part of screen. */
-    private void focusOnWall(String wallId) {
+    /** Centres the view on a whole wall stroke (all segments sharing the stroke group). */
+    private void focusOnStroke(java.util.Set<String> strokeIds) {
+        if (strokeIds == null || strokeIds.isEmpty()) {
+            return;
+        }
+        int minX = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        boolean found = false;
         for (Wall wall : editor.walls()) {
-            if (!wall.id().equals(wallId)) {
+            if (!strokeIds.contains(wall.id())) {
                 continue;
             }
-            beginFocus(Math.min(wall.a().xMm(), wall.b().xMm()),
-                    Math.min(wall.a().yMm(), wall.b().yMm()),
-                    Math.max(wall.a().xMm(), wall.b().xMm()),
-                    Math.max(wall.a().yMm(), wall.b().yMm()), 2500.0);
-            return;
+            found = true;
+            minX = Math.min(minX, Math.min(wall.a().xMm(), wall.b().xMm()));
+            maxX = Math.max(maxX, Math.max(wall.a().xMm(), wall.b().xMm()));
+            minY = Math.min(minY, Math.min(wall.a().yMm(), wall.b().yMm()));
+            maxY = Math.max(maxY, Math.max(wall.a().yMm(), wall.b().yMm()));
+        }
+        if (found) {
+            beginFocus(minX, minY, maxX, maxY, 2500.0);
         }
     }
 
@@ -1383,12 +1679,22 @@ final class FieldDemoPage {
             hint = "THE FLOOR NEEDS AT LEAST THREE CORNERS";
             return;
         }
-        hint = "BOUNDARY " + ring.size() + " CORNERS";
+        stashedBoundary = null;
+        stashedWalls = null;
+        stashedWallStrokes.clear();
+        stashedBoundaryAlpha = 0f;
+        hint = "BOUNDARY SETTLED · " + ring.size() + " CORNERS";
+        committedBoundary = List.copyOf(ring);
+        reclipWalls();
+        cameraInitialized = true;
+        fitCanvas = false;
+        focusOnRing(ring);
         trail.clear();
         boundaryWalking = false;
         passFinished = true;
         previewDirty = true;
-        fitCanvas = true;
+        boundaryAlpha = 0.2f;
+        boundarySettleGlow = 1f;
         // The room decides the stage from here; the page only reports what it walked.
     }
 
@@ -1467,9 +1773,13 @@ final class FieldDemoPage {
         boundaryWalking = false;
         passFinished = false;
         wallWalking = false;
+        wallMode = false;
+        wallPoints.clear();
+        wallPointPops.clear();
         pendingWallStart = null;
         pendingWallEnd = null;
         selectedWallId = null;
+        selectedStrokeIds.clear();
         pendingConfirmStage = null;
         pendingRestart = false;
         previewClearStage = null;
@@ -1500,6 +1810,28 @@ final class FieldDemoPage {
         setupControls.set(null, null, null);
         setupControls.cancel(true);
         fitCanvas = true;
+        cameraInitialized = false;
+        focusMoving = false;
+        entranceAlpha = 0f;
+        stashedBoundary = null;
+        stashedWalls = null;
+        stashedWallStrokes.clear();
+        stashedBoundaryAlpha = 0f;
+        wallStrokeById.clear();
+        wallSelectWeights.clear();
+        dyingWalls.clear();
+        fadingWallDraft.clear();
+        fadingWallDraftAlpha = 0f;
+        committedBoundary = null;
+        previewBoundaryGhost = List.of();
+        previewWallGhost = List.of();
+        previewBoundaryAlpha = 0f;
+        previewWallAlpha = 0f;
+        directiveFade.reset();
+        roleFade.reset();
+        tallyFade.reset();
+        scaleFade.reset();
+        lastTallyShown = -1;
         intentHeld = false;
         intentDrop = false;
         touchedLastFrame = false;
@@ -1574,11 +1906,24 @@ final class FieldDemoPage {
             if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
                 // A new floor is walked from scratch; last round's walls do not belong on it.
                 editor.clear();
+                wallStrokeById.clear();
+                stashedBoundary = null;
+                stashedWalls = null;
+                stashedWallStrokes.clear();
                 if (FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) startDrawingPose();
             } else if (drawStage == FieldDrawFlow.Stage.NONE && room.fieldMap() == null) {
                 editor.clear();
+                wallStrokeById.clear();
                 intentHeld = false;
                 intentDrop = false;
+            }
+            if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING || drawStage == FieldDrawFlow.Stage.READY) {
+                stashedBoundary = null;
+                stashedWalls = null;
+                stashedWallStrokes.clear();
+                if (editor.boundary().size() >= 3) {
+                    boundarySettleGlow = Math.max(boundarySettleGlow, 0.75f);
+                }
             }
             hint = FieldDrawFlow.status(drawStage, drawerId(), meId());
         }
@@ -1773,103 +2118,169 @@ final class FieldDemoPage {
 
         Gdx.gl.glEnable(GL20.GL_BLEND);
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
-        shapes.setProjectionMatrix(ui.getCamera().combined);
-        shapes.begin(ShapeRenderer.ShapeType.Filled);
-        shapes.setColor(UiTheme.BG);
-        shapes.rect(0, 0, worldW, worldH);
         if (match) {
+            shapes.setProjectionMatrix(ui.getCamera().combined);
+            shapes.begin(ShapeRenderer.ShapeType.Filled);
+            shapes.setColor(UiTheme.BG);
+            shapes.rect(0, 0, worldW, worldH);
             drawFloor(shapes);
             drawBeam(shapes);
             drawActors(shapes);
             if (selfRole == Role.THIEF || matchView) drawHold(shapes);
             drawMinimap(shapes, worldW, editor.boundary());
-        } else {
-            drawSetupFloor(shapes, ui);
-            drawGrid(shapes, worldW);
-            drawSetupSlots(shapes);
-        }
-        if (match) {
-            PageChrome.drawSurfaces(shapes, ui, spec);   // the setup screen is canvas only
-        }
-        shapes.end();
+            PageChrome.drawSurfaces(shapes, ui, spec);
+            shapes.end();
 
-        batch.setProjectionMatrix(ui.getCamera().combined);
-        batch.begin();
-        if (match) {
+            batch.setProjectionMatrix(ui.getCamera().combined);
+            batch.begin();
             PageChrome.drawText(batch, fonts, ui, spec);
             drawHoldLabel(batch, fonts);
-        } else {
-            drawSlotWords(batch, fonts);      // the slots carry the words in the setup view
-            if (hint != null && !hint.isEmpty()) {
-                UiDraw.text(batch, fonts.mono, hint, UiTheme.MARGIN,
-                        worldH - 34f, UiTheme.MUTED, 1f);
-            }
-            if (editor.boundary().size() >= 3) {
-                String tally = confirmedTally() + "/2 CONFIRMED";
-                float tw = UiDraw.width(fonts.mono, tally, 1f);
-                UiDraw.text(batch, fonts.mono, tally, worldW - UiTheme.MARGIN - tw,
-                        worldH - 34f, UiTheme.MUTED, 1f);
-            }
+            batch.end();
+            return;
         }
+
+        // Pass 1: Drafting canvas geometry (background, adaptive fading grid, floor, walls, trail)
+        shapes.setProjectionMatrix(ui.getCamera().combined);
+        shapes.begin(ShapeRenderer.ShapeType.Filled);
+        drawSetupFloor(shapes, ui);
+        shapes.end();
+
+        // Pass 2: Procedural slate grain and soft radial halos under HUD
+        batch.setProjectionMatrix(ui.getCamera().combined);
+        batch.begin();
+        PointMm activePen = manualSetup() && drawingPassOpen() && manualTrail && trail.size() > 0
+                ? manualPen.position() : setupPen;
+        boolean hasPen = activePen != null;
+        float penX = hasPen ? screenX(activePen.xMm()) : 0f;
+        float penY = hasPen ? screenY(activePen.yMm()) : 0f;
+        List<PointMm> walked = trail.trail();
+        boolean hasStart = boundaryWalking && !walked.isEmpty();
+        float startX = hasStart ? screenX(walked.get(0).xMm()) : 0f;
+        float startY = hasStart ? screenY(walked.get(0).yMm()) : 0f;
+        setupHud.drawCanvasAtmosphere(batch, worldW, worldH, entranceAlpha,
+                penX, penY, hasPen, FieldSetupTheme.BOUNDARY_INK,
+                startX, startY, hasStart, closeZoneLit, setupClock);
+        batch.end();
+
+        // Pass 3: Darkroom Drafting Slate HUD surfaces
+        shapes.setProjectionMatrix(ui.getCamera().combined);
+        shapes.begin(ShapeRenderer.ShapeType.Filled);
+        drawSetupSlots(shapes);
+        shapes.end();
+
+        // Pass 4: Crisp HUD typography
+        batch.setProjectionMatrix(ui.getCamera().combined);
+        batch.begin();
+        drawSlotWords(batch, fonts);
         batch.end();
     }
 
     void layoutCanvas(float width, float height) {
         boolean match = showMatchView();
-        if (worldW != width || matchCanvas != match) fitCanvas = true;
+        boolean sizeChanged = worldW != width || matchCanvas != match;
         worldW = width;
         worldH = height;
         matchCanvas = match;
         float canvasWidth = match ? width - MINIMAP_MAX - UiTheme.MARGIN : width;
         float canvasHeight = match ? MATCH_BAND_BOTTOM - MATCH_BAND_TOP : height;
         canvas.resize(canvasWidth, canvasHeight);
+        if (sizeChanged && (!cameraInitialized || match)) {
+            fitCanvas = true;
+        }
         if (fitCanvas) {
             List<PointMm> frame = editor.boundary();
             if (frame.size() < 2) frame = previewBoundary;
-            canvas.fit(frame.size() < 2 ? EMPTY_FRAME : frame, match ? 16f : 36f);
+            List<PointMm> target = frame.size() < 2 ? EMPTY_FRAME : frame;
+            if (!cameraInitialized || match) {
+                canvas.fit(target, match ? 16f : 110f);
+                cameraInitialized = true;
+            } else {
+                focusOnRing(target);
+            }
             fitCanvas = false;
         }
     }
 
-    /** The wall being tapped: its points so far, joined, so the player sees what they placed. */
+    /** The wall polyline currently being tapped, with clipped/overhang preview and animated nodes. */
     private void drawWallPoints(ShapeRenderer shapes) {
-        if (wallPoints.isEmpty()) {
-            return;
+        if (!wallPoints.isEmpty()) {
+            drawWallDraftPolyline(shapes, wallPoints, 1f, true);
         }
-        shapes.setColor(UiTheme.ACCENT);
-        for (int i = 0; i + 1 < wallPoints.size(); i++) {
-            PointMm a = wallPoints.get(i);
-            PointMm b = wallPoints.get(i + 1);
-            shapes.rectLine(canvas.screenX(a.xMm()), worldH - canvas.screenY(a.yMm()),
-                    canvas.screenX(b.xMm()), worldH - canvas.screenY(b.yMm()), 5f);
+        if (fadingWallDraftAlpha > 0.01f && !fadingWallDraft.isEmpty()) {
+            drawWallDraftPolyline(shapes, fadingWallDraft, fadingWallDraftAlpha, false);
         }
-        for (PointMm point : wallPoints) {
-            shapes.circle(canvas.screenX(point.xMm()), worldH - canvas.screenY(point.yMm()),
-                    8f, 20);
+    }
+
+    private void drawWallDraftPolyline(ShapeRenderer shapes, List<PointMm> pts, float alpha,
+                                       boolean animatePops) {
+        List<PointMm> ring = editor.boundary();
+        for (int i = 0; i + 1 < pts.size(); i++) {
+            PointMm a = pts.get(i);
+            PointMm b = pts.get(i + 1);
+            if (ring.size() >= 3) {
+                // Overhang outside boundary rendered softly so clipping is predictable before saving
+                shapes.setColor(FieldSetupTheme.WALL_INK.r, FieldSetupTheme.WALL_INK.g,
+                        FieldSetupTheme.WALL_INK.b, 0.24f * alpha);
+                smoothLine(shapes, a, b, 2.5f);
+                PointMm[] kept = com.lightchase.client.field.FieldWallClipper.clip(a, b, ring);
+                if (kept != null) {
+                    shapes.setColor(FieldSetupTheme.WALL_INK.r, FieldSetupTheme.WALL_INK.g,
+                            FieldSetupTheme.WALL_INK.b, 0.95f * alpha);
+                    smoothLine(shapes, kept[0], kept[1], 5.5f);
+                }
+            } else {
+                shapes.setColor(FieldSetupTheme.WALL_INK.r, FieldSetupTheme.WALL_INK.g,
+                        FieldSetupTheme.WALL_INK.b, 0.95f * alpha);
+                smoothLine(shapes, a, b, 5.5f);
+            }
+        }
+        for (int i = 0; i < pts.size(); i++) {
+            PointMm point = pts.get(i);
+            float pop = animatePops && i < wallPointPops.size() ? wallPointPops.get(i) : 1f;
+            float r = (5.5f + 2.5f * pop) * alpha;
+            shapes.setColor(FieldSetupTheme.TEXT_PRIMARY.r, FieldSetupTheme.TEXT_PRIMARY.g,
+                    FieldSetupTheme.TEXT_PRIMARY.b, 0.95f * alpha);
+            dot(shapes, point, r + 1.5f);
+            shapes.setColor(FieldSetupTheme.WALL_INK.r, FieldSetupTheme.WALL_INK.g,
+                    FieldSetupTheme.WALL_INK.b, alpha);
+            dot(shapes, point, r);
         }
     }
 
     private void drawSetupFloor(ShapeRenderer shapes, Viewport ui) {
         shapes.flush();
-        // the whole screen is the canvas now: no band, no scissors smaller than the viewport
         floorBounds.set(0f, 0f, worldW, worldH);
         ui.calculateScissors(shapes.getTransformMatrix(), floorBounds, floorScissor);
         if (!ScissorStack.pushScissors(floorScissor)) return;
         try {
-            shapes.setColor(CANVAS_BG);           // a dim grey sheet, not the near black page
+            shapes.setColor(FieldSetupTheme.SLATE_BG);
             shapes.rect(0f, 0f, worldW, worldH);
+            drawGrid(shapes, worldW);
+            drawStashedBoundary(shapes);
             drawFloor(shapes);
             drawWallPoints(shapes);
             drawWalkedTrail(shapes);
             boolean closed = drawStage != FieldDrawFlow.Stage.BOUNDARY_DRAWING;
-            shapes.setColor(1f, 1f, 1f, 0.40f);
-            drawPreviewLine(shapes, previewBoundary, closed);
-            drawPreviewLine(shapes, previewWall, false);
+            if (previewBoundaryAlpha > 0.01f) {
+                List<PointMm> shown = previewBoundary.isEmpty() ? previewBoundaryGhost : previewBoundary;
+                shapes.setColor(FieldSetupTheme.PREVIEW_GHOST.r, FieldSetupTheme.PREVIEW_GHOST.g,
+                        FieldSetupTheme.PREVIEW_GHOST.b, 0.42f * previewBoundaryAlpha);
+                drawPreviewLine(shapes, shown, closed);
+            }
+            if (previewWallAlpha > 0.01f) {
+                List<PointMm> shown = previewWall.isEmpty() ? previewWallGhost : previewWall;
+                shapes.setColor(FieldSetupTheme.PREVIEW_GHOST.r, FieldSetupTheme.PREVIEW_GHOST.g,
+                        FieldSetupTheme.PREVIEW_GHOST.b, 0.42f * previewWallAlpha);
+                drawPreviewLine(shapes, shown, false);
+            }
             PointMm pen = manualSetup() && drawingPassOpen() && manualTrail && trail.size() > 0
                     ? manualPen.position() : setupPen;
             if (pen != null) {
-                shapes.setColor(UiTheme.ACCENT);
-                dot(shapes, pen, 9f);
+                shapes.setColor(FieldSetupTheme.TEXT_PRIMARY.r, FieldSetupTheme.TEXT_PRIMARY.g,
+                        FieldSetupTheme.TEXT_PRIMARY.b, 0.9f);
+                dot(shapes, pen, 10f);
+                shapes.setColor(FieldSetupTheme.BOUNDARY_INK);
+                dot(shapes, pen, 6.5f);
             }
         } finally {
             shapes.flush();
@@ -1877,79 +2288,85 @@ final class FieldDemoPage {
         }
     }
 
-    /** The words: inside the two circles, and on the READY slab. */
+    private void prepareHudFrame(float w) {
+        FieldSetupHud.Frame f = hudFrame;
+        f.worldW = w;
+        f.worldH = worldH;
+        f.entranceAlpha = entranceAlpha;
+        f.clockSeconds = setupClock;
+        f.hasRoom = roomState != null;
+        f.isDrawer = roomState == null || FieldDrawFlow.isDrawer(drawerId(), meId());
+        f.stage = drawStage;
+        f.boundaryWalking = boundaryWalking;
+        f.boundaryNearStart = boundaryNearStart();
+        f.wallMode = wallMode;
+        f.wallSelected = selectedWallId != null;
+        f.selectedWallCount = selectedStrokeIds.size();
+        f.wallPointCount = wallPoints.size();
+
+        f.actionVis = actionVis;
+        f.wallVis = wallVis;
+        f.cancelWallVis = cancelWallVis;
+        f.confirmVis = confirmVis;
+        f.wallModeT = wallModeT;
+        f.deleteModeT = deleteModeT;
+        f.tallyRight = tallyRight;
+
+        f.actionProgress = actionHold.progress01();
+        f.wallProgress = wallHold.progress01();
+        f.cancelWallProgress = cancelWallHold.progress01();
+        f.confirmProgress = confirmHold.progress01();
+        f.stepBackWash = stepBackWash;
+
+        f.actionFlash = actionFlash;
+        f.wallFlash = wallFlash;
+        f.cancelWallFlash = cancelWallFlash;
+        f.confirmFlash = confirmFlash;
+
+        f.actionEnabled = actionSlot.enabled;
+        f.wallEnabled = wallSlot.enabled;
+        f.cancelWallEnabled = cancelWallSlot.enabled;
+        f.confirmEnabled = confirmSlot.enabled;
+
+        f.actionLabel = actionSlot.label();
+        f.actionLabelAlpha = actionSlot.alpha();
+        f.wallLabel = wallSlot.label();
+        f.wallLabelAlpha = wallSlot.alpha();
+        f.cancelWallLabel = cancelWallSlot.label();
+        f.cancelWallLabelAlpha = cancelWallSlot.alpha();
+        f.confirmLabel = confirmSlot.label();
+        f.confirmLabelAlpha = confirmSlot.alpha();
+
+        System.arraycopy(stepGlow, 0, f.stepGlow, 0, 3);
+        System.arraycopy(pipFill, 0, f.pipFill, 0, 2);
+        System.arraycopy(pipPulse, 0, f.pipPulse, 0, 2);
+
+        f.directiveFade = directiveFade;
+        f.roleFade = roleFade;
+        f.tallyFade = tallyFade;
+        f.scaleFade = scaleFade;
+        f.scaleBarPx = (float) (gridStepMm() * canvas.scale());
+    }
+
+    /** Draws all setup HUD typography through {@link FieldSetupHud}. */
     private void drawSlotWords(Batch batch, UiFonts fonts) {
-        if (wallMode) {
-            if (!wallPoints.isEmpty()) {
-                drawCircleWord(batch, fonts, 0, actionSlot.label(), actionSlot.alpha());
-            }
-            drawCircleWord(batch, fonts, 1, wallSlot.label(), wallSlot.alpha());
-            return;
-        }
-        drawCircleWord(batch, fonts, 0, actionSlot.label(),
-                actionVis * actionSlot.alpha());
-        if (wallVis > 0.02f) {
-            drawCircleWord(batch, fonts, 1, wallSlot.label(), wallVis * wallSlot.alpha());
-            if (confirmVis <= 0.02f) {
-                return;                     // nothing to confirm: the slab is not there either
-            }
-            String confirm = selectedWallId != null ? "DELETE" : "CONFIRM";
-            float confirmAlpha = confirmVis * confirmSlot.alpha();
-            float cap = UiDraw.capHeight(fonts.cta);
-            String fitted = UiDraw.fit(fonts.cta, confirm, CONFIRM_W - 24f, 1.5f);
-            float tw = UiDraw.width(fonts.cta, fitted, 1.5f);
-            batch.setColor(1f, 1f, 1f, confirmAlpha);
-            UiDraw.text(batch, fonts.cta, fitted, confirmLeft(worldW) + (CONFIRM_W - tw) / 2f,
-                    worldH - (CONFIRM_BOTTOM + CONFIRM_H) + (CONFIRM_H - cap) / 2f,
-                    Color.WHITE, 1.5f);
-            batch.setColor(Color.WHITE);
-        }
+        prepareHudFrame(worldW);
+        setupHud.drawText(batch, fonts, hudFrame);
     }
 
-    /** A label inside a circle: as many lines as the words need, each fitted to the diameter. */
-    private void drawCircleWord(Batch batch, UiFonts fonts, int index, String text, float alpha) {
-        if (text == null || text.isEmpty() || alpha <= 0.01f) {
-            return;
-        }
-        float cx = circleCx(worldW);
-        float cy = circleCy(index);
-        float maxWidth = 2f * HOLD_R - 26f;
-
-        java.util.List<String> lines = new java.util.ArrayList<>();
-        StringBuilder line = new StringBuilder();
-        for (String word : text.split(" ")) {
-            String candidate = line.length() == 0 ? word : line + " " + word;
-            if (UiDraw.width(fonts.mono, candidate, 1f) <= maxWidth || line.length() == 0) {
-                line.setLength(0);
-                line.append(candidate);
-            } else {
-                lines.add(line.toString());
-                line.setLength(0);
-                line.append(word);
-            }
-        }
-        if (line.length() > 0) {
-            lines.add(line.toString());
-        }
-
-        float cap = UiDraw.capHeight(fonts.mono);
-        float lineH = cap + 4f;
-        float top = worldH - cy - (lines.size() * lineH) / 2f + 2f;
-        for (int i = 0; i < lines.size(); i++) {
-            String shown = UiDraw.fit(fonts.mono, lines.get(i), maxWidth, 1f);
-            float tw = UiDraw.width(fonts.mono, shown, 1f);
-            batch.setColor(1f, 1f, 1f, alpha);
-            UiDraw.text(batch, fonts.mono, shown, cx - tw / 2f, top + i * lineH, Color.WHITE, 1f);
-            batch.setColor(Color.WHITE);
-        }
-    }
-
-    /** How many players have confirmed, as far as the room has told us. */
+    /** How many players have confirmed, as far as the room has told us or implied by stage. */
     private int confirmedTally() {
-        if (roomState == null || roomState.confirmedCount() == null) {
-            return 0;
+        if (roomState != null && roomState.confirmedCount() != null) {
+            return Math.max(0, Math.min(2, roomState.confirmedCount()));
         }
-        return Math.max(0, Math.min(2, roomState.confirmedCount()));
+        if (drawStage == FieldDrawFlow.Stage.READY) {
+            return 2;
+        }
+        if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
+                || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING) {
+            return 1;
+        }
+        return 0;
     }
 
     /** Grid spacing in millimetres, chosen so the lines never crowd or vanish while zooming. */
@@ -1960,12 +2377,18 @@ final class FieldDemoPage {
         return step;
     }
 
-    /** The canvas sheet: dim grey, with a finer grid and a brighter line every five steps. */
+    /**
+     * Adaptive drafting grid where odd subdivisions fade out smoothly before the step doubles,
+     * eliminating pop/snap transitions during pinch-zoom.
+     */
     private void drawGrid(ShapeRenderer shapes, float w) {
         double step = gridStepMm();
         if (step <= 0) {
             return;
         }
+        float stepPx = (float) (step * canvas.scale());
+        float oddFade = UiAnim.smooth((stepPx - 28f) / 26f);
+
         double leftMm = canvas.xOf(0f);
         double rightMm = canvas.xOf(w);
         double topMm = canvas.yOf(0f);
@@ -1975,15 +2398,32 @@ final class FieldDemoPage {
         long last = (long) Math.ceil(rightMm / step);
         for (long i = first; i <= last; i++) {
             float x = canvas.screenX(i * step);
-            shapes.setColor(i % 5 == 0 ? GRID_MAJOR : GRID_MINOR);
-            shapes.rect(x, 0f, i % 5 == 0 ? 2f : 1f, worldH);
+            boolean major = i % 5 == 0;
+            float fade = (i % 2 == 0 || major) ? 1f : oddFade;
+            if (fade <= 0.01f) continue;
+            Color c = major ? GRID_MAJOR : GRID_MINOR;
+            shapes.setColor(c.r, c.g, c.b, c.a * fade * entranceAlpha);
+            shapes.rect(x, 0f, major ? 2f : 1f, worldH);
         }
         long firstY = (long) Math.floor(bottomMm / step);
         long lastY = (long) Math.ceil(topMm / step);
         for (long i = firstY; i <= lastY; i++) {
             float y = worldH - canvas.screenY(i * step);
-            shapes.setColor(i % 5 == 0 ? GRID_MAJOR : GRID_MINOR);
-            shapes.rect(0f, y, w, i % 5 == 0 ? 2f : 1f);
+            boolean major = i % 5 == 0;
+            float fade = (i % 2 == 0 || major) ? 1f : oddFade;
+            if (fade <= 0.01f) continue;
+            Color c = major ? GRID_MAJOR : GRID_MINOR;
+            shapes.setColor(c.r, c.g, c.b, c.a * fade * entranceAlpha);
+            shapes.rect(0f, y, w, major ? 2f : 1f);
+        }
+        // Subtle world-origin crosshair
+        float ox = canvas.screenX(0);
+        float oy = worldH - canvas.screenY(0);
+        if (ox >= -20f && ox <= w + 20f && oy >= -20f && oy <= worldH + 20f) {
+            shapes.setColor(FieldSetupTheme.HAIRLINE.r, FieldSetupTheme.HAIRLINE.g,
+                    FieldSetupTheme.HAIRLINE.b, 0.7f * entranceAlpha);
+            shapes.rect(ox - 12f, oy - 0.75f, 24f, 1.5f);
+            shapes.rect(ox - 0.75f, oy - 12f, 1.5f, 24f);
         }
     }
 
@@ -2062,16 +2502,108 @@ final class FieldDemoPage {
     }
 
 
+    private void drawStashedBoundary(ShapeRenderer shapes) {
+        if (stashedBoundary == null || stashedBoundary.size() < 3 || stashedBoundaryAlpha <= 0.01f) {
+            return;
+        }
+        float a = stashedBoundaryAlpha * entranceAlpha;
+        shapes.setColor(FieldSetupTheme.BOUNDARY_INK.r, FieldSetupTheme.BOUNDARY_INK.g,
+                FieldSetupTheme.BOUNDARY_INK.b, 0.55f * a);
+        for (int i = 0; i < stashedBoundary.size(); i++) {
+            smoothLine(shapes, stashedBoundary.get(i),
+                    stashedBoundary.get((i + 1) % stashedBoundary.size()), 5f);
+        }
+    }
+
+    private void drawBoundaryInteriorFill(ShapeRenderer shapes, List<PointMm> ring, float alpha) {
+        if (ring.size() < 3 || alpha <= 0.01f) {
+            return;
+        }
+        if (triangulatedSource != ring) {
+            triangulatedSource = List.copyOf(ring);
+            float[] raw = new float[ring.size() * 2];
+            for (int i = 0; i < ring.size(); i++) {
+                raw[i * 2] = ring.get(i).xMm();
+                raw[i * 2 + 1] = ring.get(i).yMm();
+            }
+            boundaryPolyVerts = new float[ring.size() * 2];
+            boundaryPolyTris = triangulator.computeTriangles(raw);
+        }
+        if (boundaryPolyTris.size < 3) {
+            return;
+        }
+        for (int i = 0; i < ring.size(); i++) {
+            boundaryPolyVerts[i * 2] = screenX(ring.get(i).xMm());
+            boundaryPolyVerts[i * 2 + 1] = screenY(ring.get(i).yMm());
+        }
+        shapes.setColor(FieldSetupTheme.BOUNDARY_FILL.r, FieldSetupTheme.BOUNDARY_FILL.g,
+                FieldSetupTheme.BOUNDARY_FILL.b, 0.065f * alpha);
+        for (int i = 0; i + 2 < boundaryPolyTris.size; i += 3) {
+            int i0 = boundaryPolyTris.get(i) * 2;
+            int i1 = boundaryPolyTris.get(i + 1) * 2;
+            int i2 = boundaryPolyTris.get(i + 2) * 2;
+            shapes.triangle(boundaryPolyVerts[i0], boundaryPolyVerts[i0 + 1],
+                    boundaryPolyVerts[i1], boundaryPolyVerts[i1 + 1],
+                    boundaryPolyVerts[i2], boundaryPolyVerts[i2 + 1]);
+        }
+    }
+
     private void drawFloor(ShapeRenderer shapes) {
         List<PointMm> ring = editor.boundary();
-        shapes.setColor(BOUNDARY_INK);
+        float bAlpha = showMatchView() ? 1f : boundaryAlpha * entranceAlpha;
+        if (!showMatchView() && ring.size() >= 3) {
+            drawBoundaryInteriorFill(shapes, ring, bAlpha * boundaryFillAlpha);
+        }
+        if (!showMatchView() && boundarySettleGlow > 0.01f && ring.size() >= 3) {
+            float pulse = (float) Math.sin(boundarySettleGlow * Math.PI);
+            UiAnim.mix(slotInk, FieldSetupTheme.BOUNDARY_INK, FieldSetupTheme.BOUNDARY_CLOSE, 0.55f);
+            shapes.setColor(slotInk.r, slotInk.g, slotInk.b, 0.42f * pulse * entranceAlpha);
+            for (int i = 0; i < ring.size(); i++) {
+                smoothLine(shapes, ring.get(i), ring.get((i + 1) % ring.size()), 14f + 6f * (1f - boundarySettleGlow));
+            }
+        }
+        shapes.setColor(BOUNDARY_INK.r, BOUNDARY_INK.g, BOUNDARY_INK.b, bAlpha);
         for (int i = 0; i < ring.size(); i++) {
-            thickLine(shapes, ring.get(i), ring.get((i + 1) % ring.size()), 7f);
+            smoothLine(shapes, ring.get(i), ring.get((i + 1) % ring.size()), 7f);
+        }
+        if (!showMatchView() && ring.size() >= 3 && bAlpha > 0.05f) {
+            for (PointMm corner : ring) {
+                shapes.setColor(FieldSetupTheme.TEXT_PRIMARY.r, FieldSetupTheme.TEXT_PRIMARY.g,
+                        FieldSetupTheme.TEXT_PRIMARY.b, 0.85f * bAlpha);
+                dot(shapes, corner, 4.5f);
+            }
+        }
+        // Dying walls fade out smoothly instead of vanishing in one frame
+        if (!showMatchView()) {
+            for (DyingWall dw : dyingWalls) {
+                float wa = UiAnim.clamp01(dw.alpha) * entranceAlpha;
+                shapes.setColor(FieldSetupTheme.DELETE_GLOW.r, FieldSetupTheme.DELETE_GLOW.g,
+                        FieldSetupTheme.DELETE_GLOW.b, wa);
+                smoothLine(shapes, dw.a, dw.b, (dw.wasSelected ? 8f : 6f) * (0.4f + 0.6f * wa));
+            }
         }
         for (Wall wall : editor.walls()) {
-            shapes.setColor(wall.id().equals(selectedWallId) ? UiTheme.TEXT : UiTheme.ACCENT);
+            float sel = showMatchView() ? (wall.id().equals(selectedWallId) ? 1f : 0f)
+                    : wallSelectWeights.getOrDefault(wall.id(), 0f);
+            float wa = showMatchView() ? 1f : entranceAlpha;
+            if (sel > 0.02f) {
+                shapes.setColor(FieldSetupTheme.WALL_INK.r, FieldSetupTheme.WALL_INK.g,
+                        FieldSetupTheme.WALL_INK.b, 0.42f * sel * wa);
+                for (WallSegments.Piece piece : WallSegments.solid(wall)) {
+                    smoothLine(shapes, piece.a, piece.b, 14f);
+                }
+            }
+            UiAnim.mix(slotInk, FieldSetupTheme.WALL_INK, FieldSetupTheme.WALL_SELECTED, sel);
+            shapes.setColor(slotInk.r, slotInk.g, slotInk.b, wa);
+            float thickness = UiAnim.lerp(6f, 8.2f, sel);
             for (WallSegments.Piece piece : WallSegments.solid(wall)) {
-                thickLine(shapes, piece.a, piece.b, 6f);
+                smoothLine(shapes, piece.a, piece.b, thickness);
+            }
+            if (!showMatchView() && sel > 0.05f) {
+                shapes.setColor(FieldSetupTheme.WALL_SELECTED.r, FieldSetupTheme.WALL_SELECTED.g,
+                        FieldSetupTheme.WALL_SELECTED.b, sel * wa);
+                dot(shapes, wall.a(), 5.5f * sel);
+                dot(shapes, wall.b(), 5.5f * sel);
             }
         }
         if (showMatchView()) drawProps(shapes);
@@ -2145,19 +2677,43 @@ final class FieldDemoPage {
     }
 
     /** The other player's line in progress, faint and thin so it cannot be mistaken for the floor. */
-    /** The line being walked right now: the player must see what they are drawing. */
+    /** The line being walked right now: smooth trail, soft-close target beacon, and closing preview. */
     private void drawWalkedTrail(ShapeRenderer shapes) {
         java.util.List<PointMm> walked = trail.trail();
-        if (walked.size() < 2) {
+        if (walked.isEmpty()) {
             return;
         }
-        shapes.setColor(UiTheme.TEXT);
-        for (int i = 0; i + 1 < walked.size(); i++) {
-            thickLine(shapes, walked.get(i), walked.get(i + 1), 4f);
+        float a = entranceAlpha;
+        // Start point soft-close ring so player sees how close to return
+        PointMm start = walked.get(0);
+        float startX = screenX(start.xMm());
+        float startY = screenY(start.yMm());
+        float beaconRadius = (float) Math.max(18.0, Math.min(84.0, SOFT_CLOSE_MM * canvas.scale()));
+        UiAnim.mix(slotInk, FieldSetupTheme.BOUNDARY_INK, FieldSetupTheme.BOUNDARY_CLOSE, closeZoneLit);
+        shapes.setColor(slotInk.r, slotInk.g, slotInk.b, (0.10f + 0.14f * closeZoneLit) * a);
+        shapes.circle(startX, startY, beaconRadius, 36);
+        ShapeKit.ring(shapes, startX, startY, beaconRadius, 1.8f + 0.8f * closeZoneLit,
+                new Color(slotInk.r, slotInk.g, slotInk.b, (0.55f + 0.40f * closeZoneLit) * a));
+
+        if (walked.size() >= 2) {
+            shapes.setColor(FieldSetupTheme.TEXT_PRIMARY.r, FieldSetupTheme.TEXT_PRIMARY.g,
+                    FieldSetupTheme.TEXT_PRIMARY.b, 0.92f * a);
+            for (int i = 0; i + 1 < walked.size(); i++) {
+                smoothLine(shapes, walked.get(i), walked.get(i + 1), 4.5f);
+            }
+            if (closeZoneLit > 0.05f) {
+                shapes.setColor(FieldSetupTheme.BOUNDARY_CLOSE.r, FieldSetupTheme.BOUNDARY_CLOSE.g,
+                        FieldSetupTheme.BOUNDARY_CLOSE.b, 0.72f * closeZoneLit * a);
+                smoothLine(shapes, walked.get(walked.size() - 1), start, 3.5f);
+            }
         }
-        shapes.setColor(UiTheme.ACCENT);
-        dot(shapes, walked.get(0), 9f);                       // where it started
-        dot(shapes, walked.get(walked.size() - 1), 7f);       // and where we are now
+        shapes.setColor(slotInk.r, slotInk.g, slotInk.b, a);
+        dot(shapes, start, 8.5f);
+        if (walked.size() >= 2) {
+            shapes.setColor(FieldSetupTheme.BOUNDARY_INK.r, FieldSetupTheme.BOUNDARY_INK.g,
+                    FieldSetupTheme.BOUNDARY_INK.b, a);
+            dot(shapes, walked.get(walked.size() - 1), 6.5f);
+        }
     }
 
 
@@ -2166,10 +2722,10 @@ final class FieldDemoPage {
                                  List<PointMm> points, boolean closed) {
         if (points == null || points.size() < 2) return;
         for (int i = 1; i < points.size(); i++) {
-            thickLine(shapes, points.get(i - 1), points.get(i), 3f);
+            smoothLine(shapes, points.get(i - 1), points.get(i), 3f);
         }
         if (closed && points.size() >= 3) {
-            thickLine(shapes, points.get(points.size() - 1), points.get(0), 3f);
+            smoothLine(shapes, points.get(points.size() - 1), points.get(0), 3f);
         }
     }
 
@@ -2362,6 +2918,35 @@ final class FieldDemoPage {
     private void thickLine(ShapeRenderer shapes, PointMm a, PointMm b, float thickness) {
         shapes.rectLine(screenX(a.xMm()), screenY(a.yMm()), screenX(b.xMm()), screenY(b.yMm()), thickness);
     }
+
+    private void smoothLine(ShapeRenderer shapes, PointMm a, PointMm b, float thickness) {
+        float ax = screenX(a.xMm());
+        float ay = screenY(a.yMm());
+        float bx = screenX(b.xMm());
+        float by = screenY(b.yMm());
+        shapes.rectLine(ax, ay, bx, by, thickness);
+        float capR = thickness * 0.5f;
+        shapes.circle(ax, ay, capR, 12);
+        shapes.circle(bx, by, capR, 12);
+    }
+
+    // ---- package-private test seams --------------------------------------------------------
+
+    float actionVisForTest() { return actionVis; }
+    float wallVisForTest() { return wallVis; }
+    float cancelWallVisForTest() { return cancelWallVis; }
+    float confirmVisForTest() { return confirmVis; }
+    boolean wallModeForTest() { return wallMode; }
+    int selectedStrokeCountForTest() { return selectedStrokeIds.size(); }
+    int boundarySizeForTest() { return editor.boundary().size(); }
+    int wallCountForTest() { return editor.walls().size(); }
+    String actionLabelForTest() { return actionSlot.label(); }
+    String confirmLabelForTest() { return confirmSlot.label(); }
+    String directiveForTest() { return directiveFade.shown(); }
+    String tallyForTest() { return tallyFade.shown(); }
+    double cameraScaleForTest() { return canvas.scale(); }
+    boolean cameraMovingForTest() { return focusMoving; }
+    float dyingWallCountForTest() { return dyingWalls.size(); }
 
     private static void miniLine(ShapeRenderer shapes, FieldCoordinates.Fit fit, PointMm a, PointMm b,
                                  float thickness, float left, float bottom) {
