@@ -775,6 +775,10 @@ public final class LightChaseApp extends ApplicationAdapter {
         // notice line with steps the player never took.
         if ("HELLO".equals(s.action) || "JOIN_ROOM".equals(s.action) || "HEARTBEAT".equals(s.action)) return;
         quit.onControl(s.action, s.state);
+        if ("CONFIRM_FIELD_SETUP".equals(s.action)
+                && (s.state == ControlStatus.State.FAILED || s.state == ControlStatus.State.TIMED_OUT)) {
+            fieldDemo.confirmationFailed();
+        }
         // A rejected role belongs next to that role, not in the footer with the ready counter.
         if ("SELECT_ROLE".equals(s.action) && s.state == ControlStatus.State.FAILED) {
             lobby.roleNoticeText = readableError(s.errorCode);
@@ -1052,10 +1056,10 @@ public final class LightChaseApp extends ApplicationAdapter {
             case FIELD:
                 hit = UiHitTest.NONE;
                 if (room != null && fieldMode) {
-                    int quitHit = UiHitTest.match(hitGeometry, width, p.x, p.y);
-                    if (quitHit == UiHitTest.QUIT) {
-                        if (room.phase() == RoomPhase.RUNNING) hit = UiHitTest.QUIT;
-                        if (room.phase() == RoomPhase.LOBBY) hit = UiHitTest.LEAVE;
+                    if (room.phase() == RoomPhase.RUNNING) {
+                        hit = UiHitTest.match(hitGeometry, width, p.x, p.y);
+                    } else if (room.phase() == RoomPhase.LOBBY && fieldDemo.leaveAt(p.x, p.y)) {
+                        hit = UiHitTest.LEAVE;
                     }
                 }
                 break;
@@ -1513,8 +1517,8 @@ public final class LightChaseApp extends ApplicationAdapter {
                         quitX(ui.getWorldWidth()), QUIT_TOP, QUIT_W, QUIT_H);
                 break;
             case FIELD:
-                if (room != null) {
-                    String label = room.phase() == RoomPhase.RUNNING ? "QUIT MATCH" : "LEAVE ROOM";
+                if (room != null && room.phase() == RoomPhase.RUNNING) {
+                    String label = "QUIT MATCH";
                     float left = quitX(ui.getWorldWidth()) + (QUIT_W - UiDraw.width(fonts.cta, label, 1f)) / 2f;
                     UiDraw.text(batch, fonts.cta, label, left,
                             QUIT_TOP + (QUIT_H - UiDraw.capHeight(fonts.cta)) / 2f, UiTheme.TEXT, 1f);
@@ -1536,7 +1540,8 @@ public final class LightChaseApp extends ApplicationAdapter {
             scratchColor.a = message.alpha();
             String line = isError ? "ERROR  " + message.shown() : message.shown();
             UiDraw.text(batch, fonts.mono, UiDraw.fit(fonts.mono, line, msgWidth, 1.5f),
-                    msgMargin, 720f - 60f - UiDraw.capHeight(fonts.mono), scratchColor, 1.5f);
+                    msgMargin, UiTheme.H - (page == Page.FIELD && !fieldDemo.showMatchView() ? 134f : 60f)
+                            - UiDraw.capHeight(fonts.mono), scratchColor, 1.5f);
         }
 
         // The cover goes last, on top of everything including the notice line: nothing may show
@@ -1546,7 +1551,7 @@ public final class LightChaseApp extends ApplicationAdapter {
             scratchColor.set(COVER);
             scratchColor.a = cover;
             uiRound.rect(batch, scratchColor, 0f, 0f,
-                    ui.getWorldWidth(), UiTheme.H);
+                    ui.getWorldWidth(), ui.getWorldHeight());
         }
         batch.end();
     }

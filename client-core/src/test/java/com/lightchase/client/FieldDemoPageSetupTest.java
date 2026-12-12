@@ -17,8 +17,7 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class FieldDemoPageSetupTest {
-    // The drawing buttons are rings in the top right; CONFIRM is the V1 slab bottom right.
-    // boundary is the left circle, walls the right one, both on the top row
+    // Probe inside both tool keys and the separate bottom-right confirmation.
     private static final float BOUNDARY_SLOT = 124f;
     private static final float BOUNDARY_Y = 598f;
     private static final float WALL_SLOT = 1156f;
@@ -136,6 +135,84 @@ public class FieldDemoPageSetupTest {
         touch(page, 550, 270);
         frame(page, 550, 270, false, false);
         assertEquals(5, page.takePreviewToSend(1000, 1).trail().size());
+    }
+
+    @Test
+    public void cancelledRedrawRestoresThePeerPreviewAndTapConfirmsOnce() {
+        FieldDemoPage page = withBoundary();
+        var before = page.takePreviewToSend(1000, 1);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        assertTrue(page.takePreviewToSend(1200, 1).trail().isEmpty());
+        tap(page, 400, 350);
+        hold(page, WALL_SLOT, WALL_Y, 22); // Cancel
+        assertEquals(before, page.takePreviewToSend(1500, 1));
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(FieldPreviewStage.BOUNDARY, page.takeConfirmStage().stage());
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertNull(page.takeConfirmStage());
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_CONFIRMING), "host");
+        assertEquals(1, page.confirmedTally());
+    }
+
+    @Test
+    public void discardThenSelectDeselectAndRemoveAnEntirePolyline() {
+        FieldDemoPage page = withBoundary();
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        tap(page, 580, 320);
+        tap(page, 660, 320);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22); // discard
+        assertTrue(page.takePreviewToSend(1500, 2).trail().isEmpty());
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        tap(page, 580, 320);
+        tap(page, 660, 320);
+        tap(page, 660, 410);
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        assertEquals(3, page.takePreviewToSend(1700, 2).trail().size());
+        tap(page, 600, 320);
+        // During its fade-out Confirm must neither submit nor pass a tap to the canvas.
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertNull(page.takeConfirmStage());
+        tap(page, 600, 320);
+        settle(page);
+        tap(page, 660, 400);
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        assertTrue(page.takePreviewToSend(1900, 2).trail().isEmpty());
+        page.updateNetworkSetup(room(3, FieldSetupStage.READY), "host");
+        assertTrue(page.takeSubmitRequest().draft.walls().isEmpty());
+        assertEquals(2, page.confirmedTally());
+    }
+
+    @Test
+    public void changingALabelMidFadeNeverSwapsVisibleText() {
+        FieldSetupControls.Fade<String> fade = new FieldSetupControls.Fade<>();
+        for (int i = 0; i < 20; i++) fade.tick("A", .016f);
+        for (int i = 0; i < 30; i++) {
+            String previous = fade.shown();
+            float alpha = fade.alpha();
+            fade.tick(i < 4 ? "B" : "C", .016f);
+            if (!previous.equals(fade.shown())) assertEquals(0f, fade.alpha(), 0f);
+            assertTrue(Math.abs(fade.alpha() - alpha) < .18f);
+        }
+        assertEquals("C", fade.shown());
+    }
+
+    private static FieldDemoPage withBoundary() {
+        FieldDemoPage page = new FieldDemoPage();
+        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        tap(page, 350, 200);
+        tap(page, 930, 200);
+        tap(page, 930, 520);
+        tap(page, 350, 520);
+        tap(page, 350, 200);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        return page;
+    }
+
+    private static void settle(FieldDemoPage page) {
+        for (int i = 0; i < 10; i++) frame(page, 0, 0, false, false);
     }
 
     private static void hold(FieldDemoPage page, float x, float y, int frames) {
