@@ -31,6 +31,10 @@ final class UiFonts {
     final BitmapFont mono;
     /** Emphasis (ready state, current player). */
     final BitmapFont monoBold;
+    /** 23px: the step between the body size and the middle one, for longer circle words. */
+    final BitmapFont monoSmall;
+    /** Between the 19px body and the 32px button label: circle words that need a middle step. */
+    final BitmapFont monoMid;
     /** Button labels. */
     final BitmapFont monoBig;
     /** The primary action: bigger than the labels, still under the role names. */
@@ -41,17 +45,20 @@ final class UiFonts {
     private final BitmapFont[] all;
 
     private UiFonts(BitmapFont display, BitmapFont displayMid, BitmapFont displaySmall,
-                    BitmapFont mono, BitmapFont monoBold, BitmapFont monoBig, BitmapFont cta,
-                    BitmapFont huge) {
+                    BitmapFont mono, BitmapFont monoSmall, BitmapFont monoMid, BitmapFont monoBold,
+                    BitmapFont monoBig, BitmapFont cta, BitmapFont huge) {
         this.display = display;
         this.displayMid = displayMid;
         this.displaySmall = displaySmall;
         this.mono = mono;
+        this.monoSmall = monoSmall;
+        this.monoMid = monoMid;
         this.monoBold = monoBold;
         this.monoBig = monoBig;
         this.cta = cta;
         this.huge = huge;
-        this.all = new BitmapFont[]{display, displayMid, displaySmall, mono, monoBold, monoBig, cta, huge};
+        this.all = new BitmapFont[]{display, displayMid, displaySmall, mono, monoSmall, monoMid, monoBold,
+                monoBig, cta, huge};
     }
 
     static UiFonts load() {
@@ -60,10 +67,12 @@ final class UiFonts {
             BitmapFont mid = generate(UiTheme.SIZE_ROLE);
             BitmapFont small = generate(UiTheme.SIZE_ROOM);
             BitmapFont body = generate(UiTheme.SIZE_BODY);
+            BitmapFont bodySmall = generate(23);
+            BitmapFont bodyMid = generate(26);
             BitmapFont bodyBig = generate(UiTheme.SIZE_CTA);
             BitmapFont huge = generate(UiTheme.SIZE_HUGE);
             Gdx.app.log("ui", "fonts: nunito sans semibold, 7 sizes");
-            return new UiFonts(display, mid, small, body, bodyBig, bodyBig, bodyBig, huge);
+            return new UiFonts(display, mid, small, body, bodySmall, bodyMid, bodyBig, bodyBig, bodyBig, huge);
         } catch (Throwable t) {
             Gdx.app.error("ui", "freetype unavailable, falling back to the built-in font", t);
             BitmapFont base = new BitmapFont();
@@ -71,7 +80,7 @@ final class UiFonts {
             scaled.getData().setScale(2.6f);
             BitmapFont scaledSmall = new BitmapFont();
             scaledSmall.getData().setScale(1.9f);
-            return new UiFonts(scaled, scaledSmall, base, base, base, base, base, scaled);
+            return new UiFonts(scaled, scaledSmall, base, base, base, base, base, base, base, scaled);
         }
     }
 

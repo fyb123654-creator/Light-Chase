@@ -55,6 +55,9 @@ final class ConnectView {
         float bottomShift;
         /** "V1 CLASSIC" or "V3 FIELD". */
         String game;
+        /** The label being faded out, and 0..1 how far the new one has taken over. */
+        String gamePrev = "";
+        float gameFade = 1f;
     }
 
     static void draw(PageContext ctx, Frame f) {
@@ -75,8 +78,28 @@ final class ConnectView {
         ctx.widgets.chip(m + f.chipW + f.gap, f.chipTop, f.chipW, f.chipH, "PORT", f.port, chips[1]);
         ctx.widgets.chip(m + 2f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "ROOM",
                 f.room, chips[2]);
-        ctx.widgets.chip(m + 3f * (f.chipW + f.gap), f.chipTop, f.chipW, f.chipH, "GAME",
-                f.game, 0f);
+        float modeX = m + 3f * (f.chipW + f.gap);
+        if (f.gameFade >= 0.99f || f.gamePrev == null || f.gamePrev.isEmpty()) {
+            ctx.widgets.chip(modeX, f.chipTop, f.chipW, f.chipH, "GAME", f.game, 0f);
+        } else {
+            // both labels ride the same chip for a moment: old fades out, new fades in
+            ctx.widgets.chip(modeX, f.chipTop, f.chipW, f.chipH, "GAME", "", 0f);
+            float hLabel = UiDraw.capHeight(ctx.fonts.mono);
+            float hValue = UiDraw.capHeight(ctx.fonts.displaySmall);
+            float pad = (f.chipH - hLabel - hValue) / 3f;
+            float valueTop = f.chipTop + 2f * pad + hLabel;
+            float cx = modeX + f.chipW / 2f;
+            Color fadingOut = new Color(UiTheme.ON_LIGHT.r, UiTheme.ON_LIGHT.g,
+                    UiTheme.ON_LIGHT.b, 1f - f.gameFade);
+            Color fadingIn = new Color(UiTheme.ON_LIGHT.r, UiTheme.ON_LIGHT.g,
+                    UiTheme.ON_LIGHT.b, f.gameFade);
+            float wOut = UiDraw.width(ctx.fonts.displaySmall, f.gamePrev, 0.4f);
+            float wIn = UiDraw.width(ctx.fonts.displaySmall, f.game, 0.4f);
+            UiDraw.text(ctx.batch, ctx.fonts.displaySmall, f.gamePrev, cx - wOut / 2f, valueTop,
+                    fadingOut, 0.4f);
+            UiDraw.text(ctx.batch, ctx.fonts.displaySmall, f.game, cx - wIn / 2f, valueTop,
+                    fadingIn, 0.4f);
+        }
 
         ctx.widgets.primaryButton(f.joinX, f.actionTop, f.ctaW, f.ctaH, f.offline ? "DEMO" : "JOIN", true,
                 f.wash.apply(0));

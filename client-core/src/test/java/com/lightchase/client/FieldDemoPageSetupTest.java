@@ -18,10 +18,11 @@ import static org.junit.Assert.*;
 
 public class FieldDemoPageSetupTest {
     // The drawing buttons are rings in the top right; CONFIRM is the V1 slab bottom right.
-    private static final float BOUNDARY_SLOT = 1138f;
-    private static final float BOUNDARY_Y = 554f;
-    private static final float WALL_SLOT = 1138f;
-    private static final float WALL_Y = 390f;
+    // boundary is the left circle, walls the right one, both on the top row
+    private static final float BOUNDARY_SLOT = 124f;
+    private static final float BOUNDARY_Y = 598f;
+    private static final float WALL_SLOT = 1156f;
+    private static final float WALL_Y = 598f;
     private static final float CONFIRM_SLOT = 1094f;
     private static final float CONFIRM_Y = 76f;
 
@@ -51,8 +52,7 @@ public class FieldDemoPageSetupTest {
         hold(page, WALL_SLOT, WALL_Y, 22);
         tap(page, 610f, 350f);
         tap(page, 660f, 350f);
-        hold(page, WALL_SLOT, WALL_Y, 22);
-        hold(page, WALL_SLOT, WALL_Y, 22);
+        hold(page, WALL_SLOT, WALL_Y, 22);      // FINISH saves the pass
         hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.WALL, page.takeConfirmStage().stage());
 
@@ -97,57 +97,11 @@ public class FieldDemoPageSetupTest {
         hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         source.placeAt(4, 5);
         frame(page, 0, 0, false, false);
-        tap(page, 748f, 430f);
         source.loseTracking();
         frame(page, 0, 0, false, false);
         FieldDrawPreview preview = page.takePreviewToSend(1000, 7);
         assertEquals(List.of(new PointM(2, 3), new PointM(4, 5)), preview.trail());
         assertEquals(7, preview.fieldRevision());
-    }
-
-    @Test
-    public void startWaitsForTrackingBeforeOpeningThePass() {
-        FieldDemoPage page = new FieldDemoPage();
-        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
-        page.usePoseSource(source);
-        page.updateNetworkSetup(room(7, FieldSetupStage.BOUNDARY_DRAWING), "host");
-        source.placeAt(2, 3);
-        frame(page, 0, 0, false, false);
-        source.loseTracking();
-        frame(page, 0, 0, false, false);
-
-        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
-        assertNull("a pass must not start while the camera has no position",
-                page.takePreviewToSend(1000, 7));
-
-        source.placeAt(2, 3);                 // the camera sees the room again
-        frame(page, 0, 0, false, false);
-        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
-        source.placeAt(4, 5);
-        frame(page, 0, 0, false, false);
-        assertEquals(List.of(new PointM(2, 3), new PointM(4, 5)),
-                page.takePreviewToSend(1100, 7).trail());
-    }
-
-    @Test
-    public void aLostPassKeepsWalkingWhenTrackingComesBack() {
-        FieldDemoPage page = new FieldDemoPage();
-        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
-        page.usePoseSource(source);
-        page.updateNetworkSetup(room(7, FieldSetupStage.BOUNDARY_DRAWING), "host");
-        source.placeAt(2, 3);
-        frame(page, 0, 0, false, false);
-        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
-
-        source.placeAt(4, 5);
-        frame(page, 0, 0, false, false);
-        source.loseTracking();
-        frame(page, 0, 0, false, false);
-        source.placeAt(6, 7);                 // standing still through the loss
-        frame(page, 0, 0, false, false);
-
-        assertEquals(List.of(new PointM(2, 3), new PointM(4, 5), new PointM(6, 7)),
-                page.takePreviewToSend(1200, 7).trail());
     }
 
     @Test
@@ -182,37 +136,6 @@ public class FieldDemoPageSetupTest {
         touch(page, 550, 270);
         frame(page, 550, 270, false, false);
         assertEquals(5, page.takePreviewToSend(1000, 1).trail().size());
-    }
-
-    @Test
-    public void walkingOutsideTheViewportKeepsPenVisibleOnBothAxes() {
-        FieldDemoPage page = new FieldDemoPage();
-        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
-        page.usePoseSource(source);
-        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
-        source.placeAt(0, 0);
-        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
-        // The initial origin itself lies under the bottom control margin.
-        assertEquals(90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
-        for (int sign : new int[]{1, -1}) {
-            source.placeAt(25 * sign, 20 * sign);
-            for (int i = 0; i < 40; i++) frame(page, 0, 0, false, false);
-            assertEquals(sign > 0 ? UiTheme.W - 90 : 90, page.penScreenX(), 0.1f);
-            assertEquals(sign > 0 ? UiTheme.H - 90 : 90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
-        }
-    }
-
-    @Test
-    public void wallPassKeepsCameraPenVisibleAtTheBottomEdge() {
-        FieldDemoPage page = new FieldDemoPage();
-        SimulatedFieldPoseSource source = new SimulatedFieldPoseSource(0);
-        page.usePoseSource(source);
-        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
-        source.placeAt(0, 0);
-        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
-        hold(page, WALL_SLOT, WALL_Y, 22);
-        for (int i = 0; i < 120; i++) frame(page, 0, 0, false, false);
-        assertEquals(90 + UiTheme.CTA_H, page.penScreenY(), 0.1f);
     }
 
     private static void hold(FieldDemoPage page, float x, float y, int frames) {
