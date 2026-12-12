@@ -23,11 +23,11 @@
 
 | 元素 | 几何与状态 |
 |---|---|
-| 左右工具 | x=40 / 1000，y=94，240×90，圆角 16，无外描边，底影 6。长按 900 ms，按下下移 5，底部 206×4 显示进度。不可用时向海蓝混合 58%，离开热区或多指即撤销。 |
-| 左键 | Start / Redraw / Finish 用琥珀色。至少四个样本且距起点不超过 1.5 m 才开放 Finish。放墙时变为 Discard，选中时变为轻触 Deselect。 |
+| 左右工具 | x=40 / 1000，y=94，240×90，圆角 16，无外描边，底影 6。编辑操作长按 900 ms，切换阶段轻触。按下下移 5，底部 206×4 显示进度。不可用时向海蓝混合 58%，离开热区或多指即撤销。 |
+| 左键 | Start / Redraw / Finish 用琥珀色。至少四个样本且距起点不超过 1.5 m 才开放 Finish。Walls 空闲时轻触左箭头 Boundary 回退并保留原图，放墙时变为 Discard，选中墙时隐藏。 |
 | 右键 | 画边界时为 Cancel。放墙阶段依次提供 Add wall、Save wall，至少两点才能保存。选中整笔后变为珊瑚红 Delete。 |
-| 画布 | 边界 6、方钉 14，内部填充 9.5%。墙体 8、选中 11，距线 40 内选最近一段。草稿 4，起点环半径 17。网格以米为基准按二次幂缩放，每五格加重。 |
-| Confirm | x=1002，y=606，238×82，圆角 16，无描边。按下立即提交，等待回执时收起。计数与按钮共同横移 270。 |
+| 画布 | 边界 6、方钉 14，内部填充 9.5%。墙体 8、选中 11，距线 40 内选最近一段。草稿 4，起点环半径 17，进入闭合范围后 180 ms 内转绿，离开恢复琥珀色。网格以米为基准按二次幂缩放，每五格加重。 |
+| 右下阶段键 | x=1002，y=606，238×82，圆角 16，无描边。边界完成后显示青色砖墙图标与 Walls。墙体阶段用绿色 Confirm 确认，等待同伴期间由红色 Cancel 撤回。计数与按钮共同横移 270。 |
 | Leave room | 联机时右上 188×64，x=1052，y=10。文字和箭头无底板，轻触离开，沿用全局退场遮罩。 |
 
 ## 色板与字阶
@@ -52,7 +52,7 @@ RGB 均为 0–1 浮点数。阴影、选中和淡入使用表内色彩混合或
 | 32 | 操作、阶段主句、确认数 |
 | 26 | FIELD PLAN |
 | 23 | 阶段名、下一步、离开 |
-| 19 | 步骤数字、HOLD、CONFIRMED |
+| 19 | 步骤数字、CONFIRMED |
 
 ## 动效
 
@@ -69,7 +69,7 @@ RGB 均为 0–1 浮点数。阴影、选中和淡入使用表内色彩混合或
 
 ## 六态与模拟器渲染
 
-下图取自 Android 模拟器 F1 本地编辑器，未连接房间。联机时每一轮均须绘制者先确认、同伴再确认，等待期间只可查看。服务端明确给出人数时优先采用该值，否则按阶段换算。
+下图取自 Android 模拟器 F1 本地编辑器，未连接房间。联机时同一人完成边界和墙体，再由两人确认整张图。编辑阶段的切换不计票。服务端明确给出人数时优先采用该值，否则按阶段换算。
 
 ### 初始
 
@@ -87,21 +87,25 @@ RGB 均为 0–1 浮点数。阴影、选中和淡入使用表内色彩混合或
 [Finish]   o---+---+    [Cancel]
 ```
 
-回到起点附近后 Finish 亮起，取消重画会恢复旧图。
+回到起点附近后起点环转绿、Finish 亮起，取消重画会恢复旧图。
 
 ![画边界中](shots/field-trace.png)
 
 ### 边界完成
 
 ```text
-[Redraw]   +-------+    [Confirm]
+[Redraw]   +-------+    [Walls]
 ```
 
-Boundary set 表示已落定，确认后等待同伴。
+Boundary set 表示已落定，轻触右下角的 Walls 继续。
 
 ![边界完成](shots/field-boundary.png)
 
 ### 放墙中
+
+空闲时轻触左上角 Boundary 可退回边界，只有重画成功后才清空旧墙。
+
+![墙体阶段](shots/field-walls.png)
 
 ```text
 [Discard]  | o--o  |  [Save wall]
@@ -114,24 +118,27 @@ Boundary set 表示已落定，确认后等待同伴。
 ### 选中墙
 
 ```text
-[Deselect] | O==O  |    [Delete]
+           | O==O  |    [Delete]
 ```
 
-原位再点取消选择，长按删除整笔。
+点击空白或再点同一笔取消选择，长按 Delete 删除整笔。
 
 ![选中墙](shots/field-selected.png)
 
-### 已确认
+### 等待同伴确认
 
 ```text
- Ready     +-------+   2/2 CONFIRMED
+ Ready     +-------+   1/2   [Cancel]
 ```
 
-两票到齐，联机由房主发布地图。
+绘制者轻触 Cancel 撤回确认，返回 Walls。同伴在 Ready 轻触 Confirm 后两票到齐，由房主发布地图。本地预览只模拟绘制者的 1 票。
 
 ![已确认](shots/field-ready.png)
 
 ## 实现与风险
+
+- 联机请使用本分支配套服务端。RESTART_FIELD_DRAW 新增可选请求格式，使用 fieldRevision 校验版本，targetStage 取 BOUNDARY 或 WALL。仅绘制者可以切换编辑阶段。原有无参重启与共享地图接口保留。
+- ShapeKit.rounded 以矩形与互不重叠的四分之一圆拼合，半透明过渡不会叠出角落的圆形。
 
 - FieldDemoPage.setupInput、refreshSetupControls 和 runSetupAction 接替 runSlots，复用原来的采样、裁剪和服务端阶段。FieldSetupControls 统一热区、单次触发与长按进度。
 - FieldBoard.draw、drawWords、key 和 grid 接替 drawSlots、drawSlotWords、drawActionCircle、drawReadySlab 和准备页的 drawGrid。FieldInk.sync、tick、draw 接管准备页 drawFloor。比赛保留原渲染路径。LightChaseApp 分离离开房间和放墙热区，并在确认失败后恢复操作。

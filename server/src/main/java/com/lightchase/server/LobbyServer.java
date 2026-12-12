@@ -679,6 +679,40 @@ public final class LobbyServer extends WebSocketServer {
             reject(connection, session, message, "INVALID_PHASE", "Field setup can only be restarted in LOBBY", false);
             return;
         }
+        if (message.body.has("targetStage")) {
+            // Tool navigation belongs to the drawer. It never counts as a peer vote.
+            if (!checkFieldRevision(connection, session, message, room, "fieldRevision")) return;
+            boolean back = "BOUNDARY".equals(WireCodec.string(message.body, "targetStage"));
+            boolean allowed = switch (room.setupStage) {
+                case BOUNDARY_DRAWING, BOUNDARY_REVIEW -> !back;
+                case WALL_DRAWING, WALL_REVIEW -> back;
+                case WALL_CONFIRMING, READY -> !back;
+                default -> false;
+            };
+            if (!allowed || room.sharedSetup != null || room.fieldMap != null || room.members.size() != 2
+                    || !session.playerId.equals(room.setupDrawerId)) {
+                reject(connection, session, message, "INVALID_STAGE", "Cannot change editing stage", false);
+                return;
+            }
+            // Flush the final outline before the revision changes, even if a live preview was lost.
+            FieldDrawPreview preview = room.latestDrawPreview;
+            if (!back && preview != null && preview.stage() == FieldPreviewStage.BOUNDARY
+                    && preview.fieldRevision() == room.fieldRevision) {
+                for (WebSocket peer : room.members) {
+                    Session viewer = sessions.get(peer);
+                    if (peer != connection && viewer != null) {
+                        sendReliable(peer, viewer, "FIELD_DRAW_PREVIEW", null, null, preview);
+                    }
+                }
+            }
+            room.latestDrawPreview = null;
+            room.setupStage = back ? FieldSetupStage.BOUNDARY_DRAWING : FieldSetupStage.WALL_DRAWING;
+            room.fieldRevision++;
+            room.revision++;
+            ack(connection, session, message);
+            broadcastRoom(session.roomId);
+            return;
+        }
         if (room.sharedSetup != null) {
             if (!message.body.has("baseFieldRevision")
                     || !session.playerId.equals(room.sharedSetup.boundaryDrawerId())) {

@@ -12,6 +12,7 @@ import com.lightchase.contracts.RoomPhase;
 import com.lightchase.contracts.SessionInfo;
 import com.lightchase.contracts.field.ConfirmFieldSetup;
 import com.lightchase.contracts.field.FieldDrawPreview;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldIntentBody;
 import com.lightchase.contracts.field.FieldIntentFrame;
 import com.lightchase.contracts.field.FieldMapDraft;
@@ -603,6 +604,11 @@ public final class WebSocketClientGateway implements GameGateway {
     @Override
     public synchronized void confirmFieldSetup(long fieldRevision, boolean confirmed) {
         sendControl("CONFIRM_FIELD_SETUP", map("fieldRevision", fieldRevision, "confirmed", confirmed), null);
+    }
+
+    @Override
+    public synchronized void editFieldStage(long revision, FieldPreviewStage target) {
+        sendControl("RESTART_FIELD_DRAW", map("fieldRevision", revision, "targetStage", target.name()), null);
     }
 
     @Override

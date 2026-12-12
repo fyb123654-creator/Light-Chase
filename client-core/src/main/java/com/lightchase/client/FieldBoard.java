@@ -19,7 +19,7 @@ final class FieldBoard {
     static final Color PAPER = new Color(.94f, .97f, 1, 1);
     static final Color AMBER = new Color(1, .716f, .265f, 1);
     static final Color CYAN = new Color(.24f, .835f, .971f, 1);
-    private static final Color GREEN = new Color(.42f, .94f, .659f, 1);
+    static final Color GREEN = new Color(.42f, .94f, .659f, 1);
     private static final Color RED = new Color(1, .45f, .405f, 1);
     private static final Color STEEL = new Color(.65f, .76f, .86f, 1);
     private static final Color SEA = new Color(.079f, .162f, .235f, 1);
@@ -36,7 +36,7 @@ final class FieldBoard {
     private double level;
 
     void tick(float dt, int stage, boolean online, boolean empty, int count, String name,
-              String message, double scale, PointMm pen) {
+              String message, double scale, PointMm pen, boolean closeable) {
         arrival = move(arrival, true, dt / .38f);
         intro = move(intro, empty, dt / .32f);
         leave = move(leave, online, dt / .24f);
@@ -52,7 +52,7 @@ final class FieldBoard {
                 : "Finding the floor".equals(name) ? "Point the camera at the floor"
                 : "Hold Start to trace the room", dt);
         level = Math.log(65 / (1000 * scale)) / Math.log(2);
-        ink.tick(dt, pen);
+        ink.tick(dt, pen, closeable);
     }
 
     private Color tint(Color base, float a) {
@@ -94,7 +94,8 @@ final class FieldBoard {
             s.circle(x, y, 18, 36);
             if (i > 0) {
                 s.setColor(tint(STEEL, .38f * a));
-                s.rect(x - 47, y, 20, 2);
+                float length = i == 2 ? 65 : 20;
+                s.rect(x - 27 - length, y, length, 2);
             }
         }
         if (leave > 0) {
@@ -192,9 +193,9 @@ final class FieldBoard {
     private Color accent(Action action) {
         return switch (action) {
             case CONFIRM -> GREEN;
-            case DELETE -> RED;
-            case ADD_WALL, SAVE_WALL -> CYAN;
-            case DISCARD, CANCEL, DESELECT -> STEEL;
+            case DELETE, UNREADY -> RED;
+            case ADD_WALL, SAVE_WALL, WALLS -> CYAN;
+            case DISCARD, CANCEL -> STEEL;
             default -> AMBER;
         };
     }
@@ -218,7 +219,26 @@ final class FieldBoard {
             s.rect(r.x + 17, y + 8, (r.width - 34) * key.fill, 4);
         }
         switch (action) {
-            case CANCEL, DISCARD, DESELECT -> {
+            case BOUNDARY -> {
+                s.rectLine(cx - 16, cy, cx + 15, cy, 4);
+                s.rectLine(cx - 16, cy, cx - 3, cy + 13, 4);
+                s.rectLine(cx - 16, cy, cx - 3, cy - 13, 4);
+            }
+            case WALLS -> {
+                // Running bond with negative-space mortar.
+                for (int row = 0; row < 3; row++) {
+                    float by = cy - 14 + row * 10;
+                    if (row == 1) {
+                        s.rect(cx - 18, by, 7, 8);
+                        s.rect(cx - 9, by, 18, 8);
+                        s.rect(cx + 11, by, 7, 8);
+                    } else {
+                        s.rect(cx - 18, by, 17, 8);
+                        s.rect(cx + 1, by, 17, 8);
+                    }
+                }
+            }
+            case CANCEL, DISCARD, UNREADY -> {
                 s.rectLine(cx - 12, cy - 12, cx + 12, cy + 12, 5);
                 s.rectLine(cx - 12, cy + 12, cx + 12, cy - 12, 5);
             }
@@ -274,8 +294,7 @@ final class FieldBoard {
         if (action == null) return;
         float x = key.bounds.x + 79, y = key.bounds.y + key.bounds.height / 2 - 5 * key.press;
         float a = key.face.alpha() * page;
-        if (!action.tap()) label(b, f.mono, "HOLD", x, y + 19, NIGHT, .77f * a);
-        label(b, f.monoBig, action.label, x, action.tap() ? y : y - 10, NIGHT, a);
+        label(b, f.monoBig, action.label, x, action.tap() ? y : y + 2, NIGHT, a);
     }
 
     private void label(Batch batch, BitmapFont font, String text, float x, float y, Color color, float alpha) {

@@ -41,7 +41,8 @@ public class FieldDemoPageSetupTest {
         hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 21);
         assertNull(page.takeConfirmStage());
         hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
-        assertEquals(FieldPreviewStage.BOUNDARY, page.takeConfirmStage().stage());
+        assertNull(page.takeConfirmStage());
+        assertEquals(FieldPreviewStage.WALL, page.takeEditStage());
         assertEquals(4, page.takePreviewToSend(1000, 1).trail().size());
 
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_CONFIRMING), "host");
@@ -74,9 +75,10 @@ public class FieldDemoPageSetupTest {
         hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertNull(page.takePreviewToSend(1000, 1));
         assertNull(page.takeConfirmStage());
-        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_CONFIRMING), "peer");
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "peer");
         hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
-        assertEquals(FieldPreviewStage.BOUNDARY, page.takeConfirmStage().stage());
+        assertNull(page.takeConfirmStage());
+        assertNull(page.takeEditStage());
         page.updateNetworkSetup(room(2, FieldSetupStage.WALL_CONFIRMING), "peer");
         hold(page, CONFIRM_SLOT, CONFIRM_Y, 22);
         assertEquals(FieldPreviewStage.WALL, page.takeConfirmStage().stage());
@@ -138,7 +140,7 @@ public class FieldDemoPageSetupTest {
     }
 
     @Test
-    public void cancelledRedrawRestoresThePeerPreviewAndTapConfirmsOnce() {
+    public void cancelledRedrawRestoresThePeerPreviewAndWallsDoesNotVote() {
         FieldDemoPage page = withBoundary();
         var before = page.takePreviewToSend(1000, 1);
         hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
@@ -148,11 +150,13 @@ public class FieldDemoPageSetupTest {
         assertEquals(before, page.takePreviewToSend(1500, 1));
         settle(page);
         tap(page, CONFIRM_SLOT, CONFIRM_Y);
-        assertEquals(FieldPreviewStage.BOUNDARY, page.takeConfirmStage().stage());
+        assertNull(page.takeConfirmStage());
+        assertEquals(FieldPreviewStage.WALL, page.takeEditStage());
         tap(page, CONFIRM_SLOT, CONFIRM_Y);
         assertNull(page.takeConfirmStage());
-        page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_CONFIRMING), "host");
-        assertEquals(1, page.confirmedTally());
+        assertNull(page.takeEditStage());
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
+        assertEquals(0, page.confirmedTally());
     }
 
     @Test
@@ -198,9 +202,70 @@ public class FieldDemoPageSetupTest {
         assertEquals("C", fade.shown());
     }
 
+    @Test
+    public void editStagesAndWithdrawVoteWithoutLosingSavedWalls() {
+        FieldDemoPage page = withBoundary();
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(FieldPreviewStage.WALL, page.takeEditStage());
+        page.updateNetworkSetup(room(2, FieldSetupStage.WALL_DRAWING), "host");
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        tap(page, 590, 330);
+        tap(page, 700, 330);
+        hold(page, WALL_SLOT, WALL_Y, 22);
+        var saved = page.takePreviewToSend(1800, 2).trail();
+        assertEquals(2, saved.size());
+        settle(page);
+        tap(page, BOUNDARY_SLOT, BOUNDARY_Y);
+        assertEquals(FieldPreviewStage.BOUNDARY, page.takeEditStage());
+        page.updateNetworkSetup(room(3, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(FieldPreviewStage.WALL, page.takeEditStage());
+        page.updateNetworkSetup(room(4, FieldSetupStage.WALL_DRAWING), "host");
+        settle(page);
+        assertEquals(saved, page.takePreviewToSend(2000, 4).trail());
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(FieldPreviewStage.WALL, page.takeConfirmStage().stage());
+        page.updateNetworkSetup(room(4, FieldSetupStage.WALL_CONFIRMING), "host");
+        assertEquals(1, page.confirmedTally());
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(FieldPreviewStage.WALL, page.takeEditStage());
+        assertNull(page.takeConfirmStage());
+        page.updateNetworkSetup(room(5, FieldSetupStage.WALL_DRAWING), "host");
+        assertEquals(0, page.confirmedTally());
+        assertEquals(saved, page.takePreviewToSend(2200, 5).trail());
+    }
+
+    @Test
+    public void localPreviewAllowsReadyCancelAndBoundaryReturn() {
+        FieldDemoPage page = new FieldDemoPage();
+        page.debugEnter();
+        drawOutline(page);
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(0, page.confirmedTally());
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(1, page.confirmedTally());
+        settle(page);
+        tap(page, CONFIRM_SLOT, CONFIRM_Y);
+        assertEquals(0, page.confirmedTally());
+        settle(page);
+        tap(page, BOUNDARY_SLOT, BOUNDARY_Y);
+        hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
+        assertTrue(page.takePreviewToSend(1000, 1).trail().isEmpty());
+    }
+
     private static FieldDemoPage withBoundary() {
         FieldDemoPage page = new FieldDemoPage();
         page.updateNetworkSetup(room(1, FieldSetupStage.BOUNDARY_DRAWING), "host");
+        drawOutline(page);
+        return page;
+    }
+
+    private static void drawOutline(FieldDemoPage page) {
         hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
         tap(page, 350, 200);
         tap(page, 930, 200);
@@ -208,7 +273,6 @@ public class FieldDemoPageSetupTest {
         tap(page, 350, 520);
         tap(page, 350, 200);
         hold(page, BOUNDARY_SLOT, BOUNDARY_Y, 22);
-        return page;
     }
 
     private static void settle(FieldDemoPage page) {

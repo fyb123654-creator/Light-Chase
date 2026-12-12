@@ -484,6 +484,64 @@ public class ModeNetworkIntegrationTest {
     }
 
     @Test
+    public void drawerCanSwitchToolsAndWithdrawBeforePeerConfirms() throws Exception {
+        WebSocketClientGateway host = new WebSocketClientGateway();
+        WebSocketClientGateway peer = new WebSocketClientGateway();
+        TestListener a = new TestListener();
+        TestListener b = new TestListener();
+        try {
+            ConnectionOptions opts = new ConnectionOptions("127.0.0.1", server.getPort(), "F3", "test-3.0",
+                    classicData.mapHash, classicData.configHash);
+            host.connect(opts, a);
+            awaitRoom(a, r -> r.players().size() == 1);
+            peer.connect(opts, b);
+            awaitRoom(a, r -> r.players().size() == 2);
+            awaitRoom(b, r -> r.players().size() == 2);
+            host.setMode(GameMode.FIELD);
+            awaitRoom(a, r -> r.mode() == GameMode.FIELD);
+            awaitRoom(b, r -> r.mode() == GameMode.FIELD);
+            host.selectRole(Role.POLICE);
+            peer.selectRole(Role.THIEF);
+            awaitRoom(a, r -> r.players().stream().allMatch(p -> p.role() != null));
+            host.setReady(true);
+            peer.setReady(true);
+            RoomSnapshot start = awaitRoom(a, r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING);
+            peer.editFieldStage(start.fieldRevision(), FieldPreviewStage.WALL);
+            assertControlError(b, "RESTART_FIELD_DRAW", "INVALID_STAGE");
+            host.editFieldStage(start.fieldRevision(), FieldPreviewStage.WALL);
+            awaitControl(a, "RESTART_FIELD_DRAW");
+            RoomSnapshot walls = awaitRoom(b, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+            host.editFieldStage(start.fieldRevision(), FieldPreviewStage.BOUNDARY);
+            assertControlError(a, "RESTART_FIELD_DRAW", "STALE_FIELD_MAP");
+            host.editFieldStage(walls.fieldRevision(), FieldPreviewStage.BOUNDARY);
+            awaitControl(a, "RESTART_FIELD_DRAW");
+            RoomSnapshot back = awaitRoom(b, r -> r.setupStage() == FieldSetupStage.BOUNDARY_DRAWING
+                    && r.fieldRevision() > walls.fieldRevision());
+            // Start the vote/withdraw cycle in a fresh 10-controls-per-second server window.
+            Thread.sleep(1050);
+            host.editFieldStage(back.fieldRevision(), FieldPreviewStage.WALL);
+            awaitControl(a, "RESTART_FIELD_DRAW");
+            awaitRoom(b, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+            host.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
+            awaitControl(a, "CONFIRM_FIELD_SETUP");
+            RoomSnapshot waiting = awaitRoom(b, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
+            host.editFieldStage(waiting.fieldRevision(), FieldPreviewStage.WALL);
+            awaitControl(a, "RESTART_FIELD_DRAW");
+            awaitRoom(b, r -> r.setupStage() == FieldSetupStage.WALL_DRAWING);
+            peer.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
+            assertControlError(b, "CONFIRM_FIELD_SETUP", "INVALID_STAGE");
+            host.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
+            awaitControl(a, "CONFIRM_FIELD_SETUP");
+            awaitRoom(b, r -> r.setupStage() == FieldSetupStage.WALL_CONFIRMING);
+            peer.confirmFieldSetup(new ConfirmFieldSetup(FieldPreviewStage.WALL));
+            awaitRoom(b, r -> r.setupStage() == FieldSetupStage.READY);
+        } finally {
+            host.close();
+            peer.close();
+        }
+    }
+
+    @Test
     public void twoClientsCompleteBoundaryAndWallSetupConfirmationsToReady() throws Exception {
         WebSocketClientGateway c1 = new WebSocketClientGateway();
         WebSocketClientGateway c2 = new WebSocketClientGateway();

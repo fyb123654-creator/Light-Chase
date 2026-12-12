@@ -2,6 +2,7 @@ package com.lightchase.contracts;
 
 import com.lightchase.contracts.field.ConfirmFieldSetup;
 import com.lightchase.contracts.field.FieldDrawPreview;
+import com.lightchase.contracts.field.FieldPreviewStage;
 import com.lightchase.contracts.field.FieldIntentFrame;
 import com.lightchase.contracts.field.FieldMapDraft;
 import com.lightchase.contracts.field.FieldPoseFrame;
@@ -29,6 +30,11 @@ public interface GameGateway {
     /** Set this player's confirmation for the displayed revision of the shared map. */
     default void confirmFieldSetup(long fieldRevision, boolean confirmed) {
         throw new UnsupportedOperationException("Shared field setup is unavailable");
+    }
+
+    /** Change editing tools or withdraw the drawer's vote without publishing the map. */
+    default void editFieldStage(long revision, FieldPreviewStage target) {
+        throw new UnsupportedOperationException("Field editing is unavailable");
     }
 
     default void restartFieldDraw() {

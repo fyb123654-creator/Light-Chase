@@ -10,7 +10,8 @@ final class FieldSetupControls {
     enum Action {
         START("Start"), REDRAW("Redraw"), FINISH("Finish"), CANCEL("Cancel"),
         ADD_WALL("Add wall"), SAVE_WALL("Save wall"), DISCARD("Discard"),
-        DESELECT("Deselect"), DELETE("Delete"), CONFIRM("Confirm");
+        BOUNDARY("Boundary"), WALLS("Walls"), DELETE("Delete"),
+        CONFIRM("Confirm"), UNREADY("Cancel");
 
         final String label;
 
@@ -19,7 +20,7 @@ final class FieldSetupControls {
         }
 
         boolean tap() {
-            return this == CONFIRM || this == DESELECT;
+            return this == CONFIRM || this == UNREADY || this == WALLS || this == BOUNDARY;
         }
     }
 

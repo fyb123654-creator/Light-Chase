@@ -35,6 +35,7 @@ final class FieldInk {
     private List<PointMm> ring;
     private short[] triangles;
     private float pulse;
+    private float closure;
     private float penAlpha;
     private double penX, penY;
 
@@ -91,7 +92,8 @@ final class FieldInk {
         return weight;
     }
 
-    void tick(float dt, PointMm pen) {
+    void tick(float dt, PointMm pen, boolean closeable) {
+        closure = move(closure, closeable, dt / .18f);
         for (Iterator<Weight> it = marks.values().iterator(); it.hasNext();) {
             Weight w = it.next();
             w.visibility = move(w.visibility, w.present, dt / (w.present ? 0.17f : 0.24f));
@@ -178,9 +180,11 @@ final class FieldInk {
                     joint(s, x, y, 0.5f, a);
                 }
                 case START -> {
-                    ShapeKit.ring(s, x, y, 17f, 3f, ink.set(AMBER).mul(1, 1, 1, a));
+                    ink.set(AMBER).lerp(GREEN, UiAnim.smooth(closure));
+                    ink.a = a;
+                    ShapeKit.ring(s, x, y, 17f, 3f, ink);
                     ShapeKit.ring(s, x, y, 19 + pulse * 24, 2.5f,
-                            ink.set(AMBER).mul(1, 1, 1, a * (float) Math.sin(pulse * Math.PI)));
+                            ink.mul(1, 1, 1, (float) Math.sin(pulse * Math.PI)));
                 }
                 case TIP -> {
                     s.setColor(PAPER.r, PAPER.g, PAPER.b, a);

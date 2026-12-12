@@ -72,7 +72,8 @@ final class FieldDemoPage {
     private com.lightchase.contracts.field.FieldSetupStage lastServerSetupStage =
             com.lightchase.contracts.field.FieldSetupStage.NONE;
     private FieldPreviewStage pendingConfirmStage;
-    private boolean pendingRestart;
+    private FieldPreviewStage pendingEditStage;
+    private boolean changingTool;
     private boolean previewDirty;
     private boolean confirming;
     private boolean boundaryWalking;
@@ -231,6 +232,7 @@ final class FieldDemoPage {
                 if (drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING && !previewBoundary.equals(points)) {
                     fitCanvas = true;
                 }
+                if (points.isEmpty()) previewWall = List.of();
                 previewBoundary = points;
             }
             case WALL_DRAWING, WALL_REVIEW, WALL_CONFIRMING -> {
@@ -415,10 +417,29 @@ final class FieldDemoPage {
         return trail.size() >= 4 && trail.backAtStart(SOFT_CLOSE_MM);
     }
 
+    private boolean canClose() {
+        return boundaryWalking && nearStart() && manualTrail == manualSetup()
+                && (manualSetup() || framePen != null);
+    }
+
+    private boolean ready() {
+        return drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING || drawStage == FieldDrawFlow.Stage.READY;
+    }
+
     private boolean canConfirm() {
-        if (confirming || boundaryWalking || wallMode || selectedStroke != null) return false;
-        if (drawsBoundary() && (boundaryPass() || wallPass())) return editor.boundaryClosed();
-        return FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId());
+        if (confirming || changingTool || wallMode || selectedStroke != null) return false;
+        if (drawsBoundary()) return wallPass() && editor.boundaryClosed();
+        return drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING
+                && FieldDrawFlow.mayConfirm(drawStage, drawerId(), meId());
+    }
+
+    private Action bottomAction() {
+        if (confirming || changingTool) return null;
+        if (canConfirm()) return CONFIRM;
+        if (!drawsBoundary()) return null;
+        if (boundaryPass() && !boundaryWalking && editor.boundaryClosed()) return WALLS;
+        if (ready() && (roomState == null || roomState.fieldMap() == null)) return UNREADY;
+        return null;
     }
 
     /** In the staged protocol there is no count field. A confirming stage means one vote. */
@@ -427,13 +448,14 @@ final class FieldDemoPage {
             return Math.max(0, Math.min(2, roomState.confirmedCount()));
         }
         return switch (drawStage) {
-            case BOUNDARY_CONFIRMING, WALL_CONFIRMING -> 1;
+            case WALL_CONFIRMING -> 1;
             case READY -> 2;
             default -> 0;
         };
     }
 
     void confirmationFailed() {
+        changingTool = false;
         confirming = false;
     }
 
@@ -443,11 +465,11 @@ final class FieldDemoPage {
         boolean tracked = manualSetup() || framePen != null;
         boolean leftEnabled = true;
         boolean rightEnabled = true;
-        if (drawsBoundary() && !confirming) {
+        if (drawsBoundary() && !confirming && !changingTool) {
             if (boundaryPass()) {
                 if (boundaryWalking) {
                     left = FINISH;
-                    leftEnabled = nearStart() && tracked && manualTrail == manualSetup();
+                    leftEnabled = canClose();
                     right = CANCEL;
                 } else {
                     left = editor.boundaryClosed() ? REDRAW : START;
@@ -459,19 +481,16 @@ final class FieldDemoPage {
                     right = SAVE_WALL;
                     rightEnabled = wallPoints.size() >= 2;
                 } else if (selectedStroke != null) {
-                    left = DESELECT;
                     right = DELETE;
                 } else {
+                    left = BOUNDARY;
                     right = ADD_WALL;
                 }
-            } else if (drawStage == FieldDrawFlow.Stage.READY && roomState != null
-                    && roomState.fieldMap() == null) {
-                left = REDRAW;     // recovery if the server cannot accept this map
             }
         }
         board.controls.left.show(left, leftEnabled);
         board.controls.right.show(right, rightEnabled);
-        board.controls.confirm.show(canConfirm() ? CONFIRM : null, true);
+        board.controls.confirm.show(bottomAction(), true);
     }
 
     void setupInput(float x, float y, boolean down, boolean multiple, float dt) {
@@ -496,16 +515,17 @@ final class FieldDemoPage {
         }
         boolean empty = boundaryPass() && !boundaryWalking && !editor.boundaryClosed()
                 && previewBoundary.isEmpty();
-        int stage = drawStage == FieldDrawFlow.Stage.READY ? 2
-                : wallPass() || drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING ? 1 : 0;
+        int stage = ready() ? 2 : wallPass() ? 1 : 0;
         board.tick(dt, stage, roomState != null, empty, confirmedTally(), headline(),
-                instruction(), canvas.scale(), setupPen);
+                instruction(), canvas.scale(), setupPen, canClose());
     }
 
     private String headline() {
         if (confirming) return "Sending confirmation";
         if (drawStage == FieldDrawFlow.Stage.READY) return "Map confirmed";
-        if (canConfirm()) return wallPass() ? "Walls" : boundaryPass() ? "Boundary set" : "Review the map";
+        if (ready()) return drawsBoundary() ? "Ready" : "Review the map";
+        if (boundaryPass() && !boundaryWalking && editor.boundaryClosed()) return "Boundary set";
+        if (wallPass() && drawsBoundary() && !wallMode && selectedStroke == null) return "Walls";
         if (!drawsBoundary()) return "Live preview";
         if (boundaryPass()) {
             if (!manualSetup() && framePen == null) return "Finding the floor";
@@ -522,27 +542,28 @@ final class FieldDemoPage {
         if (feedback != null) return feedback;
         if (confirming) return "Waiting for the room to respond.";
         if (drawStage == FieldDrawFlow.Stage.READY) {
-            if (roomState == null) return "Your floor plan is ready.";
             if (!drawsBoundary()) return "Waiting for the finished floor plan.";
             return "THE WALKED FLOOR CANNOT HOLD A ROUND".equals(hint)
-                    ? "Hold Redraw to make a larger room." : "Saving your floor plan.";
+                    ? "Cancel to edit the room and try again." : "Saving your floor plan.";
         }
+        if (ready() && drawsBoundary()) return roomState == null
+                ? "Tap Cancel to return to wall editing."
+                : "Waiting for your partner. Tap Cancel to edit the map.";
         if (!drawsBoundary()) {
-            if (canConfirm()) return "Tap Confirm if the " + (drawStage == FieldDrawFlow.Stage.WALL_CONFIRMING
-                    ? "walls look right." : "boundary looks right.");
+            if (canConfirm()) return "Check the outline and walls, then tap Confirm.";
             return "Your partner is drawing. You can pan and zoom.";
         }
         if (boundaryPass()) {
             if (!manualSetup() && framePen == null) return "Pause and point the camera at the floor.";
             if (!boundaryWalking) return editor.boundaryClosed()
-                    ? "Confirm the outline or hold Redraw to try again." : "Drag to pan. Pinch to zoom.";
+                    ? "Tap Walls to continue or hold Redraw to try again." : "Drag to pan. Pinch to zoom.";
             if (trail.size() > 0 && manualTrail != manualSetup()) return "Input changed. Cancel and start again.";
             if (nearStart()) return "Hold Finish to set the boundary.";
             if (trail.size() >= MAX_TRAIL_POINTS) return "Path full. Hold Cancel to start again.";
             return manualSetup() ? "Tap each corner, then tap the starting point."
                     : "Walk around the room and return to your start.";
         }
-        if (selectedStroke != null) return "Tap again to deselect or hold Delete to remove the whole wall.";
+        if (selectedStroke != null) return "Tap away to clear the selection or hold Delete.";
         if (wallMode) return wallPoints.size() < 2 ? "Tap at least two points inside the boundary."
                 : "Tap to extend the wall or hold Save wall.";
         if (wallPass()) return "Add a wall, tap one to edit, or confirm to finish.";
@@ -559,10 +580,6 @@ final class FieldDemoPage {
         inkDirty = true;
         switch (action) {
             case START, REDRAW -> {
-                if (drawStage == FieldDrawFlow.Stage.READY) {
-                    pendingRestart = true;
-                    return;
-                }
                 if (drawStage == FieldDrawFlow.Stage.NONE) drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
                 // Leave the editor intact until replacement succeeds. An empty preview hides the
                 // old ring on the peer too, without resetting the server's drawing pass.
@@ -577,11 +594,11 @@ final class FieldDemoPage {
                 endBoundary();
                 if (editor.boundaryClosed()) {
                     focusOnRing(editor.boundary());
-                    notifyBoard("Previous boundary restored. Confirm or draw again.");
+                    notifyBoard("Previous boundary restored. Tap Walls to continue.");
                 }
             }
             case FINISH -> {
-                if (!nearStart()) return;
+                if (!canClose()) return;
                 List<PointMm> ring = trail.boundary(300, manualTrail ? 0 : 2);
                 if (!editor.setBoundary(ring)) {
                     notifyBoard("Trace at least three distinct corners.");
@@ -604,9 +621,17 @@ final class FieldDemoPage {
                 notifyBoard("Stroke discarded. Add a wall or confirm.");
             }
             case SAVE_WALL -> finishWallPass();
-            case DESELECT -> {
-                selectedStroke = null;
-                focusOnRing(editor.boundary());
+            case WALLS, BOUNDARY, UNREADY -> {
+                if (action == BOUNDARY) {
+                    if (!wallPass() || wallMode || selectedStroke != null || !drawsBoundary()) return;
+                } else if (bottomAction() != action) return;
+                boolean back = action == BOUNDARY;
+                if (roomState == null) {
+                    drawStage = back ? FieldDrawFlow.Stage.BOUNDARY_DRAWING : FieldDrawFlow.Stage.WALL_DRAWING;
+                } else {
+                    pendingEditStage = back ? FieldPreviewStage.BOUNDARY : FieldPreviewStage.WALL;
+                    changingTool = true;
+                }
             }
             case DELETE -> {
                 for (Wall wall : editor.walls()) {
@@ -624,11 +649,11 @@ final class FieldDemoPage {
             case CONFIRM -> {
                 if (!canConfirm()) return;
                 if (roomState == null) {
-                    drawStage = boundaryPass() ? FieldDrawFlow.Stage.WALL_DRAWING : FieldDrawFlow.Stage.READY;
-                    if (drawStage == FieldDrawFlow.Stage.READY) spawnMaterials();
+                    // Local preview represents this player's vote, never a synthetic peer vote.
+                    drawStage = FieldDrawFlow.Stage.WALL_CONFIRMING;
+                    spawnMaterials();
                 } else {
-                    pendingConfirmStage = boundaryPass() || drawStage == FieldDrawFlow.Stage.BOUNDARY_CONFIRMING
-                            ? FieldPreviewStage.BOUNDARY : FieldPreviewStage.WALL;
+                    pendingConfirmStage = FieldPreviewStage.WALL;
                     confirming = true;
                 }
             }
@@ -762,7 +787,7 @@ final class FieldDemoPage {
     }
 
     private void tapFloor(float x, float y) {
-        if (!drawsBoundary() || confirming || board.controls.hit(x, y) != null || leaveAt(x, y)) return;
+        if (!drawsBoundary() || confirming || changingTool || board.controls.hit(x, y) != null || leaveAt(x, y)) return;
         PointMm point = new PointMm((int) Math.round(canvas.xOf(x)),
                 (int) Math.round(canvas.yOf(canvasY(y))));
         if (boundaryWalking && manualSetup()) {
@@ -920,7 +945,8 @@ final class FieldDemoPage {
         wallPoints.clear();
         selectedStroke = null;
         pendingConfirmStage = null;
-        pendingRestart = false;
+        pendingEditStage = null;
+        changingTool = false;
         confirming = false;
         feedback = null;
         previewDirty = false;
@@ -1018,14 +1044,17 @@ final class FieldDemoPage {
             drawStage = mapServerSetupStage(room.setupStage());
             resetDrawingPass();
             if (previousStage != drawStage || drawerChanged) fitCanvas = true;
-            if (drawStage == FieldDrawFlow.Stage.NONE || drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+            boolean returning = !drawerChanged && drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING
+                    && (previousStage == FieldDrawFlow.Stage.WALL_DRAWING
+                    || previousStage == FieldDrawFlow.Stage.WALL_REVIEW);
+            if (drawStage == FieldDrawFlow.Stage.NONE || (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING && !returning)
                     || (drawStage == FieldDrawFlow.Stage.READY && room.fieldMap() != null)) {
                 previewBoundary = List.of();
                 previewWall = List.of();
             } else if (drawStage == FieldDrawFlow.Stage.WALL_DRAWING) {
-                previewWall = List.of();
+                previewDirty = drawsBoundary();
             }
-            if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING) {
+            if (drawStage == FieldDrawFlow.Stage.BOUNDARY_DRAWING && !returning) {
                 // A new floor is walked from scratch; last round's walls do not belong on it.
                 clearPlan();
                 if (FieldDrawFlow.isDrawing(drawStage, drawerId(), meId())) startDrawingPose();
@@ -1105,11 +1134,10 @@ final class FieldDemoPage {
         return null;
     }
 
-    /** The redraw the player asked for, drained once by the app that owns the transport. */
-    boolean takeRestartToSend() {
-        boolean v = pendingRestart;
-        pendingRestart = false;
-        return v;
+    FieldPreviewStage takeEditStage() {
+        FieldPreviewStage target = pendingEditStage;
+        pendingEditStage = null;
+        return target;
     }
 
     com.lightchase.contracts.field.ConfirmFieldSetup takeConfirmStage() {
@@ -1119,7 +1147,7 @@ final class FieldDemoPage {
     }
 
     com.lightchase.contracts.field.FieldDrawPreview takePreviewToSend(long nowMs, long fieldRevision) {
-        if (!previewDirty || (pendingConfirmStage == null && nowMs - lastPreviewSentAtMs < 80L)) {
+        if (!previewDirty || (pendingConfirmStage == null && pendingEditStage == null && nowMs - lastPreviewSentAtMs < 80L)) {
             return null;
         }
         FieldPreviewStage stageName;

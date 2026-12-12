@@ -256,7 +256,11 @@ public final class WireCodec {
                 }
             }
             case "RESTART_FIELD_DRAW" -> {
-                if (b.has("baseFieldRevision")) {
+                if (b.has("targetStage")) {
+                    exactFields(b, "fieldRevision", "targetStage");
+                    unsignedLong(b, "fieldRevision");
+                    oneOf(b, "targetStage", "BOUNDARY", "WALL");
+                } else if (b.has("baseFieldRevision")) {
                     exactFields(b, "baseFieldRevision");
                     unsignedLong(b, "baseFieldRevision");
                 } else {

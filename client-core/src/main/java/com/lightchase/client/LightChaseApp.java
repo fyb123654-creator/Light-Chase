@@ -775,7 +775,7 @@ public final class LightChaseApp extends ApplicationAdapter {
         // notice line with steps the player never took.
         if ("HELLO".equals(s.action) || "JOIN_ROOM".equals(s.action) || "HEARTBEAT".equals(s.action)) return;
         quit.onControl(s.action, s.state);
-        if ("CONFIRM_FIELD_SETUP".equals(s.action)
+        if (("CONFIRM_FIELD_SETUP".equals(s.action) || "RESTART_FIELD_DRAW".equals(s.action))
                 && (s.state == ControlStatus.State.FAILED || s.state == ControlStatus.State.TIMED_OUT)) {
             fieldDemo.confirmationFailed();
         }
@@ -944,15 +944,14 @@ public final class LightChaseApp extends ApplicationAdapter {
         if (submission != null && submission.baseFieldRevision == room.fieldRevision()) {
             gateway.submitMap(submission.baseFieldRevision, submission.draft);
         }
-        if (fieldDemo.takeRestartToSend()) {
-            gateway.restartFieldDraw();
-        }
         long now = nowMs();
         com.lightchase.contracts.field.FieldDrawPreview preview =
                 fieldDemo.takePreviewToSend(now, room.fieldRevision());
         if (preview != null) {
             gateway.submitFieldDrawPreview(preview);
         }
+        var target = fieldDemo.takeEditStage();
+        if (target != null) gateway.editFieldStage(room.fieldRevision(), target);
         com.lightchase.contracts.field.ConfirmFieldSetup confirm = fieldDemo.takeConfirmStage();
         if (confirm != null) {
             gateway.confirmFieldSetup(confirm);

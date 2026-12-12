@@ -7,8 +7,8 @@ import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
  * Every rounded shape the game draws, in one place.
  *
  * <p>{@code ShapeRenderer} only knows rectangles, circles and triangles, so a rounded corner is
- * always built the same way: a cross of three rectangles plus four corner discs. That recipe used to
- * be copied into five different classes with sightly different arguments; this is the single copy.
+ * built from three rectangles and four disjoint quadrants. Each pixel gets one layer of alpha,
+ * including while a translucent control fades.
  *
  * <p>All coordinates are y-up shape coordinates. Callers that work top-down convert first.
  */
@@ -29,11 +29,11 @@ final class ShapeKit {
         shapes.rect(x + r, y, w - 2f * r, h);
         shapes.rect(x, y + r, r, h - 2f * r);
         shapes.rect(x + w - r, y + r, r, h - 2f * r);
-        int segments = r > 6f ? 16 : 10;
-        shapes.circle(x + r, y + r, r, segments);
-        shapes.circle(x + w - r, y + r, r, segments);
-        shapes.circle(x + r, y + h - r, r, segments);
-        shapes.circle(x + w - r, y + h - r, r, segments);
+        int segments = r > 6f ? 10 : 5;
+        shapes.arc(x + r, y + r, r, 180, 90, segments);
+        shapes.arc(x + w - r, y + r, r, 270, 90, segments);
+        shapes.arc(x + r, y + h - r, r, 90, 90, segments);
+        shapes.arc(x + w - r, y + h - r, r, 0, 90, segments);
     }
 
     /** Filled capsule: a rounded rectangle whose radius is half its height. */
