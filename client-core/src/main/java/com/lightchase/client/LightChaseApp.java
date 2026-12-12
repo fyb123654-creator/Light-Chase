@@ -1109,15 +1109,6 @@ public final class LightChaseApp extends ApplicationAdapter {
                 }
                 break;
             case UiHitTest.CONNECT_GO:
-                if (fieldMode && Gdx.app != null && Gdx.app.getType()
-                        == com.badlogic.gdx.Application.ApplicationType.Android) {
-                    // Sandbox: on a device, V3 selected means "show me the drawing screen". There
-                    // is no server in this flow and no second player, which is the point of it.
-                    // Desktop runs (the tests) keep the real connect path.
-                    fieldDemo.debugEnter();
-                    shownPage = Page.FIELD;
-                    break;
-                }
                 if (isConnectionActive()) {
                     // Keep the first connection untouched and avoid restarting PressWash, which
                     // would otherwise delay the curtain transition into the room.

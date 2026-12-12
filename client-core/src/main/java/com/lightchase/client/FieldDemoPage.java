@@ -1751,24 +1751,6 @@ final class FieldDemoPage {
         }
     }
 
-    /**
-     * Debug entry: shows the drawing screen with an empty floor, no room and no server.
-     * The sandbox uses it to look at the slots and the canvas without a second player.
-     */
-    void debugEnter() {
-        debugRoom = true;
-        active = true;                     // without this the page draws nothing and the app leaves
-        editor = new FieldEditorState();
-        matchView = false;
-        fitCanvas = true;
-        drawStage = FieldDrawFlow.Stage.BOUNDARY_DRAWING;
-        boundaryWalking = false;
-        wallWalking = false;
-        passFinished = false;
-        trail.clear();
-        hint = "DEBUG ROOM - DRAW A FLOOR";
-    }
-
     private void demoRoom() {
         FieldEditorState fresh = new FieldEditorState();
         fresh.addRectangleBoundary(new PointMm(0, 0), new PointMm(12000, 10000));
